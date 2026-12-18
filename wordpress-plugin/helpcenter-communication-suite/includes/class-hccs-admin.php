@@ -1,0 +1,77 @@
+<?php
+if (!defined('ABSPATH')) { exit; }
+
+final class HCCS_Admin {
+    public static function init(): void {
+        add_action('admin_menu', array(__CLASS__, 'menu'));
+        add_action('admin_post_hccs_create_inbox', array(__CLASS__, 'create_inbox'));
+    }
+
+    public static function menu(): void {
+        add_menu_page(__('Communication Suite', 'helpcenter-communication-suite'), __('Communication Suite', 'helpcenter-communication-suite'), 'hccs_manage', 'hccs-home', array(__CLASS__, 'dashboard'), 'dashicons-email-alt2', 57);
+        add_submenu_page('hccs-home', __('Overview', 'helpcenter-communication-suite'), __('Overview', 'helpcenter-communication-suite'), 'hccs_manage', 'hccs-home', array(__CLASS__, 'dashboard'));
+        add_submenu_page('hccs-home', __('Email Accounts', 'helpcenter-communication-suite'), __('Email Accounts', 'helpcenter-communication-suite'), 'hccs_manage_inboxes', 'hccs-inboxes', array(__CLASS__, 'inboxes'));
+        add_submenu_page('hccs-home', __('Integration', 'helpcenter-communication-suite'), __('Integration', 'helpcenter-communication-suite'), 'manage_options', 'hccs-integration', array(__CLASS__, 'integration'));
+    }
+
+    private static function header(string $title, string $description): void {
+        echo '<div class="wrap"><h1>' . esc_html($title) . '</h1><p>' . esc_html($description) . '</p>';
+    }
+
+    public static function dashboard(): void {
+        if (!current_user_can('hccs_manage')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $inboxes = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}inboxes");
+        $threads = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}threads");
+        $teams = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}teams");
+        self::header(__('Communication Suite', 'helpcenter-communication-suite'), __('A separate workspace for customer email, assignment and internal team communication.', 'helpcenter-communication-suite'));
+        echo '<div style="display:flex;gap:14px;flex-wrap:wrap">';
+        foreach (array(__('Email inboxes', 'helpcenter-communication-suite') => $inboxes, __('Email threads', 'helpcenter-communication-suite') => $threads, __('Teams', 'helpcenter-communication-suite') => $teams) as $label => $count) {
+            echo '<div class="card" style="min-width:180px;padding:16px"><h2 style="margin:0 0 10px">' . esc_html($label) . '</h2><strong style="font-size:28px">' . esc_html((string) $count) . '</strong></div>';
+        }
+        echo '</div><div class="notice notice-info" style="margin-top:18px"><p>' . esc_html__('Foundation phase: inbox registration and protected REST endpoints are available. Cloudflare provisioning and inbound/outbound email are not yet connected.', 'helpcenter-communication-suite') . '</p></div></div>';
+    }
+
+    public static function create_inbox(): void {
+        if (!current_user_can('hccs_manage_inboxes')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        check_admin_referer('hccs_create_inbox');
+        $result = HCCS_Inboxes::create(wp_unslash($_POST));
+        $status = is_wp_error($result) ? 'error' : 'created';
+        $code = is_wp_error($result) ? $result->get_error_code() : '';
+        wp_safe_redirect(add_query_arg(array('page' => 'hccs-inboxes', 'hccs_status' => $status, 'hccs_error' => $code), admin_url('admin.php')));
+        exit;
+    }
+
+    public static function inboxes(): void {
+        if (!current_user_can('hccs_manage_inboxes')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        $rows = HCCS_Inboxes::all();
+        self::header(__('Email Accounts', 'helpcenter-communication-suite'), __('Register company addresses and control whether each address receives messages, sends replies, or both.', 'helpcenter-communication-suite'));
+        $status = sanitize_key(wp_unslash($_GET['hccs_status'] ?? ''));
+        if ($status === 'created') { echo '<div class="notice notice-success"><p>' . esc_html__('Inbox added.', 'helpcenter-communication-suite') . '</p></div>'; }
+        if ($status === 'error') { echo '<div class="notice notice-error"><p>' . esc_html__('Could not add inbox. Check the address and ensure it is not already registered.', 'helpcenter-communication-suite') . '</p></div>'; }
+        echo '<h2>' . esc_html__('Add an email address', 'helpcenter-communication-suite') . '</h2><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="hccs_create_inbox">';
+        wp_nonce_field('hccs_create_inbox');
+        echo '<table class="form-table"><tr><th><label for="hccs-address">' . esc_html__('Email address', 'helpcenter-communication-suite') . '</label></th><td><input class="regular-text" required type="email" id="hccs-address" name="email_address" placeholder="contact@example.com"></td></tr>';
+        echo '<tr><th><label for="hccs-name">' . esc_html__('Display name', 'helpcenter-communication-suite') . '</label></th><td><input class="regular-text" type="text" id="hccs-name" name="display_name"></td></tr>';
+        echo '<tr><th>' . esc_html__('Permissions', 'helpcenter-communication-suite') . '</th><td><label><input type="checkbox" name="receiving_enabled" value="1" checked> ' . esc_html__('Receive incoming emails', 'helpcenter-communication-suite') . '</label><br><label><input type="checkbox" name="sending_enabled" value="1" checked> ' . esc_html__('Send customer replies', 'helpcenter-communication-suite') . '</label></td></tr>';
+        echo '<tr><th><label for="hccs-routing">' . esc_html__('Routing mode', 'helpcenter-communication-suite') . '</label></th><td><select id="hccs-routing" name="routing_mode"><option value="team">' . esc_html__('Team-specific', 'helpcenter-communication-suite') . '</option><option value="shared_pool">' . esc_html__('Shared agent pool', 'helpcenter-communication-suite') . '</option><option value="manual">' . esc_html__('Manual admin assignment', 'helpcenter-communication-suite') . '</option></select></td></tr></table>';
+        echo '<p class="description">' . esc_html__('Addresses beginning with noreply or no-reply are forced to sender-only: receiving is disabled even if selected above.', 'helpcenter-communication-suite') . '</p>';
+        submit_button(__('Add inbox', 'helpcenter-communication-suite'));
+        echo '</form><hr><h2>' . esc_html__('Registered addresses', 'helpcenter-communication-suite') . '</h2><table class="widefat striped"><thead><tr><th>' . esc_html__('Address', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Receive', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Send', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Routing', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) { echo '<tr><td colspan="5">' . esc_html__('No inboxes configured.', 'helpcenter-communication-suite') . '</td></tr>'; }
+        foreach ($rows as $row) {
+            echo '<tr><td><strong>' . esc_html($row['email_address']) . '</strong><br><small>' . esc_html($row['display_name']) . '</small></td><td>' . esc_html($row['receiving_enabled'] ? 'Enabled' : 'Disabled') . '</td><td>' . esc_html($row['sending_enabled'] ? 'Enabled' : 'Disabled') . '</td><td>' . esc_html($row['routing_mode']) . '</td><td>' . esc_html($row['status']) . '</td></tr>';
+        }
+        echo '</tbody></table><p class="description">' . esc_html__('Adding an address does not change DNS, MX records or provider configuration.', 'helpcenter-communication-suite') . '</p></div>';
+    }
+
+    public static function integration(): void {
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        $settings = get_option('hccs_settings', array());
+        self::header(__('Service Integration', 'helpcenter-communication-suite'), __('Connect the isolated Cloudflare email service after its resources and credentials have been provisioned.', 'helpcenter-communication-suite'));
+        echo '<form method="post" action="options.php">';
+        settings_fields('hccs_settings_group');
+        echo '<p>' . esc_html__('The Worker integration settings screen is being added in the next implementation phase. Credentials will not be stored in ordinary WordPress options.', 'helpcenter-communication-suite') . '</p></form></div>';
+    }
+}
