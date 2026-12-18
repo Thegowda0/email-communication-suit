@@ -57,7 +57,8 @@ final class HCCS_Internal_Messaging {
 
     public static function send(int $conversation_id, int $user_id, string $body, array $file = array()) {
         $body = trim(sanitize_textarea_field($body));
-        if (($body === '' && empty($file)) || strlen($body) > 20000) {
+        $has_upload = isset($file['error']) && (int)$file['error'] !== UPLOAD_ERR_NO_FILE;
+        if (($body === '' && !$has_upload) || strlen($body) > 20000) {
             return new WP_Error('hccs_internal_message_invalid', __('Enter a message or attach a file. Messages may contain up to 20,000 characters.', 'helpcenter-communication-suite'));
         }
         if (!self::is_participant($conversation_id, $user_id)) {
