@@ -506,6 +506,41 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_stale_outbox_lease_at_attempt_limit_is_failed_instead_of_retried_forever(): void {
+        global $wpdb;
+        $now = current_time('mysql', true);
+        $event_key = 'outbound-exhausted-lease-' . wp_generate_uuid4();
+        $wpdb->insert($wpdb->prefix . 'hccs_outbox', array(
+            'event_key' => $event_key,
+            'event_type' => 'test.noop',
+            'aggregate_type' => 'test',
+            'aggregate_id' => 1,
+            'payload' => wp_json_encode(array()),
+            'status' => 'processing',
+            'attempts' => 8,
+            'available_at' => $now,
+            'locked_at' => gmdate('Y-m-d H:i:s', time() - 1200),
+            'lock_token' => str_repeat('a', 64),
+            'created_at' => $now,
+        ));
+        $outbox_id = (int) $wpdb->insert_id;
+        $claim = new ReflectionMethod(HCCS_Outbound::class, 'claim_next');
+        $claim->setAccessible(true);
+        try {
+            $this->assertNull($claim->invoke(null));
+            $state = $wpdb->get_row($wpdb->prepare(
+                "SELECT status,locked_at,lock_token,attempts FROM {$wpdb->prefix}hccs_outbox WHERE outbox_id=%d",
+                $outbox_id
+            ), ARRAY_A);
+            $this->assertSame('failed', $state['status']);
+            $this->assertNull($state['locked_at']);
+            $this->assertSame('', $state['lock_token']);
+            $this->assertSame('8', (string) $state['attempts']);
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('outbox_id' => $outbox_id), array('%d'));
+        }
+    }
+
     public function test_outbound_outbox_claim_is_fenced_by_worker_token(): void {
         global $wpdb;
         $now = current_time('mysql', true);
