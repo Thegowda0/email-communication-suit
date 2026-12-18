@@ -14,12 +14,12 @@ final class HCCS_REST {
             array(
                 'methods' => WP_REST_Server::READABLE,
                 'callback' => array(__CLASS__, 'list_inboxes'),
-                'permission_callback' => static function (): bool { return current_user_can('hccs_manage_inboxes'); },
+                'permission_callback' => static function (): bool { return HCCS_Authorization::can_manage_suite(); },
             ),
             array(
                 'methods' => WP_REST_Server::CREATABLE,
                 'callback' => array(__CLASS__, 'create_inbox'),
-                'permission_callback' => static function (): bool { return current_user_can('hccs_manage_inboxes'); },
+                'permission_callback' => static function (): bool { return HCCS_Authorization::can_manage_suite(); },
                 'args' => array(
                     'email_address' => array('required' => true, 'type' => 'string', 'format' => 'email'),
                     'display_name' => array('type' => 'string', 'default' => ''),
