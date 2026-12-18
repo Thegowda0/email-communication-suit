@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '5';
+    public const DB_VERSION = '6';
 
     public static function activate(): void {
         self::install_schema();
@@ -213,6 +213,7 @@ final class HCCS_Installer {
             user_id bigint(20) unsigned NOT NULL,
             role varchar(16) NOT NULL DEFAULT 'member',
             status varchar(16) NOT NULL DEFAULT 'active',
+            last_read_message_id bigint(20) unsigned NOT NULL DEFAULT 0,
             joined_at datetime NOT NULL,
             PRIMARY KEY  (participant_id),
             UNIQUE KEY conversation_user (conversation_id,user_id),
