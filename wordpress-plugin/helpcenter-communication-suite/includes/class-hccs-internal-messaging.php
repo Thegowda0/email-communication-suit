@@ -1,0 +1,155 @@
+<?php
+if (!defined('ABSPATH')) { exit; }
+
+/**
+ * Internal agent-to-agent and group messaging.
+ * Completely separate from customer email threads and HCK tickets.
+ */
+final class HCCS_Internal_Messaging {
+    public static function conversations_for_user(int $user_id): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT c.conversation_id,c.conversation_type,c.title,c.updated_at,
+                    (SELECT m.message_body FROM {$p}internal_messages m WHERE m.conversation_id=c.conversation_id ORDER BY m.message_id DESC LIMIT 1) AS last_message,
+                    (SELECT m.created_at FROM {$p}internal_messages m WHERE m.conversation_id=c.conversation_id ORDER BY m.message_id DESC LIMIT 1) AS last_message_at
+             FROM {$p}internal_conversations c
+             INNER JOIN {$p}internal_participants mine ON mine.conversation_id=c.conversation_id AND mine.user_id=%d AND mine.status='active'
+             WHERE c.status='active'
+             ORDER BY COALESCE(last_message_at,c.updated_at) DESC,c.conversation_id DESC LIMIT 100",
+            $user_id
+        ), ARRAY_A) ?: array();
+    }
+
+    public static function messages_for_user(int $conversation_id, int $user_id): array {
+        if (!self::is_participant($conversation_id, $user_id)) {
+            return new WP_Error('hccs_internal_forbidden', __('You are not a participant in this internal conversation.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT m.message_id,m.sender_user_id,m.message_body,m.created_at,u.display_name
+             FROM {$p}internal_messages m
+             INNER JOIN {$p}internal_participants part ON part.conversation_id=m.conversation_id AND part.user_id=%d AND part.status='active'
+             LEFT JOIN {$wpdb->users} u ON u.ID=m.sender_user_id
+             WHERE m.conversation_id=%d
+             ORDER BY m.message_id ASC LIMIT 500",
+            $user_id, $conversation_id
+        ), ARRAY_A) ?: array();
+    }
+
+    public static function send(int $conversation_id, int $user_id, string $body) {
+        $body = trim(sanitize_textarea_field($body));
+        if ($body === '' || strlen($body) > 20000) {
+            return new WP_Error('hccs_internal_message_invalid', __('Enter a message of up to 20,000 characters.', 'helpcenter-communication-suite'));
+        }
+        if (!self::is_participant($conversation_id, $user_id)) {
+            return new WP_Error('hccs_internal_forbidden', __('You are not a participant in this internal conversation.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $now = current_time('mysql', true);
+        $wpdb->query('START TRANSACTION');
+        $conversation = $wpdb->get_var($wpdb->prepare(
+            "SELECT conversation_id FROM {$p}internal_conversations WHERE conversation_id=%d AND status='active' FOR UPDATE",
+            $conversation_id
+        ));
+        if (!$conversation) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_internal_missing', __('This internal conversation is no longer available.', 'helpcenter-communication-suite'));
+        }
+        $ok = $wpdb->insert($p . 'internal_messages', array(
+            'conversation_id' => $conversation_id,
+            'sender_user_id' => $user_id,
+            'message_body' => $body,
+            'created_at' => $now,
+        ), array('%d','%d','%s','%s'));
+        if (!$ok) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_internal_save', __('Your internal message could not be saved.', 'helpcenter-communication-suite'));
+        }
+        $message_id = (int) $wpdb->insert_id;
+        $updated = $wpdb->update($p . 'internal_conversations', array('updated_at' => $now), array('conversation_id' => $conversation_id), array('%s'), array('%d'));
+        if ($updated === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_internal_save', __('Your internal message could not be saved.', 'helpcenter-communication-suite'));
+        }
+        $wpdb->query('COMMIT');
+        do_action('hccs_internal_message_sent', $message_id, $conversation_id, $user_id);
+        return $message_id;
+    }
+
+    public static function create_direct(int $creator_id, int $other_user_id) {
+        if ($creator_id < 1 || $other_user_id < 1 || $creator_id === $other_user_id) return new WP_Error('hccs_internal_participants', __('Choose another valid agent.', 'helpcenter-communication-suite'));
+        if (!self::eligible_agent($creator_id) || !self::eligible_agent($other_user_id)) return new WP_Error('hccs_internal_agent', __('Both participants must be existing HelpCenter agents or supervisors.', 'helpcenter-communication-suite'));
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $ids = array($creator_id, $other_user_id);
+        sort($ids, SORT_NUMERIC);
+        $existing = $wpdb->get_var($wpdb->prepare(
+            "SELECT c.conversation_id FROM {$p}internal_conversations c
+             INNER JOIN {$p}internal_participants a ON a.conversation_id=c.conversation_id AND a.user_id=%d AND a.status='active'
+             INNER JOIN {$p}internal_participants b ON b.conversation_id=c.conversation_id AND b.user_id=%d AND b.status='active'
+             WHERE c.conversation_type='direct' AND c.status='active'
+               AND (SELECT COUNT(*) FROM {$p}internal_participants x WHERE x.conversation_id=c.conversation_id AND x.status='active')=2
+             LIMIT 1",
+            $ids[0], $ids[1]
+        ));
+        if ($existing) return (int) $existing;
+        $now = current_time('mysql', true);
+        $wpdb->query('START TRANSACTION');
+        $ok = $wpdb->insert($p . 'internal_conversations', array('conversation_type'=>'direct','title'=>'','created_by'=>$creator_id,'status'=>'active','created_at'=>$now,'updated_at'=>$now), array('%s','%s','%d','%s','%s','%s'));
+        if (!$ok) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_create', __('Could not create the direct conversation.', 'helpcenter-communication-suite')); }
+        $id = (int) $wpdb->insert_id;
+        foreach ($ids as $user_id) {
+            if (!$wpdb->insert($p . 'internal_participants', array('conversation_id'=>$id,'user_id'=>$user_id,'role'=>'member','status'=>'active','joined_at'=>$now), array('%d','%d','%s','%s','%s'))) {
+                $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_create', __('Could not add conversation participants.', 'helpcenter-communication-suite'));
+            }
+        }
+        $wpdb->query('COMMIT');
+        return $id;
+    }
+
+    public static function create_group(int $creator_id, string $title, array $participant_ids) {
+        if (!HCCS_Authorization::can_manage_suite()) return new WP_Error('hccs_internal_forbidden', __('Only a Communication Suite supervisor can create group conversations.', 'helpcenter-communication-suite'), array('status'=>403));
+        $title = sanitize_text_field($title);
+        if ($title === '' || strlen($title) > 120) return new WP_Error('hccs_internal_title', __('Enter a group name of up to 120 characters.', 'helpcenter-communication-suite'));
+        $ids = array_values(array_unique(array_filter(array_map('absint', $participant_ids))));
+        $ids[] = $creator_id;
+        $ids = array_values(array_unique($ids));
+        if (count($ids) < 2 || count($ids) > 50) return new WP_Error('hccs_internal_members', __('A group must have between 2 and 50 participants.', 'helpcenter-communication-suite'));
+        foreach ($ids as $id) if (!self::eligible_agent($id)) return new WP_Error('hccs_internal_agent', __('Every group participant must be an existing HelpCenter agent or supervisor.', 'helpcenter-communication-suite'));
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $now = current_time('mysql', true);
+        $wpdb->query('START TRANSACTION');
+        $ok = $wpdb->insert($p . 'internal_conversations', array('conversation_type'=>'group','title'=>$title,'created_by'=>$creator_id,'status'=>'active','created_at'=>$now,'updated_at'=>$now), array('%s','%s','%d','%s','%s','%s'));
+        if (!$ok) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_create', __('Could not create the group conversation.', 'helpcenter-communication-suite')); }
+        $conversation_id = (int) $wpdb->insert_id;
+        foreach ($ids as $id) {
+            if (!$wpdb->insert($p . 'internal_participants', array('conversation_id'=>$conversation_id,'user_id'=>$id,'role'=>$id===$creator_id?'owner':'member','status'=>'active','joined_at'=>$now), array('%d','%d','%s','%s','%s'))) {
+                $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_create', __('Could not add group participants.', 'helpcenter-communication-suite'));
+            }
+        }
+        $wpdb->query('COMMIT');
+        return $conversation_id;
+    }
+
+    public static function eligible_agents(): array {
+        $users = get_users(array('fields'=>'all','number'=>500,'orderby'=>'display_name','order'=>'ASC'));
+        return array_values(array_filter($users, static function($user) { return HCCS_Authorization::can_access_agent_workspace($user); }));
+    }
+
+    private static function eligible_agent(int $user_id): bool {
+        $user = get_user_by('id', $user_id);
+        return $user instanceof WP_User && HCCS_Authorization::can_access_agent_workspace($user);
+    }
+
+    private static function is_participant(int $conversation_id, int $user_id): bool {
+        global $wpdb;
+        return (bool) $wpdb->get_var($wpdb->prepare(
+            "SELECT participant_id FROM {$wpdb->prefix}hccs_internal_participants WHERE conversation_id=%d AND user_id=%d AND status='active' LIMIT 1",
+            $conversation_id, $user_id
+        ));
+    }
+}
