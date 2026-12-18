@@ -9,7 +9,7 @@ final class HCCS_Teams {
     public static function eligible_agents(): array {
         $users = get_users(array(
             'fields' => 'all',
-            'number' => 500,
+            'number' => 0,
             'orderby' => 'display_name',
             'order' => 'ASC',
         ));
@@ -53,7 +53,7 @@ final class HCCS_Teams {
     public static function create(array $input) {
         global $wpdb;
         $name = sanitize_text_field((string) ($input['team_name'] ?? ''));
-        if ($name === '' || mb_strlen($name) > 100) {
+        if ($name === '' || (function_exists('mb_strlen') ? mb_strlen($name) : strlen($name)) > 100) {
             return new WP_Error('hccs_team_name', __('Enter a team name of up to 100 characters.', 'helpcenter-communication-suite'));
         }
         $slug = sanitize_title($name);
