@@ -1,9 +1,19 @@
 import { json } from "./security";
-import { getAgentThread, listAgentThreads } from "./agent-threads";
 import { handleCloudflareEmail } from "./email-ingress";
-import { consumeOutbound, createReply, dispatchPendingOutbound } from "./outbound";
+import { consumeOutbound, dispatchPendingOutbound } from "./outbound";
 import { addSenderDomain, refreshSenderDomain, requestSingleSenderVerification, refreshSingleSenderVerification } from "./sender-verification";
 import type { Env, OutboundQueueMessage } from "./types";
+
+/**
+ * Agent workspace data and customer replies are persisted by WordPress.
+ * Retire the old D1-backed thread API to prevent split-brain conversations.
+ */
+function rejectLegacyAgentWorkspace(): Response {
+  return json({
+    error: "agent_api_retired",
+    message: "Use the authenticated WordPress Communication Suite agent workspace API.",
+  }, 410);
+}
 
 /**
  * The legacy JSON/D1 inbound endpoint is intentionally disabled. All new
@@ -50,20 +60,12 @@ export default {
     ) {
       return rejectLegacyManagement();
     }
-    if (request.method === "GET" && url.pathname === "/v1/agent/threads") {
-      return listAgentThreads(request, env);
-    }
-    const agentThreadMatch = url.pathname.match(new RegExp("^/v1/agent/threads/([0-9]+)$"));
-    if (request.method === "GET" && agentThreadMatch) {
-      const agentThreadId = Number(agentThreadMatch[1]);
-      if (!Number.isSafeInteger(agentThreadId) || agentThreadId <= 0) return json({ error: "invalid_thread_id" }, 400);
-      return getAgentThread(request, env, agentThreadId);
-    }
-    const replyParts = url.pathname.split("/");
-    const replyId = Number(replyParts[3]);
-    const replyThreadId = replyParts.length === 5 && replyParts[1] === "v1" && replyParts[2] === "threads" && replyParts[4] === "reply" && Number.isSafeInteger(replyId) && String(replyId) === replyParts[3] ? replyId : null;
-    if (request.method === "POST" && replyThreadId !== null) {
-      return createReply(request, env, replyThreadId);
+    if (
+      url.pathname === "/v1/agent/threads" ||
+      /^\/v1\/agent\/threads\/[0-9]+$/.test(url.pathname) ||
+      /^\/v1\/threads\/[0-9]+\/reply$/.test(url.pathname)
+    ) {
+      return rejectLegacyAgentWorkspace();
     }
     if (request.method === "POST" && url.pathname === "/v1/admin/senders/domain") {
       return addSenderDomain(request, env);
