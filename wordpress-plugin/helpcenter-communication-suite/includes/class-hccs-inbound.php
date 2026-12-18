@@ -40,7 +40,7 @@ final class HCCS_Inbound {
     }
 
     public static function receive(WP_REST_Request $request) {
-        self::$request_id = wp_generate_uuid4();
+        if (self::$request_id === '') self::$request_id = wp_generate_uuid4();
         $payload = json_decode($request->get_body(), true);
         if (!is_array($payload) || empty($payload['raw_mime'])) {
             self::log_event('request', 'rejected', 'invalid_payload', 'Missing raw_mime payload.');
