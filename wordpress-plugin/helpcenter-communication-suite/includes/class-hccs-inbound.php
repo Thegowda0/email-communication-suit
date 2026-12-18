@@ -9,6 +9,7 @@ final class HCCS_Inbound {
     private const MAX_MESSAGE_BYTES = 15728640;
     private const MAX_ATTACHMENTS = 20;
     private static int $parsed_parts = 0;
+    private static string $request_id = '';
 
     public static function register_routes(): void {
         register_rest_route('hccs/v1', '/inbound', array(
@@ -33,18 +34,24 @@ final class HCCS_Inbound {
     }
 
     public static function receive(WP_REST_Request $request) {
+        self::$request_id = wp_generate_uuid4();
         $payload = json_decode($request->get_body(), true);
         if (!is_array($payload) || empty($payload['raw_mime'])) {
+            self::log_event('request', 'rejected', 'invalid_payload', 'Missing raw_mime payload.');
             return new WP_Error('hccs_inbound_payload', __('A base64-encoded raw email message is required.', 'helpcenter-communication-suite'), array('status' => 400));
         }
         $raw = base64_decode((string) $payload['raw_mime'], true);
         if ($raw === false || $raw === '' || strlen($raw) > self::MAX_MESSAGE_BYTES) {
+            self::log_event('decode', 'rejected', 'invalid_or_oversize_raw_mime', 'Raw MIME was empty, invalid base64, or exceeded the size limit.');
             return new WP_Error('hccs_inbound_size', __('The email is empty, invalidly encoded, or exceeds the 15 MB receiving limit.', 'helpcenter-communication-suite'), array('status' => 413));
         }
 
         self::$parsed_parts = 0;
         $parsed = self::parse_entity($raw, 0);
-        if (is_wp_error($parsed)) return $parsed;
+        if (is_wp_error($parsed)) {
+            self::log_event('mime_parse', 'rejected', $parsed->get_error_code(), $parsed->get_error_message());
+            return $parsed;
+        }
         $headers = $parsed['headers'];
         $from = self::first_address($headers['from'] ?? '');
         $recipient_candidates = array();
@@ -54,12 +61,15 @@ final class HCCS_Inbound {
         $recipient_candidates = array_values(array_unique($recipient_candidates));
         $inbox = self::find_receiving_inbox($recipient_candidates);
         if (!$inbox) {
+            self::log_event('inbox_match', 'rejected', 'recipient_not_configured', 'No active receiving inbox matched the parsed recipients.', '', $from ?? '', implode(',', array_slice($recipient_candidates, 0, 3)));
             return new WP_Error('hccs_inbound_recipient', __('No active receiving inbox matches this email recipient.', 'helpcenter-communication-suite'), array('status' => 422));
         }
         if (!$from || !is_email($from) || strcasecmp($from, $inbox['email_address']) === 0) {
+            self::log_event('sender_validation', 'rejected', 'invalid_sender', 'Sender address was missing, invalid, or matched the receiving inbox.', '', $from, (string) $inbox['email_address'], (int) $inbox['inbox_id']);
             return new WP_Error('hccs_inbound_sender', __('The sender address is missing or invalid.', 'helpcenter-communication-suite'), array('status' => 422));
         }
         if (count($parsed['attachments']) > self::MAX_ATTACHMENTS) {
+            self::log_event('attachment_validation', 'rejected', 'too_many_attachments', 'Inbound message exceeded the attachment count limit.', '', $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], 0, 0, count($parsed['attachments']));
             return new WP_Error('hccs_inbound_attachments', __('This email contains too many attachments.', 'helpcenter-communication-suite'), array('status' => 413));
         }
 
@@ -71,7 +81,10 @@ final class HCCS_Inbound {
                 "SELECT message_id FROM {$wpdb->prefix}hccs_messages WHERE provider_message_id=%s LIMIT 1",
                 $message_id
             ));
-            if ($duplicate) return new WP_REST_Response(array('accepted' => true, 'duplicate' => true, 'message_id' => (int) $duplicate), 200);
+            if ($duplicate) {
+                self::log_event('deduplication', 'duplicate', 'provider_message_id_exists', 'A message with this provider Message-ID was already stored.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], 0, (int) $duplicate);
+                return new WP_REST_Response(array('accepted' => true, 'duplicate' => true, 'message_id' => (int) $duplicate), 200);
+            }
         }
 
         $subject = sanitize_text_field(self::decode_header($headers['subject'] ?? ''));
@@ -81,6 +94,7 @@ final class HCCS_Inbound {
             $text_body = wp_strip_all_tags($html_body);
         }
         if ($text_body === '' && $html_body === '') {
+            self::log_event('body_validation', 'rejected', 'empty_body', 'No readable text or HTML body was extracted.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id']);
             return new WP_Error('hccs_inbound_empty', __('The email contains no readable message body.', 'helpcenter-communication-suite'), array('status' => 422));
         }
 
@@ -88,7 +102,10 @@ final class HCCS_Inbound {
         $thread_id = self::match_thread((int) $inbox['inbox_id'], $from, $subject, $references);
         $customer_name = self::display_name($headers['from'] ?? '', $from);
         $stored_files = self::store_attachments($parsed['attachments']);
-        if (is_wp_error($stored_files)) return $stored_files;
+        if (is_wp_error($stored_files)) {
+            self::log_event('attachment_storage', 'failed', $stored_files->get_error_code(), $stored_files->get_error_message(), $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], 0, 0, count($parsed['attachments']));
+            return $stored_files;
+        }
 
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
@@ -126,6 +143,7 @@ final class HCCS_Inbound {
             if (!$insert_thread) {
                 $wpdb->query('ROLLBACK');
                 self::delete_stored_files($stored_files);
+                self::log_event('thread_persistence', 'failed', 'thread_insert_failed', 'Could not create the conversation row.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id']);
                 return new WP_Error('hccs_inbound_thread', __('Could not create the email conversation.', 'helpcenter-communication-suite'), array('status' => 500));
             }
             $thread_id = (int) $wpdb->insert_id;
@@ -156,6 +174,7 @@ final class HCCS_Inbound {
                 $duplicate = $wpdb->get_var($wpdb->prepare("SELECT message_id FROM {$messages} WHERE provider_message_id=%s", $message_id));
                 if ($duplicate) return new WP_REST_Response(array('accepted' => true, 'duplicate' => true, 'message_id' => (int) $duplicate), 200);
             }
+            self::log_event('message_persistence', 'failed', 'message_insert_failed', 'Could not persist the inbound message row.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id);
             return new WP_Error('hccs_inbound_message', __('Could not save the incoming email message.', 'helpcenter-communication-suite'), array('status' => 500));
         }
         $new_message_id = (int) $wpdb->insert_id;
@@ -173,6 +192,7 @@ final class HCCS_Inbound {
             if (!$saved) {
                 $wpdb->query('ROLLBACK');
                 self::delete_stored_files($stored_files);
+                self::log_event('attachment_persistence', 'failed', 'attachment_metadata_insert_failed', 'Could not persist attachment metadata.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
                 return new WP_Error('hccs_inbound_attachment', __('The email attachment metadata could not be saved.', 'helpcenter-communication-suite'), array('status' => 500));
             }
             $attachment_ids[] = (int) $wpdb->insert_id;
@@ -181,10 +201,12 @@ final class HCCS_Inbound {
         if ($thread_updated === false) {
             $wpdb->query('ROLLBACK');
             self::delete_stored_files($stored_files);
+            self::log_event('thread_persistence', 'failed', 'thread_update_failed', 'Could not update thread activity timestamp.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id);
             return new WP_Error('hccs_inbound_thread_update', __('The conversation could not be updated after receiving the message.', 'helpcenter-communication-suite'), array('status' => 500));
         }
         $wpdb->query('COMMIT');
 
+        self::log_event('persistence', 'accepted', 'message_stored', 'Inbound message and attachment metadata committed successfully.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
         HCCS_Inboxes::audit('message.received', 'message', $new_message_id, array('thread_id' => $thread_id, 'inbox_id' => (int) $inbox['inbox_id'], 'attachment_count' => count($stored_files)));
         // Assignment is idempotent: an already assigned thread is left untouched.
         // Retrying on each inbound message also covers a thread that previously
@@ -202,6 +224,26 @@ final class HCCS_Inbound {
             'new_thread' => $created_thread,
             'attachment_count' => count($stored_files),
         ), 201);
+    }
+
+    private static function log_event(string $stage, string $outcome, string $reason, string $detail, string $provider_message_id = '', string $sender = '', string $recipient = '', int $inbox_id = 0, int $thread_id = 0, int $message_id = 0, int $attachment_count = 0): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_inbound_events';
+        $wpdb->insert($table, array(
+            'request_id' => self::$request_id !== '' ? self::$request_id : wp_generate_uuid4(),
+            'stage' => sanitize_key($stage),
+            'outcome' => sanitize_key($outcome),
+            'reason_code' => sanitize_key($reason),
+            'detail_message' => substr(sanitize_text_field($detail), 0, 255),
+            'provider_message_id' => $provider_message_id !== '' ? substr(sanitize_text_field($provider_message_id), 0, 255) : null,
+            'sender_email' => is_email($sender) ? strtolower($sender) : '',
+            'recipient_email' => is_email($recipient) ? strtolower($recipient) : '',
+            'inbox_id' => $inbox_id ?: null,
+            'thread_id' => $thread_id ?: null,
+            'message_id' => $message_id ?: null,
+            'attachment_count' => max(0, $attachment_count),
+            'created_at' => current_time('mysql', true),
+        ));
     }
 
     private static function parse_entity(string $raw, int $depth) {
