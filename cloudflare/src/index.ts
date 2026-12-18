@@ -1,6 +1,6 @@
 import { json } from "./security";
 import { handleCloudflareEmail } from "./email-ingress";
-import type { Env, OutboundQueueMessage } from "./types";
+import type { Env } from "./types";
 
 /**
  * Agent workspace data and customer replies are persisted by WordPress.
