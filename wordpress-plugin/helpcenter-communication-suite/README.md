@@ -14,8 +14,9 @@ Upload the completed plugin ZIP through **WordPress → Plugins → Add Plugin �
 Activation creates isolated `{prefix}hccs_*` tables. It does not create any new WordPress roles or capabilities. Agent identity reuses the existing `hc_support_agent` role and `hc_agent_portal_access`, `hc_manage_ai_escalations`, and `hck_reply_tickets` capabilities. Supervisor access reuses `manage_options` and the existing `hck_is_supervisor_user()` check. Deactivation preserves data. The plugin does not modify HelpCenter/HCK tables, DNS, MX records or Cloudflare resources.
 
 Dedicated workspaces:
-- `/communication/admin/login/` and `/communication/admin/`
-- `/communication/agent/login/` and `/communication/agent/`
+- `/control/login/` and `/control/` — standalone administrator control centre
+- `/workspace/login/` and `/workspace/` — standalone agent workspace
+- Legacy `/communication/admin/` and `/communication/agent/` routes remain available as compatibility aliases.
 
 Agent access reuses the original HCK HelpCenter support-agent role and capability checks; no `hccs_email_agent`, `hccs_email_manager`, or `hccs_suite_admin` roles are required or created. Agents must also be assigned to the Communication Suite conversation to read or reply. Reply permission requires the original `hck_reply_tickets` capability. Supervisors use the existing HCK supervisor check and may review all conversations. Agent identity is derived server-side from the authenticated WordPress session.
 
