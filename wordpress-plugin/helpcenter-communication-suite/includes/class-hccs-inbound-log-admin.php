@@ -34,7 +34,7 @@ final class HCCS_Inbound_Log_Admin {
         }
 
         $outcome = sanitize_key(wp_unslash($_GET['outcome'] ?? ''));
-        $allowed = array('authenticated','accepted','assigned','unassigned','rejected','failed','duplicate');
+        $allowed = array('authenticated','accepted','assigned','unassigned','skipped','rejected','failed','duplicate');
         if (!in_array($outcome, $allowed, true)) $outcome = '';
         $where = $outcome !== '' ? $wpdb->prepare('WHERE outcome=%s', $outcome) : '';
         $rows = $wpdb->get_results("SELECT inbound_event_id,request_id,stage,outcome,reason_code,detail_message,provider_message_id,sender_email,recipient_email,inbox_id,thread_id,message_id,attachment_count,created_at FROM {$table} {$where} ORDER BY inbound_event_id DESC LIMIT 100", ARRAY_A);
