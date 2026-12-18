@@ -125,7 +125,7 @@ final class HCCS_Portal {
 
     private static function admin_workspace(): void {
         $view = sanitize_key(wp_unslash($_GET['view'] ?? 'overview'));
-        if (!in_array($view, array('overview', 'inboxes'), true)) $view = 'overview';
+        if (!in_array($view, array('overview', 'inboxes', 'teams'), true)) $view = 'overview';
         $notice = '';
         $notice_type = 'success';
 
@@ -133,26 +133,49 @@ final class HCCS_Portal {
             if (!HCCS_Authorization::can_manage_suite()) {
                 wp_die(esc_html__('You cannot manage inboxes.', 'helpcenter-communication-suite'), '', array('response' => 403));
             }
-            if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_inbox')) {
-                wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
-            }
-            $result = HCCS_Inboxes::create(wp_unslash($_POST));
-            if (is_wp_error($result)) {
-                $notice = $result->get_error_message();
-                $notice_type = 'error';
-            } else {
-                $notice = __('The inbox has been registered.', 'helpcenter-communication-suite');
+            $action = sanitize_key(wp_unslash($_POST['hccs_portal_action']));
+            if ($action === 'create_inbox') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_inbox')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $result = HCCS_Inboxes::create(wp_unslash($_POST));
                 $view = 'inboxes';
+                $notice = is_wp_error($result) ? $result->get_error_message() : __('The inbox has been registered.', 'helpcenter-communication-suite');
+                if (is_wp_error($result)) $notice_type = 'error';
+            } else {
+                if (!isset($_POST['hccs_team_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_team_nonce'])), 'hccs_portal_team')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'teams';
+                if ($action === 'create_team') {
+                    $result = HCCS_Teams::create(wp_unslash($_POST));
+                    $notice = is_wp_error($result) ? $result->get_error_message() : __('The email team has been created.', 'helpcenter-communication-suite');
+                } elseif ($action === 'save_team_member') {
+                    $result = HCCS_Teams::save_member(absint($_POST['team_id'] ?? 0), absint($_POST['user_id'] ?? 0), !empty($_POST['is_manager']), !empty($_POST['is_eligible']));
+                    $notice = is_wp_error($result) ? $result->get_error_message() : __('Team membership has been saved.', 'helpcenter-communication-suite');
+                } elseif ($action === 'remove_team_member') {
+                    $removed = HCCS_Teams::remove_member(absint($_POST['team_id'] ?? 0), absint($_POST['user_id'] ?? 0));
+                    $notice = $removed ? __('The agent was removed from this email team.', 'helpcenter-communication-suite') : __('No team membership was changed.', 'helpcenter-communication-suite');
+                } elseif ($action === 'save_inbox_route') {
+                    $result = HCCS_Teams::save_inbox_route(absint($_POST['inbox_id'] ?? 0), sanitize_key(wp_unslash($_POST['route_mode'] ?? 'team')), absint($_POST['team_id'] ?? 0));
+                    $notice = is_wp_error($result) ? $result->get_error_message() : __('Inbox routing has been saved.', 'helpcenter-communication-suite');
+                } else {
+                    $notice = __('Unknown team-management action.', 'helpcenter-communication-suite');
+                    $notice_type = 'error';
+                }
+                if (isset($result) && is_wp_error($result)) $notice_type = 'error';
             }
         }
 
         self::html_start(__('Communication Suite administration', 'helpcenter-communication-suite'));
         self::portal_header('admin');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/communication/admin/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/communication/admin/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><span>' . esc_html__('Teams, routing and sender settings are next in this workspace.', 'helpcenter-communication-suite') . '</span></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/communication/admin/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/communication/admin/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/communication/admin/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a></nav>';
         if ($notice !== '') echo '<div class="hccs-notice ' . esc_attr($notice_type) . '">' . esc_html($notice) . '</div>';
 
         if ($view === 'inboxes') {
             self::admin_inboxes_screen();
+        } elseif ($view === 'teams') {
+            self::admin_teams_screen();
         } else {
             global $wpdb;
             $table = $wpdb->prefix . 'hccs_inboxes';
@@ -165,6 +188,52 @@ final class HCCS_Portal {
         }
         echo '</main>';
         self::html_end();
+    }
+
+    private static function admin_teams_screen(): void {
+        $teams = HCCS_Teams::all();
+        $agents = HCCS_Teams::eligible_agents();
+        $inboxes = HCCS_Inboxes::all();
+        $routes = array();
+        foreach (HCCS_Teams::routes() as $route) $routes[(int) $route['inbox_id']] = $route;
+
+        echo '<h1>' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</h1><p class="hccs-muted">' . esc_html__('Build email-handling teams from existing HelpCenter support-agent accounts. These memberships and inbox routes affect Communication Suite email only; HCK ticket assignments and roles are not changed.', 'helpcenter-communication-suite') . '</p>';
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Create an email team', 'helpcenter-communication-suite') . '</h2><form method="post" class="hccs-form">';
+        wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
+        echo '<input type="hidden" name="hccs_portal_action" value="create_team"><label>' . esc_html__('Team name', 'helpcenter-communication-suite') . '<input name="team_name" type="text" maxlength="100" placeholder="Customer Support" required></label><button class="hccs-button" type="submit">' . esc_html__('Create team', 'helpcenter-communication-suite') . '</button></form></section>';
+
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Inbox routing', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Choose which email team receives each inbox, use a shared agent pool, or keep assignment manual. Saving a route changes only future routing configuration; it does not move existing threads.', 'helpcenter-communication-suite') . '</p>';
+        if (!$inboxes) echo '<p class="hccs-muted">' . esc_html__('Register an inbox before configuring its route.', 'helpcenter-communication-suite') . '</p>';
+        foreach ($inboxes as $inbox) {
+            $iid = (int) $inbox['inbox_id'];
+            $route = $routes[$iid] ?? array('route_mode' => $inbox['routing_mode'], 'team_id' => 0);
+            echo '<form method="post" class="hccs-route-form">';
+            wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
+            echo '<input type="hidden" name="hccs_portal_action" value="save_inbox_route"><input type="hidden" name="inbox_id" value="' . esc_attr((string) $iid) . '"><strong>' . esc_html($inbox['email_address']) . '</strong><select name="route_mode"><option value="team" ' . selected($route['route_mode'], 'team', false) . '>' . esc_html__('Specific team', 'helpcenter-communication-suite') . '</option><option value="shared_pool" ' . selected($route['route_mode'], 'shared_pool', false) . '>' . esc_html__('Shared agent pool', 'helpcenter-communication-suite') . '</option><option value="manual" ' . selected($route['route_mode'], 'manual', false) . '>' . esc_html__('Manual assignment', 'helpcenter-communication-suite') . '</option></select><select name="team_id"><option value="0">' . esc_html__('Select team', 'helpcenter-communication-suite') . '</option>';
+            foreach ($teams as $team) echo '<option value="' . esc_attr((string) $team['team_id']) . '" ' . selected((int) ($route['team_id'] ?? 0), (int) $team['team_id'], false) . '>' . esc_html($team['team_name']) . '</option>';
+            echo '</select><button class="hccs-button" type="submit">' . esc_html__('Save route', 'helpcenter-communication-suite') . '</button></form>';
+        }
+        echo '</section>';
+
+        echo '<h2>' . esc_html__('Email teams', 'helpcenter-communication-suite') . '</h2>';
+        if (!$teams) echo '<section class="hccs-panel"><p class="hccs-muted">' . esc_html__('No email teams have been created yet.', 'helpcenter-communication-suite') . '</p></section>';
+        foreach ($teams as $team) {
+            echo '<section class="hccs-panel"><h3>' . esc_html($team['team_name']) . '</h3><p class="hccs-muted">' . sprintf(esc_html__('%1$d agents · %2$d team managers', 'helpcenter-communication-suite'), (int) $team['member_count'], (int) $team['manager_count']) . '</p>';
+            echo '<div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Agent', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Email', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Team role', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Routing eligible', 'helpcenter-communication-suite') . '</th><th></th></tr></thead><tbody>';
+            foreach ($team['members'] as $member) {
+                echo '<tr><td>' . esc_html($member['display_name']) . '</td><td>' . esc_html($member['user_email']) . '</td><td>' . (!empty($member['is_manager']) ? esc_html__('Manager', 'helpcenter-communication-suite') : esc_html__('Agent', 'helpcenter-communication-suite')) . '</td><td>' . (!empty($member['is_eligible']) ? esc_html__('Yes', 'helpcenter-communication-suite') : esc_html__('No', 'helpcenter-communication-suite')) . '</td><td><form method="post">';
+                wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
+                echo '<input type="hidden" name="hccs_portal_action" value="remove_team_member"><input type="hidden" name="team_id" value="' . esc_attr((string) $team['team_id']) . '"><input type="hidden" name="user_id" value="' . esc_attr((string) $member['user_id']) . '"><button type="submit" class="hccs-link-button">' . esc_html__('Remove', 'helpcenter-communication-suite') . '</button></form></td></tr>';
+            }
+            if (!$team['members']) echo '<tr><td colspan="5">' . esc_html__('No agents have been added to this team.', 'helpcenter-communication-suite') . '</td></tr>';
+            echo '</tbody></table></div>';
+            echo '<form method="post" class="hccs-form hccs-member-form">';
+            wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
+            echo '<input type="hidden" name="hccs_portal_action" value="save_team_member"><input type="hidden" name="team_id" value="' . esc_attr((string) $team['team_id']) . '"><label>' . esc_html__('Existing HelpCenter agent', 'helpcenter-communication-suite') . '<select name="user_id" required><option value="">' . esc_html__('Select an agent', 'helpcenter-communication-suite') . '</option>';
+            foreach ($agents as $agent) echo '<option value="' . esc_attr((string) $agent->ID) . '">' . esc_html($agent->display_name . ' · ' . $agent->user_email) . '</option>';
+            echo '</select></label><div class="hccs-checks"><label><input type="checkbox" name="is_manager" value="1"> ' . esc_html__('Team manager', 'helpcenter-communication-suite') . '</label><label><input type="checkbox" name="is_eligible" value="1" checked> ' . esc_html__('Eligible for automatic assignment', 'helpcenter-communication-suite') . '</label></div><button class="hccs-button" type="submit">' . esc_html__('Add / update agent', 'helpcenter-communication-suite') . '</button></form></section>';
+        }
+        if (!$agents) echo '<p class="hccs-muted">' . esc_html__('No existing HelpCenter support-agent accounts were found. Create or authorize agents in HelpCenter first; this plugin will not create WordPress users or roles.', 'helpcenter-communication-suite') . '</p>';
     }
 
     private static function admin_inboxes_screen(): void {
@@ -274,7 +343,7 @@ final class HCCS_Portal {
             .hccs-top strong{margin-right:auto}.hccs-top a{color:#175cd3;text-decoration:none}.hccs-workspace{max-width:1180px;margin:48px auto;padding:0 24px}
             .hccs-panel{background:#fff;border:1px solid #e1e8f2;border-radius:14px;padding:24px;margin-top:24px;box-shadow:0 8px 28px #19365a0a}
             .hccs-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 30px}.hccs-nav a{padding:10px 14px;border-radius:9px;text-decoration:none;color:#40516b;background:#fff;border:1px solid #e1e8f2}.hccs-nav a.active{background:#175cd3;color:#fff;border-color:#175cd3}.hccs-nav span{margin-left:auto;color:#718096;font-size:12px}
-            .hccs-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}.hccs-stats .hccs-panel{margin:0}.hccs-stats small,.hccs-stats strong{display:block}.hccs-stats strong{font-size:30px;margin-top:8px}.hccs-muted{color:#68778d;line-height:1.6}.hccs-button{display:inline-flex;align-items:center;justify-content:center;background:#175cd3;color:#fff!important;border:0;border-radius:9px;padding:11px 16px;text-decoration:none;font-weight:650;cursor:pointer}.hccs-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;align-items:end}.hccs-form>label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-form input:not([type=checkbox]),.hccs-form select{height:43px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font:inherit;width:100%;background:#fff}.hccs-checks{grid-column:1/-1;display:flex;gap:18px;flex-wrap:wrap}.hccs-form button{justify-self:start}.hccs-table-wrap{overflow:auto}.hccs-table{width:100%;border-collapse:collapse;min-width:620px}.hccs-table th,.hccs-table td{text-align:left;padding:12px;border-bottom:1px solid #edf1f6}.hccs-table th{font-size:12px;color:#68778d}.hccs-table small{display:block;color:#718096;margin-top:4px}.hccs-notice{padding:12px 15px;border-radius:9px;margin:16px 0;background:#eaf7ef;color:#17623a}.hccs-notice.error{background:#fff0ef;color:#a42620}
+            .hccs-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}.hccs-stats .hccs-panel{margin:0}.hccs-stats small,.hccs-stats strong{display:block}.hccs-stats strong{font-size:30px;margin-top:8px}.hccs-muted{color:#68778d;line-height:1.6}.hccs-button{display:inline-flex;align-items:center;justify-content:center;background:#175cd3;color:#fff!important;border:0;border-radius:9px;padding:11px 16px;text-decoration:none;font-weight:650;cursor:pointer}.hccs-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;align-items:end}.hccs-form>label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-form input:not([type=checkbox]),.hccs-form select{height:43px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font:inherit;width:100%;background:#fff}.hccs-checks{grid-column:1/-1;display:flex;gap:18px;flex-wrap:wrap}.hccs-form button{justify-self:start}.hccs-route-form{display:grid;grid-template-columns:minmax(180px,1.4fr) minmax(150px,1fr) minmax(150px,1fr) auto;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #edf1f6}.hccs-route-form select,.hccs-member-form select{height:42px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;background:#fff;font:inherit;min-width:0}.hccs-member-form{margin-top:18px;padding-top:16px;border-top:1px solid #edf1f6}.hccs-link-button{border:0;background:transparent;color:#b42318;cursor:pointer}@media(max-width:760px){.hccs-route-form{grid-template-columns:1fr}.hccs-route-form button{justify-self:start}}.hccs-table-wrap{overflow:auto}.hccs-table{width:100%;border-collapse:collapse;min-width:620px}.hccs-table th,.hccs-table td{text-align:left;padding:12px;border-bottom:1px solid #edf1f6}.hccs-table th{font-size:12px;color:#68778d}.hccs-table small{display:block;color:#718096;margin-top:4px}.hccs-notice{padding:12px 15px;border-radius:9px;margin:16px 0;background:#eaf7ef;color:#17623a}.hccs-notice.error{background:#fff0ef;color:#a42620}
             .hccs-agent-layout{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:18px;align-items:start}.hccs-thread-row{display:block;padding:13px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-thread-row:hover{background:#f7f9fc}.hccs-thread-row strong,.hccs-thread-row span,.hccs-thread-row small{display:block}.hccs-thread-row span{margin:5px 0;color:#4b5b70}.hccs-thread-row small,.hccs-message small{font-size:11px;color:#7a8798}.hccs-thread-detail{min-height:360px}.hccs-back{display:inline-block;margin-bottom:16px;text-decoration:none}.hccs-message-list{display:flex;flex-direction:column;gap:12px;margin:20px 0}.hccs-message{border:1px solid #e6ebf2;border-radius:10px;padding:13px}.hccs-message div{margin-top:8px;white-space:normal;overflow-wrap:anywhere}.hccs-reply-form{display:grid;gap:12px;margin-top:18px}.hccs-reply-form label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-reply-form textarea{width:100%;min-height:120px;padding:12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;resize:vertical}.hccs-reply-form button{justify-self:start;border:0;border-radius:9px;background:#175cd3;color:#fff;padding:11px 17px;font-weight:700;cursor:pointer}.hccs-reply-form button:hover{background:#124aa8}@media(max-width:760px){.hccs-agent-layout{grid-template-columns:1fr}.hccs-nav span{margin-left:0}}
 
 
