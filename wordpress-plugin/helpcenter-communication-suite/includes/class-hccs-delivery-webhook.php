@@ -143,9 +143,14 @@ final class HCCS_Delivery_Webhook {
             $args = array();
             if ($provider_email_id !== '') { $where[] = 'provider_email_id=%s'; $args[] = $provider_email_id; }
             if ($provider_message_id !== '') { $where[] = 'provider_message_id=%s'; $args[] = $provider_message_id; }
-            $sql = 'SELECT message_id FROM ' . $messages . ' WHERE ' . implode(' OR ', $where) . ' ORDER BY message_id DESC LIMIT 1';
-            $message_id = (int) $wpdb->get_var($wpdb->prepare($sql, $args));
-            if (!$message_id) { $message_id = null; }
+            $sql = 'SELECT message_id FROM ' . $messages . ' WHERE (' . implode(' OR ', $where) . ')';
+            if ($recipient !== '') {
+                $sql .= ' AND recipient_email=%s';
+                $args[] = $recipient;
+            }
+            $candidates = $wpdb->get_col($wpdb->prepare($sql, $args));
+            // Never guess when a provider identifier maps to multiple rows.
+            $message_id = count($candidates) === 1 ? (int) $candidates[0] : null;
         }
 
         $inserted = $wpdb->insert($events, array(
