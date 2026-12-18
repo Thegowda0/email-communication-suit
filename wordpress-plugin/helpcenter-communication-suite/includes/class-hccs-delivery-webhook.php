@@ -182,6 +182,20 @@ final class HCCS_Delivery_Webhook {
             $message_id = count($candidates) === 1 ? (int) $candidates[0] : null;
         }
 
+        if ($wpdb->query('START TRANSACTION') === false) {
+            return new WP_REST_Response(array('error' => 'event_persistence_failed'), 500);
+        }
+        if ($message_id) {
+            $locked_message = $wpdb->get_var($wpdb->prepare(
+                "SELECT message_id FROM {$messages} WHERE message_id=%d FOR UPDATE",
+                $message_id
+            ));
+            if (!$locked_message) {
+                $wpdb->query('ROLLBACK');
+                return new WP_REST_Response(array('error' => 'message_lock_failed'), 500);
+            }
+        }
+
         $inserted = $wpdb->insert($events, array(
             'provider_event_id' => $provider_event_id,
             'message_id' => $message_id,
@@ -195,9 +209,54 @@ final class HCCS_Delivery_Webhook {
             'received_at' => current_time('mysql', true),
         ), array('%s','%d','%s','%s','%s','%s','%s','%s','%s','%s'));
         if ($inserted === false) {
+            $wpdb->query('ROLLBACK');
             $duplicate = $wpdb->get_var($wpdb->prepare("SELECT delivery_event_id FROM {$events} WHERE provider_event_id=%s", $provider_event_id));
             if ($duplicate) {
                 return new WP_REST_Response(array('accepted' => true, 'duplicate' => true), 200);
+            }
+            return new WP_REST_Response(array('error' => 'event_persistence_failed'), 500);
+        }
+
+        if ($message_id) {
+            if ($provider_email_id !== '') {
+                $provider_id_updated = $wpdb->update($messages, array('provider_email_id' => $provider_email_id),
+                    array('message_id' => $message_id), array('%s'), array('%d'));
+                if ($provider_id_updated === false) {
+                    $wpdb->query('ROLLBACK');
+                    return new WP_REST_Response(array('error' => 'message_update_failed'), 500);
+                }
+            }
+            if (!self::apply_event_state($message_id)) {
+                $wpdb->query('ROLLBACK');
+                return new WP_REST_Response(array('error' => 'message_state_update_failed'), 500);
+            }
+        }
+
+        if ($wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_REST_Response(array('error' => 'event_commit_failed'), 500);
+        }
+
+        if (!$message_id) {
+            // The provider may have sent the webhook before the outbound worker
+            // persisted SMTP2GO's email_id. Give the send transaction time to
+            // finish, then retry reconciliation once in the background.
+            if (!wp_next_scheduled('hccs_reconcile_delivery_events')) {
+                wp_schedule_single_event(time() + 60, 'hccs_reconcile_delivery_events');
+            }
+        }
+
+        if ($message_id) {
+            HCCS_Inboxes::audit('message.provider_' . $event, 'message', $message_id, array(
+                'provider_event_id' => $provider_event_id,
+                'provider_email_id' => $provider_email_id,
+                'recipient' => $recipient,
+                'event_time' => $event_time,
+                'detail' => $detail,
+            ));
+        }
+
+        return new WP_REST_Response(array('accepted' => true, 'duplicate' => true), 200);
             }
             return new WP_REST_Response(array('error' => 'event_persistence_failed'), 500);
         }
