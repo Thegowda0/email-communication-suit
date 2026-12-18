@@ -245,9 +245,9 @@ final class HCCS_Attachments {
         global $wpdb;
         return $wpdb->update(
             $wpdb->prefix . 'hccs_attachments',
-            array('scan_status' => $status, 'scan_started_at' => null, 'scan_last_error' => ''),
+            array('scan_status' => $status, 'scan_started_at' => null, 'scan_attempts' => 0, 'scan_last_error' => ''),
             array('attachment_id' => $attachment_id),
-            array('%s', '%s', '%s'),
+            array('%s', '%s', '%d', '%s'),
             array('%d')
         ) !== false;
     }
@@ -381,9 +381,9 @@ final class HCCS_Attachments {
         global $wpdb;
         return $wpdb->update(
             $wpdb->prefix.'hccs_internal_attachments',
-            array('scan_status'=>$status,'scan_started_at'=>null,'scan_last_error'=>''),
+            array('scan_status'=>$status,'scan_started_at'=>null,'scan_attempts'=>0,'scan_last_error'=>''),
             array('attachment_id'=>$attachment_id),
-            array('%s','%s','%s'),
+            array('%s','%s','%d','%s'),
             array('%d')
         ) !== false;
     }
