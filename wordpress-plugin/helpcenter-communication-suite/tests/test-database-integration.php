@@ -295,6 +295,64 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_inbound_attachment_metadata_failure_rolls_back_rows_and_encrypted_files(): void {
+        global $wpdb;
+        $address = 'attachment-failure-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $provider_id = '<' . wp_generate_uuid4() . '@example.net>';
+        $boundary = 'hccs-' . wp_generate_password(18, false, false);
+        $raw = "From: Test Customer <customer@example.org>\r\n"
+            . "To: {$address}\r\n"
+            . "Message-ID: {$provider_id}\r\n"
+            . "Subject: Attachment rollback test\r\n"
+            . "MIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/mixed; boundary=\"{$boundary}\"\r\n\r\n"
+            . "--{$boundary}\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+            . "Please review the attached file.\r\n"
+            . "--{$boundary}\r\n"
+            . "Content-Type: application/pdf; name=\"rollback.pdf\"\r\n"
+            . "Content-Disposition: attachment; filename=\"rollback.pdf\"\r\n"
+            . "Content-Transfer-Encoding: base64\r\n\r\n"
+            . base64_encode("%PDF-1.4\\nrollback test") . "\r\n"
+            . "--{$boundary}--\r\n";
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'display_name' => 'Attachment rollback test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $upload = wp_upload_dir();
+        $private_dir = trailingslashit($upload['basedir']) . 'hccs-private';
+        $before_files = glob($private_dir . '/*.enc') ?: array();
+        $request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+        $request->set_body(wp_json_encode(array('raw_mime' => base64_encode($raw))));
+        $force_attachment_insert_failure = static function ($sql) use ($wpdb) {
+            if (stripos($sql, 'INSERT INTO') === 0 && stripos($sql, $wpdb->prefix . 'hccs_attachments') !== false) {
+                return 'INSERT INTO hccs_forced_attachment_failure (invalid_column) VALUES (1)';
+            }
+            return $sql;
+        };
+
+        try {
+            add_filter('query', $force_attachment_insert_failure, 999);
+            $response = HCCS_Inbound::receive($request);
+            remove_filter('query', $force_attachment_insert_failure, 999);
+            $this->assertWPError($response);
+            $this->assertSame('hccs_inbound_attachment', $response->get_error_code());
+            $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE provider_message_id=%s", $provider_id
+            )));
+            $this->assertSame(array_values($before_files), array_values(glob($private_dir . '/*.enc') ?: array()), 'Failed metadata persistence must remove the encrypted object.');
+        } finally {
+            remove_filter('query', $force_attachment_insert_failure, 999);
+            $wpdb->delete($wpdb->prefix . 'hccs_inbound_events', array('provider_message_id' => $provider_id), array('%s'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+        }
+    }
+
     public function test_inbound_attachment_is_encrypted_and_waits_for_scan(): void {
         global $wpdb;
         $address = 'attachment-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
