@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '12';
+    public const DB_VERSION = '13';
 
     public static function activate(): void {
         self::install_schema();
@@ -161,10 +161,14 @@ final class HCCS_Installer {
             mime_type varchar(190) NOT NULL DEFAULT 'application/octet-stream',
             file_size bigint(20) unsigned NOT NULL DEFAULT 0,
             scan_status varchar(20) NOT NULL DEFAULT 'pending',
+            scan_started_at datetime NULL,
+            scan_attempts int(10) unsigned NOT NULL DEFAULT 0,
+            scan_last_error varchar(100) NOT NULL DEFAULT '',
             created_at datetime NOT NULL,
             PRIMARY KEY  (attachment_id),
-            KEY message_id (message_id)
-        ) {$charset} ENGINE=InnoDB;";
+            KEY message_id (message_id),
+            KEY scan_status_started (scan_status,scan_started_at)
+        ) {$charset} ENGINE=InnoDB;"
 
         $sql[] = "CREATE TABLE {$p}outbox (
             outbox_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -285,11 +289,15 @@ final class HCCS_Installer {
             mime_type varchar(190) NOT NULL DEFAULT 'application/octet-stream',
             file_size bigint(20) unsigned NOT NULL DEFAULT 0,
             scan_status varchar(20) NOT NULL DEFAULT 'pending',
+            scan_started_at datetime NULL,
+            scan_attempts int(10) unsigned NOT NULL DEFAULT 0,
+            scan_last_error varchar(100) NOT NULL DEFAULT '',
             created_at datetime NOT NULL,
             PRIMARY KEY  (attachment_id),
             KEY message_id (message_id),
-            KEY conversation_id (conversation_id)
-        ) {$charset} ENGINE=InnoDB;";
+            KEY conversation_id (conversation_id),
+            KEY scan_status_started (scan_status,scan_started_at)
+        ) {$charset} ENGINE=InnoDB;"
 
         $sql[] = "CREATE TABLE {$p}internal_notifications (
             notification_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
