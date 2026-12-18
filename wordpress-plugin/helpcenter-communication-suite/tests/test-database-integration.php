@@ -1439,7 +1439,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $agent_id = self::factory()->user->create(array('role'=>'hc_support_agent'));
         wp_set_current_user($agent_id);
         $pool_key = 'qa-pool-' . strtolower(wp_generate_password(8,false,false));
-        $pool_id = 0; $inbox_id = 0;
+        $pool_id = 0; $inbox_id = 0; $thread_id = 0;
         try {
             $pool_id = HCCS_Teams::create_pool(array('pool_name'=>'QA Shared Pool','pool_key'=>$pool_key));
             $this->assertNotWPError($pool_id);
@@ -1453,7 +1453,23 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $route = HCCS_Teams::route_for_inbox($inbox_id);
             $this->assertSame('pool',$route['route_mode']);
             $this->assertSame($pool_key,$route['pool_key']);
+
+            $this->assertTrue(HCCS_Teams::set_agent_presence($agent_id, 'available', 5));
+            $now = current_time('mysql', true);
+            $inserted = $wpdb->insert($wpdb->prefix.'hccs_threads', array(
+                'customer_email'=>'pool-customer@example.org','customer_name'=>'Pool Customer',
+                'subject'=>'Named pool assignment test','inbox_id'=>$inbox_id,'assigned_user_id'=>null,
+                'assigned_team_id'=>null,'status'=>'open','priority'=>'normal',
+                'last_message_at'=>$now,'created_at'=>$now,'updated_at'=>$now,
+            ), array('%s','%s','%s','%d','%d','%d','%s','%s','%s','%s','%s'));
+            $this->assertNotFalse($inserted);
+            $thread_id = (int)$wpdb->insert_id;
+            $assignment = HCCS_Teams::assign_thread($thread_id);
+            $this->assertNotWPError($assignment);
+            $this->assertTrue(!empty($assignment['assigned']));
+            $this->assertSame($agent_id, (int)$assignment['user_id']);
         } finally {
+            if ($thread_id) $wpdb->delete($wpdb->prefix.'hccs_threads',array('thread_id'=>$thread_id),array('%d'));
             if ($inbox_id) { $wpdb->delete($wpdb->prefix.'hccs_routes',array('inbox_id'=>$inbox_id),array('%d')); $wpdb->delete($wpdb->prefix.'hccs_inboxes',array('inbox_id'=>$inbox_id),array('%d')); }
             if ($pool_id) { $wpdb->delete($wpdb->prefix.'hccs_pool_members',array('pool_id'=>$pool_id),array('%d')); $wpdb->delete($wpdb->prefix.'hccs_pools',array('pool_id'=>$pool_id),array('%d')); }
             wp_delete_user($agent_id); wp_set_current_user(0);
