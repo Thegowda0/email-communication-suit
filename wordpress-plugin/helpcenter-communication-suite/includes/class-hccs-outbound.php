@@ -120,7 +120,9 @@ final class HCCS_Outbound {
         $domain = substr(strrchr($row['inbox_email'], '@') ?: '@localhost.invalid', 1);
         $rfc_message_id = (string) ($row['provider_message_id'] ?? '');
         if ($rfc_message_id === '') {
-            $rfc_message_id = '<hccs-' . $message_id . '.' . wp_generate_password(12, false, false) . '@' . sanitize_text_field($domain) . '>';
+            $domain = strtolower((string) preg_replace('/[^a-zA-Z0-9.-]/', '', $domain));
+            if ($domain === '') { $domain = 'localhost.invalid'; }
+            $rfc_message_id = '<hccs-' . $message_id . '@' . $domain . '>';
         }
         $headers = array(
             array('header' => 'Message-ID', 'value' => $rfc_message_id),
