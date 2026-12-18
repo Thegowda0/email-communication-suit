@@ -42,6 +42,7 @@ register_deactivation_hook(__FILE__, array('HCCS_Installer', 'deactivate'));
 add_action('plugins_loaded', static function (): void {
     HCCS_Installer::maybe_upgrade();
     HCCS_REST::init();
+    HCCS_Admin::init();
     HCCS_Outbound::init();
     HCCS_Scanner::init();
     add_action('rest_api_init', array('HCCS_Inbound', 'register_routes'));
