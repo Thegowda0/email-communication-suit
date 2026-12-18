@@ -24,7 +24,7 @@ final class HCCS_Admin {
         add_menu_page(__('Communication Suite', 'helpcenter-communication-suite'), __('Communication Suite', 'helpcenter-communication-suite'), 'hccs_manage', 'hccs-home', array(__CLASS__, 'dashboard'), 'dashicons-email-alt2', 57);
         add_submenu_page('hccs-home', __('Overview', 'helpcenter-communication-suite'), __('Overview', 'helpcenter-communication-suite'), 'hccs_manage', 'hccs-home', array(__CLASS__, 'dashboard'));
         add_submenu_page('hccs-home', __('Email Accounts', 'helpcenter-communication-suite'), __('Email Accounts', 'helpcenter-communication-suite'), 'hccs_manage_inboxes', 'hccs-inboxes', array(__CLASS__, 'inboxes'));
-        add_submenu_page('hccs-home', __('Sender Verification', 'helpcenter-communication-suite'), __('Sender Verification', 'helpcenter-communication-suite'), 'hccs_manage_inboxes', 'hccs-senders', array(__CLASS__, 'sender_verification'));
+        add_submenu_page('hccs-home', __('Sender Verification', 'helpcenter-communication-suite'), __('Sender Verification', 'helpcenter-communication-suite'), 'manage_options', 'hccs-senders', array(__CLASS__, 'sender_verification'));
         add_submenu_page('hccs-home', __('Integration', 'helpcenter-communication-suite'), __('Integration', 'helpcenter-communication-suite'), 'manage_options', 'hccs-integration', array(__CLASS__, 'integration'));
     }
 
@@ -113,7 +113,7 @@ final class HCCS_Admin {
     }
 
     public static function sender_action(): void {
-        if (!current_user_can('hccs_manage_inboxes')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
         check_admin_referer('hccs_sender_action');
         $action = sanitize_key(wp_unslash($_POST['sender_action'] ?? ''));
         $value = sanitize_text_field(wp_unslash($_POST['sender_value'] ?? ''));
@@ -142,7 +142,7 @@ final class HCCS_Admin {
     }
 
     public static function sender_verification(): void {
-        if (!current_user_can('hccs_manage_inboxes')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
         self::header(__('Sender Verification', 'helpcenter-communication-suite'), __('Verify the company email domains or individual sender addresses in SMTP2GO before enabling outbound replies.', 'helpcenter-communication-suite'));
         $settings = get_option('hccs_settings', array());
         $configured = !empty($settings['service_api_url']) && defined('HCCS_SERVICE_API_TOKEN') && HCCS_SERVICE_API_TOKEN;
