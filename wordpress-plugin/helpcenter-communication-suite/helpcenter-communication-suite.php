@@ -17,12 +17,17 @@ require_once HCCS_DIR . 'includes/class-hccs-installer.php';
 require_once HCCS_DIR . 'includes/class-hccs-inboxes.php';
 require_once HCCS_DIR . 'includes/class-hccs-rest.php';
 require_once HCCS_DIR . 'includes/class-hccs-admin.php';
+require_once HCCS_DIR . 'includes/class-hccs-portal.php';
 
-register_activation_hook(__FILE__, array('HCCS_Installer', 'activate'));
+register_activation_hook(__FILE__, static function (): void {
+    HCCS_Installer::activate();
+    HCCS_Portal::register_routes();
+    flush_rewrite_rules();
+});
 register_deactivation_hook(__FILE__, array('HCCS_Installer', 'deactivate'));
 
 add_action('plugins_loaded', static function (): void {
     HCCS_Installer::maybe_upgrade();
     HCCS_REST::init();
-    HCCS_Admin::init();
+    HCCS_Portal::init();
 });
