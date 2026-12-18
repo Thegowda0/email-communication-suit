@@ -101,13 +101,13 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertNotWPError($inbox);
         $inbox_id = (int) $inbox['inbox_id'];
 
-        $raw_mime = "From: Test Customer <customer@example.org>\\r\\n"
-            . "To: {$address}\\r\\n"
-            . "Message-ID: {$provider_id}\\r\\n"
-            . "Subject: Inbound integration test\\r\\n"
-            . "MIME-Version: 1.0\\r\\n"
-            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
-            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
+        $raw_mime = "From: Test Customer <customer@example.org>\r\n"
+            . "To: {$address}\r\n"
+            . "Message-ID: {$provider_id}\r\n"
+            . "Subject: Inbound integration test\r\n"
+            . "MIME-Version: 1.0\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\n"
+            . "Content-Transfer-Encoding: 8bit\r\n\r\n"
             . "Please help with my order.";
         $request = new WP_REST_Request('POST', '/hccs/v1/inbound');
         $request->set_body(wp_json_encode(array('raw_mime' => base64_encode($raw_mime))));
