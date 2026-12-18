@@ -82,6 +82,27 @@ final class HCCS_Attachments {
     }
 
     /**
+     * Returns decrypted bytes only to trusted server-side scanner integrations.
+     * Do not expose this method through a public REST or frontend endpoint.
+     */
+    public static function read_for_scanner(int $attachment_id) {
+        $attachment = self::get_record($attachment_id);
+        if (!$attachment) return new WP_Error('hccs_attachment_missing', __('Attachment not found.', 'helpcenter-communication-suite'));
+        $key = (string) $attachment['object_key'];
+        if (!preg_match('/^local:enc1:([a-zA-Z0-9]{32})\\.enc$/', $key, $match)) return new WP_Error('hccs_attachment_key', __('Invalid attachment storage reference.', 'helpcenter-communication-suite'));
+        $upload = wp_upload_dir();
+        $base = empty($upload['error']) ? realpath(trailingslashit($upload['basedir']) . 'hccs-private') : false;
+        $path = $base ? realpath($base . DIRECTORY_SEPARATOR . $match[1] . '.enc') : false;
+        if (!$base || !$path || strpos($path, $base . DIRECTORY_SEPARATOR) !== 0 || !is_readable($path)) return new WP_Error('hccs_attachment_file_missing', __('Private attachment file unavailable.', 'helpcenter-communication-suite'));
+        $encrypted = file_get_contents($path);
+        if (!is_string($encrypted) || strlen($encrypted) < 33 || substr($encrypted, 0, 5) !== 'HCCS1' || !function_exists('openssl_decrypt')) return new WP_Error('hccs_attachment_decrypt', __('Attachment decryption unavailable.', 'helpcenter-communication-suite'));
+        $key_material = hash('sha256', wp_salt('auth') . (defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') ? HCCS_ATTACHMENT_ENCRYPTION_KEY : ''), true);
+        $plain = openssl_decrypt(substr($encrypted, 33), 'aes-256-gcm', $key_material, OPENSSL_RAW_DATA, substr($encrypted, 5, 12), substr($encrypted, 17, 16));
+        if ($plain === false) return new WP_Error('hccs_attachment_decrypt', __('Attachment integrity check failed.', 'helpcenter-communication-suite'));
+        return array('data' => $plain, 'file_name' => $attachment['file_name'], 'mime_type' => $attachment['mime_type']);
+    }
+
+    /**
      * Scanner integrations may call this method after inspecting the encrypted
      * object through a trusted server-side integration. Unknown states fail closed.
      */
