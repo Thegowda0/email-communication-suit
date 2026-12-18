@@ -18,8 +18,10 @@ final class HCCS_Authorization {
         $user = $user instanceof WP_User ? $user : wp_get_current_user();
         if (!$user || !$user->exists()) return false;
         if (user_can($user, 'manage_options')) return true;
-        return function_exists('hck_is_supervisor_user') && (int) $user->ID === get_current_user_id()
-            && hck_is_supervisor_user();
+        // The legacy HCK helper accepts an explicit WordPress user ID. Passing
+        // the checked user's ID avoids relying on whichever user is globally current.
+        return function_exists('hck_is_supervisor_user')
+            && (bool) hck_is_supervisor_user((int) $user->ID);
     }
 
     public static function can_access_agent_workspace($user = null): bool {
