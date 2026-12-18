@@ -1506,4 +1506,60 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+
+    public function test_sender_verification_is_wordpress_persisted_and_uses_smtp2go_directly(): void {
+        global $wpdb;
+        if (!defined('HCCS_SMTP2GO_API_KEY')) define('HCCS_SMTP2GO_API_KEY', 'test-key-not-a-real-credential');
+        $requests = array();
+        $mock = static function ($preempt, $args, $url) use (&$requests) {
+            if (strpos((string) $url, 'api.smtp2go.com/v3/') === false) return $preempt;
+            $requests[] = array('url' => $url, 'body' => json_decode((string) ($args['body'] ?? ''), true), 'headers' => $args['headers'] ?? array());
+            if (strpos((string) $url, 'domain/add') !== false) {
+                return array('headers'=>array(), 'body'=>wp_json_encode(array('data'=>array('domain'=>'example.net','dns_records'=>array(array('type'=>'TXT'))))), 'response'=>array('code'=>200,'message'=>'OK'), 'cookies'=>array(), 'filename'=>null);
+            }
+            if (strpos((string) $url, 'domain/view') !== false) {
+                return array('headers'=>array(), 'body'=>wp_json_encode(array('data'=>array('domains'=>array(array('domain'=>'example.net','verified'=>true))))), 'response'=>array('code'=>200,'message'=>'OK'), 'cookies'=>array(), 'filename'=>null);
+            }
+            if (strpos((string) $url, 'single_sender_emails/add') !== false) {
+                return array('headers'=>array(), 'body'=>wp_json_encode(array('data'=>array('email_address'=>'agent@example.net','status'=>'pending'))), 'response'=>array('code'=>200,'message'=>'OK'), 'cookies'=>array(), 'filename'=>null);
+            }
+            return array('headers'=>array(), 'body'=>wp_json_encode(array('data'=>array('single_sender_emails'=>array(array('email_address'=>'agent@example.net','verified'=>true))))), 'response'=>array('code'=>200,'message'=>'OK'), 'cookies'=>array(), 'filename'=>null);
+        };
+        add_filter('pre_http_request', $mock, 10, 3);
+        try {
+            $added_domain = HCCS_Sender_Verification::add_domain('EXAMPLE.NET.');
+            $this->assertIsArray($added_domain);
+            $this->assertSame('pending_dns', $added_domain['status']);
+            $this->assertSame(false, $requests[0]['body']['auto_verify']);
+            $this->assertSame(false, $requests[0]['body']['requisition_ssl']);
+
+            $checked_domain = HCCS_Sender_Verification::refresh_domain('example.net');
+            $this->assertIsArray($checked_domain);
+            $this->assertSame('verified', $checked_domain['status']);
+
+            $added_email = HCCS_Sender_Verification::request_email('AGENT@example.net');
+            $this->assertIsArray($added_email);
+            $this->assertSame('pending_verification', $added_email['status']);
+            $checked_email = HCCS_Sender_Verification::refresh_email('agent@example.net');
+            $this->assertIsArray($checked_email);
+            $this->assertSame('verified', $checked_email['status']);
+
+            $rows = $wpdb->get_results("SELECT sender_type,sender_value,provider_status FROM {$wpdb->prefix}hccs_sender_verifications ORDER BY sender_type", ARRAY_A);
+            $this->assertCount(2, $rows);
+            $this->assertSame('verified', $rows[0]['provider_status']);
+            $this->assertSame('verified', $rows[1]['provider_status']);
+            $this->assertCount(4, $requests);
+            $this->assertStringContainsString('api.smtp2go.com/v3/', $requests[0]['url']);
+        } finally {
+            remove_filter('pre_http_request', $mock, 10);
+            $wpdb->delete($wpdb->prefix . 'hccs_sender_verifications', array('sender_value'=>'example.net'), array('%s'));
+            $wpdb->delete($wpdb->prefix . 'hccs_sender_verifications', array('sender_value'=>'agent@example.net'), array('%s'));
+        }
+    }
+
+    public function test_sender_verification_rejects_invalid_values_without_provider_request(): void {
+        $this->assertWPError(HCCS_Sender_Verification::add_domain('not a domain'));
+        $this->assertWPError(HCCS_Sender_Verification::request_email('invalid-email'));
+    }
+
 }
