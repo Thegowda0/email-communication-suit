@@ -202,6 +202,8 @@ final class HCCS_Attachments {
         if (!empty($upload['error'])) return new WP_Error('hccs_internal_attachment_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'));
         $base = trailingslashit($upload['basedir']).'hccs-private';
         if (!wp_mkdir_p($base)) return new WP_Error('hccs_internal_attachment_storage', __('Private attachment storage could not be created.', 'helpcenter-communication-suite'));
+        if (!file_exists(trailingslashit($base).'index.php')) file_put_contents(trailingslashit($base).'index.php', "<?php\n// Private encrypted HelpCenter attachment storage.\n");
+        if (!file_exists(trailingslashit($base).'.htaccess')) file_put_contents(trailingslashit($base).'.htaccess', "Deny from all\nRequire all denied\n");
         $id = bin2hex(random_bytes(16));
         $nonce = random_bytes(12);
         $key = hash('sha256',HCCS_ATTACHMENT_ENCRYPTION_KEY,true);
