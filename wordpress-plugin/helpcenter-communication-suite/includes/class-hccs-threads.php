@@ -68,6 +68,14 @@ final class HCCS_Threads {
              ORDER BY created_at ASC, message_id ASC LIMIT 1000",
             $thread_id
         ), ARRAY_A) ?: array();
+        foreach ($messages as &$message) {
+            $message['attachments'] = $wpdb->get_results($wpdb->prepare(
+                "SELECT attachment_id, file_name, mime_type, file_size, scan_status
+                 FROM {$wpdb->prefix}hccs_attachments WHERE message_id=%d ORDER BY attachment_id ASC",
+                (int) $message['message_id']
+            ), ARRAY_A) ?: array();
+        }
+        unset($message);
         return array('thread' => $thread, 'messages' => $messages);
     }
 
