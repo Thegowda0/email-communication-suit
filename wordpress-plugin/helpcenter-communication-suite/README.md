@@ -78,6 +78,11 @@ The supervisor-only team administration screen supports creating email teams, ad
 - The audit screen is an operational event view, not a complete forensic access log. Failed download attempts, all administrative page views, raw HTTP requests and filesystem/backup-level deletion are not currently recorded.
 - Audit records are read-only through the admin screen. Retention/automatic purge is not enabled; define an audit retention policy before adding automatic cleanup.
 
+## Audit history export
+- Administrators can export the currently selected audit filters as CSV from Communication Suite → Audit History.
+- Export includes at most the newest 10,000 matching rows and is protected by the WordPress administrator capability check and a nonce.
+- Spreadsheet formula-like cell prefixes are neutralized before CSV output. Treat exported audit files as sensitive operational records and store them according to the organization's access and retention rules.
+
 ## Retention policy configuration
 - Supervisors can configure audit-history and quarantined-attachment retention windows in Communication Suite → Retention Policies.
 - Supported windows are disabled/retain indefinitely, 30, 90, 180 or 365 days. Both policies default to disabled.
