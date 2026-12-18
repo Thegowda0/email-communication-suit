@@ -67,7 +67,10 @@ export async function handleCloudflareEmail(message: ForwardableEmailMessage, en
     return;
   }
 
-  const payload = JSON.stringify({\n    raw_mime: bytesToBase64(new Uint8Array(raw)),\n    envelope_recipient: message.to.trim().toLowerCase(),\n  });
+  const payload = JSON.stringify({
+    raw_mime: bytesToBase64(new Uint8Array(raw)),
+    envelope_recipient: message.to.trim().toLowerCase(),
+  });
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const signature = await signRequest(timestamp, payload, env.INBOUND_WEBHOOK_SECRET);
 
