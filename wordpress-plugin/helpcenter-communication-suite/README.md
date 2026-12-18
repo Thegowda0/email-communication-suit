@@ -78,6 +78,14 @@ The supervisor-only team administration screen supports creating email teams, ad
 - The audit screen is an operational event view, not a complete forensic access log. Failed download attempts, all administrative page views, raw HTTP requests and filesystem/backup-level deletion are not currently recorded.
 - Audit records are read-only through the admin screen. Retention/automatic purge is not enabled; define an audit retention policy before adding automatic cleanup.
 
+## Audit integrity verification
+- New audit events are serialized with a MySQL advisory lock and receive an HMAC-SHA256 event hash linked to the previous hashed event.
+- The HMAC key is derived from the WordPress authentication salt; it is not stored in the audit table. A separately stored chain-head marker helps detect removal of the newest chained record.
+- Administrators can run **Verify audit integrity** from Communication Suite → Audit History. The verifier checks event contents, predecessor links and the stored chain head.
+- Records created before this feature have no hash and are reported separately as legacy/unverified. They are not retroactively represented as verified.
+- If the advisory lock cannot be acquired, the event is still saved without a hash and the next integrity check flags an unchained record after the chain has started.
+- This is tamper-evidence, not immutable/WORM storage. A database administrator with access to both the database and WordPress salts/configuration may be able to alter records and markers. Backups and external log shipping remain necessary for stronger assurance.
+
 ## Audit history export
 - Administrators can export the currently selected audit filters as CSV from Communication Suite → Audit History.
 - Export includes at most the newest 10,000 matching rows and is protected by the WordPress administrator capability check and a nonce.
