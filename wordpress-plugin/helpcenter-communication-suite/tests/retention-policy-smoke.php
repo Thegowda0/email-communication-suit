@@ -75,4 +75,4 @@ hccs_assert(str_contains($source, "HCCS_Inboxes::audit('retention.inbound_events
 hccs_assert(str_contains($source, "ROLLBACK"), 'cleanup contains rollback handling');
 hccs_assert(str_contains($source, "COMMIT"), 'cleanup explicitly commits its transaction');
 
-echo "Retention policy smoke tests passed (10 assertions).\n";
+echo "Retention policy smoke tests passed (14 assertions).\n";
