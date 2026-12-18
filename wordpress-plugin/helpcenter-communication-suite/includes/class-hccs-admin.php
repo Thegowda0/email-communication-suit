@@ -8,6 +8,7 @@ final class HCCS_Admin {
         add_action('admin_post_hccs_sender_action', array(__CLASS__, 'sender_action'));
         add_action('admin_post_hccs_team_action', array(__CLASS__, 'team_action'));
         add_action('admin_post_hccs_retry_delivery', array(__CLASS__, 'retry_delivery'));
+        add_action('admin_post_hccs_reconcile_delivery_events', array(__CLASS__, 'reconcile_delivery_events'));
         add_action('admin_post_hccs_rescan_attachment', array(__CLASS__, 'rescan_attachment'));
         add_action('admin_post_hccs_delete_quarantined_attachment', array(__CLASS__, 'delete_quarantined_attachment'));
         add_action('admin_init', array(__CLASS__, 'register_settings'));
@@ -31,6 +32,7 @@ final class HCCS_Admin {
         add_submenu_page('hccs-home', __('Teams & Agents', 'helpcenter-communication-suite'), __('Teams & Agents', 'helpcenter-communication-suite'), 'manage_options', 'hccs-teams', array(__CLASS__, 'teams_agents'));
         add_submenu_page('hccs-home', __('Sender Verification', 'helpcenter-communication-suite'), __('Sender Verification', 'helpcenter-communication-suite'), 'manage_options', 'hccs-senders', array(__CLASS__, 'sender_verification'));
         add_submenu_page('hccs-home', __('Delivery Queue', 'helpcenter-communication-suite'), __('Delivery Queue', 'helpcenter-communication-suite'), 'manage_options', 'hccs-delivery', array(__CLASS__, 'delivery_queue'));
+        add_submenu_page('hccs-home', __('Unmatched Delivery Events', 'helpcenter-communication-suite'), __('Unmatched Events', 'helpcenter-communication-suite'), 'manage_options', 'hccs-delivery-events', array(__CLASS__, 'delivery_events'));
         add_submenu_page('hccs-home', __('Attachment Security', 'helpcenter-communication-suite'), __('Attachment Security', 'helpcenter-communication-suite'), 'manage_options', 'hccs-attachments', array(__CLASS__, 'attachment_security'));
         add_submenu_page('hccs-home', __('Integration', 'helpcenter-communication-suite'), __('Integration', 'helpcenter-communication-suite'), 'manage_options', 'hccs-integration', array(__CLASS__, 'integration'));
     }
@@ -367,6 +369,69 @@ final class HCCS_Admin {
         $pages = max(1, (int)ceil($total / $per_page));
         if ($pages > 1) {
             echo '<div class="tablenav"><div class="tablenav-pages">' . wp_kses_post(paginate_links(array('base'=>add_query_arg('paged','%#%'),'format'=>'','current'=>$page,'total'=>$pages,'prev_text'=>__('&laquo; Previous'),'next_text'=>__('Next &raquo;')))) . '</div></div>';
+        }
+        echo '</div>';
+    }
+
+    public static function reconcile_delivery_events(): void {
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        check_admin_referer('hccs_reconcile_delivery_events');
+        $result = HCCS_Delivery_Webhook::reconcile_unmatched(500);
+        set_transient('hccs_delivery_reconcile_' . get_current_user_id(), $result, 180);
+        wp_safe_redirect(admin_url('admin.php?page=hccs-delivery-events&hccs_result=reconciled'));
+        exit;
+    }
+
+    public static function delivery_events(): void {
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_delivery_events';
+        $page = max(1, absint($_GET['paged'] ?? 1));
+        $per_page = 25;
+        $offset = ($page - 1) * $per_page;
+        $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table} WHERE message_id IS NULL");
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT delivery_event_id,provider_event_id,provider_email_id,provider_message_id,event_type,event_time,recipient_email,received_at
+             FROM {$table} WHERE message_id IS NULL
+             ORDER BY delivery_event_id DESC LIMIT %d OFFSET %d",
+            $per_page, $offset
+        ), ARRAY_A);
+        $counts = array(
+            'unmatched' => $total,
+            'matched' => (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table} WHERE message_id IS NOT NULL"),
+        );
+        self::header(__('Unmatched Delivery Events', 'helpcenter-communication-suite'), __('Provider webhooks that arrived before a matching message was known are retained here. Reconciliation only links events when the provider identifiers resolve to exactly one message.', 'helpcenter-communication-suite'));
+        if (sanitize_key(wp_unslash($_GET['hccs_result'] ?? '')) === 'reconciled') {
+            $result = get_transient('hccs_delivery_reconcile_' . get_current_user_id());
+            delete_transient('hccs_delivery_reconcile_' . get_current_user_id());
+            if (is_array($result)) {
+                echo '<div class="notice notice-success"><p>' .
+                    esc_html(sprintf(__('Reconciliation complete: %1$d matched, %2$d ambiguous, %3$d still unmatched, %4$d errors.', 'helpcenter-communication-suite'),
+                        (int) $result['matched'], (int) $result['ambiguous'], (int) $result['unmatched'], (int) $result['failed'])) .
+                    '</p></div>';
+            }
+        }
+        echo '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:18px 0">';
+        foreach ($counts as $label => $count) {
+            echo '<div class="card" style="padding:14px 18px;min-width:140px"><strong style="display:block;font-size:22px">' .
+                esc_html((string) $count) . '</strong><span>' . esc_html(ucfirst($label)) . '</span></div>';
+        }
+        echo '</div><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        echo '<input type="hidden" name="action" value="hccs_reconcile_delivery_events">';
+        wp_nonce_field('hccs_reconcile_delivery_events');
+        submit_button(__('Reconcile unmatched events', 'helpcenter-communication-suite'), 'primary', 'submit', false);
+        echo '</form><p class="description">' . esc_html__('Up to 500 events are checked per run. Events with no match or multiple possible matches remain safely unmatched; no event payload or message body is exposed in this list.', 'helpcenter-communication-suite') . '</p>';
+        echo '<table class="widefat striped"><thead><tr><th>' . esc_html__('Event ID', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Provider event', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Type', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('SMTP2GO email ID', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('RFC Message-ID', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Recipient', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Event / received', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) { echo '<tr><td colspan="7">' . esc_html__('No unmatched delivery events.', 'helpcenter-communication-suite') . '</td></tr>'; }
+        foreach ($rows as $row) {
+            echo '<tr><td>' . esc_html((string) $row['delivery_event_id']) . '</td><td><code>' . esc_html((string) $row['provider_event_id']) . '</code></td><td>' . esc_html((string) $row['event_type']) . '</td><td><code>' . esc_html((string) $row['provider_email_id']) . '</code></td><td><code>' . esc_html((string) $row['provider_message_id']) . '</code></td><td>' . esc_html((string) $row['recipient_email']) . '</td><td><small>' . esc_html((string) $row['event_time']) . '<br>' . esc_html((string) $row['received_at']) . '</small></td></tr>';
+        }
+        echo '</tbody></table>';
+        $pages = max(1, (int) ceil($total / $per_page));
+        if ($pages > 1) {
+            echo '<div class="tablenav"><div class="tablenav-pages">' .
+                wp_kses_post(paginate_links(array('base' => add_query_arg('paged', '%#%'), 'format' => '', 'current' => $page, 'total' => $pages))) .
+                '</div></div>';
         }
         echo '</div>';
     }
