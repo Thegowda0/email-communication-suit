@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '1';
+    public const DB_VERSION = '2';
 
     public static function activate(): void {
         self::install_schema();
@@ -31,25 +31,50 @@ final class HCCS_Installer {
     }
 
     private static function grant_caps(): void {
-        $caps = array('hccs_manage', 'hccs_view_all', 'hccs_manage_inboxes', 'hccs_manage_teams');
-        foreach (array('administrator') as $role_name) {
-            $role = get_role($role_name);
-            if ($role) {
-                foreach ($caps as $cap) { $role->add_cap($cap); }
-            }
+        // Site administrators can administer the suite, but the suite has its own
+        // capability namespace and dedicated front-end management entry point.
+        $site_admin = get_role('administrator');
+        if ($site_admin) {
+            $site_admin->add_cap('hccs_manage_suite');
+            $site_admin->add_cap('hccs_view_all');
         }
-        if (!get_role('hccs_email_agent')) {
-            add_role('hccs_email_agent', __('Email Agent', 'helpcenter-communication-suite'), array(
-                'read' => true,
-                'hccs_use_agent_workspace' => true,
-            ));
+
+        $suite_admin_caps = array(
+            'read' => true,
+            'hccs_manage_suite' => true,
+            'hccs_view_all' => true,
+            'hccs_manage_inboxes' => true,
+            'hccs_manage_teams' => true,
+        );
+        $suite_admin = get_role('hccs_suite_admin');
+        if (!$suite_admin) {
+            add_role('hccs_suite_admin', __('Communication Suite Administrator', 'helpcenter-communication-suite'), $suite_admin_caps);
+        } else {
+            foreach ($suite_admin_caps as $cap => $grant) { if ($grant) $suite_admin->add_cap($cap); }
         }
-        if (!get_role('hccs_email_manager')) {
-            add_role('hccs_email_manager', __('Email Team Manager', 'helpcenter-communication-suite'), array(
-                'read' => true,
-                'hccs_use_agent_workspace' => true,
-                'hccs_view_team_inbox' => true,
-            ));
+
+        $agent_caps = array('read' => true, 'hccs_use_agent_workspace' => true);
+        $agent = get_role('hccs_email_agent');
+        if (!$agent) {
+            add_role('hccs_email_agent', __('Email Agent', 'helpcenter-communication-suite'), $agent_caps);
+        } else {
+            foreach ($agent_caps as $cap => $grant) { if ($grant) $agent->add_cap($cap); }
+            $agent->remove_cap('hccs_manage_suite');
+            $agent->remove_cap('hccs_manage_inboxes');
+            $agent->remove_cap('hccs_manage_teams');
+            $agent->remove_cap('manage_options');
+        }
+
+        $manager_caps = array('read' => true, 'hccs_use_agent_workspace' => true, 'hccs_view_team_inbox' => true);
+        $manager = get_role('hccs_email_manager');
+        if (!$manager) {
+            add_role('hccs_email_manager', __('Email Team Manager', 'helpcenter-communication-suite'), $manager_caps);
+        } else {
+            foreach ($manager_caps as $cap => $grant) { if ($grant) $manager->add_cap($cap); }
+            $manager->remove_cap('hccs_manage_suite');
+            $manager->remove_cap('hccs_manage_inboxes');
+            $manager->remove_cap('hccs_manage_teams');
+            $manager->remove_cap('manage_options');
         }
     }
 
