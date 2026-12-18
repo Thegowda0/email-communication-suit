@@ -255,18 +255,17 @@ final class HCCS_Outbound {
         }
         // A webhook can arrive before the send API response. Never overwrite a
         // final provider event with the older "processed" acceptance state.
-        $message_updated = $wpdb->query($wpdb->prepare(
+        $message_updated = $wpdb->update($message_table, array(
+            'provider_message_id' => $rfc_message_id,
+            'provider_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
+        ), array('message_id' => $message_id), array('%s','%s'), array('%d'));
+        $status_updated = $wpdb->query($wpdb->prepare(
             "UPDATE {$message_table}
-             SET provider_message_id=%s,
-                 provider_email_id=%s,
-                 provider_delivery_status=IF(delivery_status='queued' AND provider_delivery_status='unknown','processed',provider_delivery_status),
-                 delivery_status=IF(delivery_status='queued' AND provider_delivery_status='unknown','sent',delivery_status)
-             WHERE message_id=%d",
-            $rfc_message_id,
-            sanitize_text_field((string) ($delivery['email_id'] ?? '')),
+             SET delivery_status='sent', provider_delivery_status='processed'
+             WHERE message_id=%d AND delivery_status='queued' AND provider_delivery_status='unknown'",
             $message_id
         ));
-        if ($message_updated === false || $wpdb->query('COMMIT') === false) {
+        if ($message_updated === false || $status_updated === false || $wpdb->query('COMMIT') === false) {
             $wpdb->query('ROLLBACK');
             return;
         }
