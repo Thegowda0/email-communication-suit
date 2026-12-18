@@ -5,6 +5,15 @@ final class HCCS_REST {
     public static function init(): void { add_action('rest_api_init', array(__CLASS__, 'register_routes')); }
 
     public static function register_routes(): void {
+        register_rest_route('hccs/v1', '/agent/internal-updates', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'internal_updates'),
+            'permission_callback' => array(__CLASS__, 'internal_updates_permission'),
+            'args' => array(
+                'conversation_id' => array('type'=>'integer','default'=>0,'minimum'=>0),
+                'after_message_id' => array('type'=>'integer','default'=>0,'minimum'=>0),
+            ),
+        ));
         register_rest_route('hccs/v1', '/health', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'health'),
@@ -29,6 +38,21 @@ final class HCCS_REST {
                 ),
             ),
         ));
+    }
+
+    public static function internal_updates_permission(WP_REST_Request $request): bool {
+        return is_user_logged_in() && HCCS_Authorization::can_access_agent_workspace();
+    }
+
+    public static function internal_updates(WP_REST_Request $request) {
+        $user_id = get_current_user_id();
+        $result = HCCS_Internal_Messaging::updates_for_user(
+            $user_id,
+            absint($request->get_param('conversation_id')),
+            absint($request->get_param('after_message_id'))
+        );
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result,200);
     }
 
     public static function health(): WP_REST_Response {
