@@ -189,8 +189,10 @@ final class HCCS_Outbound {
         $now = current_time('mysql', true);
         $wpdb->update($wpdb->prefix . 'hccs_messages', array(
             'provider_message_id' => $rfc_message_id,
+            'provider_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
             'delivery_status' => 'sent',
-        ), array('message_id' => $message_id), array('%s','%s'), array('%d'));
+            'provider_delivery_status' => 'processed',
+        ), array('message_id' => $message_id), array('%s','%s','%s','%s'), array('%d'));
         $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
             'status' => 'sent',
             'locked_at' => null,
