@@ -3,7 +3,6 @@ import { getAgentThread, listAgentThreads } from "./agent-threads";
 import { handleCloudflareEmail } from "./email-ingress";
 import { consumeOutbound, createReply, dispatchPendingOutbound } from "./outbound";
 import { addSenderDomain, refreshSenderDomain, requestSingleSenderVerification, refreshSingleSenderVerification } from "./sender-verification";
-import { listTeams, createTeam, setTeamMember, listAgents, updateAgentPresence, listPools, createPool, setPoolMember } from "./team-admin";
 import type { Env, OutboundQueueMessage } from "./types";
 
 /**
@@ -11,6 +10,18 @@ import type { Env, OutboundQueueMessage } from "./types";
  * inbound mail must arrive through the Email Worker raw-MIME bridge and be
  * persisted by the WordPress Communication Suite endpoint.
  */
+/**
+ * Management state is owned by the WordPress plugin. These D1-backed
+ * management routes are retired so Cloudflare cannot become a second source
+ * of truth for teams, agents, pools, or inbox configuration.
+ */
+function rejectLegacyManagement(): Response {
+  return json({
+    error: "management_api_retired",
+    message: "Manage inboxes, teams, agents and pools through the authenticated WordPress Communication Suite API.",
+  }, 410);
+}
+
 async function rejectLegacyInbound(): Promise<Response> {
   return json({
     error: "inbound_endpoint_retired",
@@ -30,6 +41,14 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/v1/inbound/email") {
       return rejectLegacyInbound();
+    }
+    if (
+      /^\/v1\/admin\/(teams|agents|pools|inboxes)$/.test(url.pathname) ||
+      /^\/v1\/admin\/teams\/[0-9]+\/members$/.test(url.pathname) ||
+      /^\/v1\/admin\/agents\/[^/]+\/presence$/.test(url.pathname) ||
+      /^\/v1\/admin\/pools\/[a-zA-Z0-9_-]+\/members$/.test(url.pathname)
+    ) {
+      return rejectLegacyManagement();
     }
     if (request.method === "GET" && url.pathname === "/v1/agent/threads") {
       return listAgentThreads(request, env);
@@ -57,27 +76,6 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/v1/admin/senders/email") {
       return refreshSingleSenderVerification(request, env);
-    }
-    if (url.pathname === "/v1/admin/teams" && request.method === "GET") return listTeams(request, env);
-    if (url.pathname === "/v1/admin/teams" && request.method === "POST") return createTeam(request, env);
-    const teamMemberMatch = url.pathname.match(new RegExp("^/v1/admin/teams/([0-9]+)/members$"));
-    if (teamMemberMatch && request.method === "POST") {
-      const teamId = Number(teamMemberMatch[1]);
-      if (!Number.isSafeInteger(teamId) || teamId <= 0) return json({ error: "invalid_team_id" }, 400);
-      return setTeamMember(request, env, teamId);
-    }
-    if (url.pathname === "/v1/admin/agents" && request.method === "GET") return listAgents(request, env);
-    const agentPresenceMatch = url.pathname.match(new RegExp("^/v1/admin/agents/([^/]+)/presence$"));
-    if (agentPresenceMatch && request.method === "PUT") return updateAgentPresence(request, env, decodeURIComponent(agentPresenceMatch[1]));
-    if (url.pathname === "/v1/admin/pools" && request.method === "GET") return listPools(request, env);
-    if (url.pathname === "/v1/admin/pools" && request.method === "POST") return createPool(request, env);
-    const poolMemberMatch = url.pathname.match(new RegExp("^/v1/admin/pools/([a-zA-Z0-9_-]+)/members$"));
-    if (poolMemberMatch && request.method === "POST") return setPoolMember(request, env, poolMemberMatch[1]);
-    if (request.method === "GET" && url.pathname === "/v1/admin/inboxes") {
-      const auth = request.headers.get("authorization") ?? "";
-      if (!env.API_BEARER_TOKEN || !safeEqual(auth, "Bearer " + env.API_BEARER_TOKEN)) return json({ error: "unauthorized" }, 401);
-      const rows = await env.DB.prepare("SELECT id, email_address, display_name, receiving_enabled, sending_enabled, routing_mode, status FROM inboxes ORDER BY id DESC LIMIT 500").all();
-      return json({ items: rows.results ?? [] });
     }
     return json({ error: "not_found" }, 404);
   },
