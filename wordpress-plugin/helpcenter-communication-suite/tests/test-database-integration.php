@@ -811,4 +811,49 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+
+    public function test_admin_can_update_existing_inbox_route_through_rest(): void {
+        global $wpdb;
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        wp_set_current_user($admin_id);
+        $team_id = HCCS_Teams::create(array('team_name' => 'Route Edit ' . wp_generate_password(6, false, false)));
+        $this->assertNotWPError($team_id);
+        $address = 'route-edit-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        try {
+            do_action('rest_api_init', rest_get_server());
+            $request = new WP_REST_Request('POST', '/hccs/v1/admin/inboxes/' . $inbox_id . '/route');
+            $request->set_header('content-type', 'application/json');
+            $request->set_body(wp_json_encode(array(
+                'routing_mode' => 'team',
+                'team_id' => (int) $team_id,
+            )));
+            $response = rest_get_server()->dispatch($request);
+            $this->assertSame(200, $response->get_status());
+            $route = HCCS_Teams::route_for_inbox($inbox_id);
+            $this->assertSame('team', $route['route_mode']);
+            $this->assertSame((int) $team_id, (int) $route['team_id']);
+
+            $invalid = new WP_REST_Request('POST', '/hccs/v1/admin/inboxes/' . $inbox_id . '/route');
+            $invalid->set_header('content-type', 'application/json');
+            $invalid->set_body(wp_json_encode(array('routing_mode' => 'team', 'team_id' => 99999999)));
+            $bad_response = rest_get_server()->dispatch($invalid);
+            $this->assertSame(400, $bad_response->get_status());
+            $this->assertSame('team', HCCS_Teams::route_for_inbox($inbox_id)['route_mode']);
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            wp_delete_user($admin_id);
+            wp_set_current_user(0);
+        }
+    }
+
 }
