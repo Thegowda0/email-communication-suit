@@ -221,7 +221,8 @@ final class HCCS_Inbound {
             self::log_event('assignment', 'failed', $assignment->get_error_code(), $assignment->get_error_message(), $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
         } else {
             $assignment_reason = !empty($assignment['assigned']) ? 'assigned' : sanitize_key((string) ($assignment['reason'] ?? 'not_assigned'));
-            self::log_event('assignment', !empty($assignment['assigned']) ? 'assigned' : 'unassigned', $assignment_reason, !empty($assignment['assigned']) ? 'Conversation assigned to an eligible agent.' : 'Conversation was stored but automatic assignment did not occur.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
+            $assignment_outcome = !empty($assignment['assigned']) ? 'assigned' : ($assignment_reason === 'already_assigned' ? 'skipped' : 'unassigned');
+            self::log_event('assignment', $assignment_outcome, $assignment_reason, !empty($assignment['assigned']) ? 'Conversation assigned to an eligible agent.' : ($assignment_outcome === 'skipped' ? 'Conversation already had an assignee.' : 'Conversation was stored but automatic assignment did not occur.'), $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
         }
         foreach ($attachment_ids as $attachment_id) {
             do_action('hccs_attachment_received', $attachment_id);
