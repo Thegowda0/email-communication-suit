@@ -18,13 +18,12 @@ final class HCCS_Portal {
     }
 
     public static function register_routes(): void {
-        // Canonical standalone workspace URLs. The older /communication URLs
-        // remain supported as backwards-compatible aliases.
-        add_rewrite_rule('^control/login/?
+        // Standalone suite URLs; retain the original routes for compatibility.
+        add_rewrite_rule('^control/login/?' + '
 
     /**
-     * Persist newly registered standalone routes once after a plugin update.
-     * This avoids requiring an administrator to visit WordPress Permalinks.
+     * Persist new standalone routes once after a plugin update.
+     * This avoids requiring a manual WordPress Permalinks save.
      */
     public static function maybe_flush_routes(): void {
         $route_version = 'workspace-control-aliases-v1';
@@ -34,7 +33,6 @@ final class HCCS_Portal {
         flush_rewrite_rules(false);
         update_option('hccs_rewrite_route_version', $route_version, false);
     }
-
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
         return $vars;
@@ -694,7 +692,7 @@ HCCSPRESENCE;
     }
 }
 , 'index.php?hccs_portal=admin-login', 'top');
-        add_rewrite_rule('^control/?
+        add_rewrite_rule('^control/?' + '
 
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
@@ -1355,7 +1353,7 @@ HCCSPRESENCE;
     }
 }
 , 'index.php?hccs_portal=admin', 'top');
-        add_rewrite_rule('^workspace/login/?
+        add_rewrite_rule('^workspace/login/?' + '
 
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
@@ -2016,7 +2014,7 @@ HCCSPRESENCE;
     }
 }
 , 'index.php?hccs_portal=agent-login', 'top');
-        add_rewrite_rule('^workspace/?
+        add_rewrite_rule('^workspace/?' + '
 
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
@@ -2677,8 +2675,7 @@ HCCSPRESENCE;
     }
 }
 , 'index.php?hccs_portal=agent', 'top');
-
-        add_rewrite_rule('^communication/admin/login/?
+        add_rewrite_rule('^communication/admin/login/?' + '
 
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
@@ -3339,7 +3336,7 @@ HCCSPRESENCE;
     }
 }
 , 'index.php?hccs_portal=admin-login', 'top');
-        add_rewrite_rule('^communication/admin/?
+        add_rewrite_rule('^communication/admin/?' + '
 
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
@@ -4000,7 +3997,7 @@ HCCSPRESENCE;
     }
 }
 , 'index.php?hccs_portal=admin', 'top');
-        add_rewrite_rule('^communication/agent/login/?
+        add_rewrite_rule('^communication/agent/login/?' + '
 
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
@@ -4661,7 +4658,7 @@ HCCSPRESENCE;
     }
 }
 , 'index.php?hccs_portal=agent-login', 'top');
-        add_rewrite_rule('^communication/agent/?
+        add_rewrite_rule('^communication/agent/?' + '
 
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
