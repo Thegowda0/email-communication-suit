@@ -173,6 +173,15 @@ final class HCCS_Delivery_Webhook {
             return new WP_REST_Response(array('error' => 'event_persistence_failed'), 500);
         }
 
+        if (!$message_id) {
+            // The provider may have sent the webhook before the outbound worker
+            // persisted SMTP2GO's email_id. Give the send transaction time to
+            // finish, then retry reconciliation once in the background.
+            if (!wp_next_scheduled('hccs_reconcile_delivery_events')) {
+                wp_schedule_single_event(time() + 60, 'hccs_reconcile_delivery_events');
+            }
+        }
+
         if ($message_id) {
             if ($provider_email_id !== '') {
                 $wpdb->update($messages, array('provider_email_id' => $provider_email_id),
