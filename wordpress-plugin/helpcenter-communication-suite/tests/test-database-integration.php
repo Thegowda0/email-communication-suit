@@ -711,6 +711,30 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 'provider_email_id' => $provider_email_id,
             ), array('message_id' => $message_id), array('%s'), array('%d'));
 
+            // Force the message-state update to fail after the event row is
+            // tentatively linked. The transaction must leave it unmatched so a
+            // later retry can safely process it.
+            $fail_message_update = static function ($sql) use ($wpdb) {
+                if (stripos($sql, 'UPDATE') === 0 && stripos($sql, $wpdb->prefix . 'hccs_messages') !== false) {
+                    return 'UPDATE hccs_forced_message_update_failure SET delivery_status=\'failed\'';
+                }
+                return $sql;
+            };
+            add_filter('query', $fail_message_update, 999);
+            $failed_attempt = HCCS_Delivery_Webhook::reconcile_unmatched(100);
+            remove_filter('query', $fail_message_update, 999);
+            $this->assertSame(1, $failed_attempt['failed']);
+            $still_unmatched = $wpdb->get_var($wpdb->prepare(
+                "SELECT message_id FROM {$wpdb->prefix}hccs_delivery_events WHERE delivery_event_id=%d",
+                $delivery_event_id
+            ));
+            $this->assertNull($still_unmatched);
+            $before_retry = $wpdb->get_var($wpdb->prepare(
+                "SELECT delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ));
+            $this->assertSame('sent', $before_retry);
+
             $result = HCCS_Delivery_Webhook::reconcile_unmatched(100);
             $this->assertSame(1, $result['matched']);
             $this->assertSame(0, $result['ambiguous']);
