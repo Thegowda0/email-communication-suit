@@ -1,0 +1,23 @@
+name = "hccs-communication-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-18"
+workers_dev = true
+
+[vars]
+APP_ENV = "development"
+
+# Bind D1 after the dedicated database has been provisioned.
+# Keep staging and production database IDs separate.
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "hccs-communication-staging"
+database_id = "REPLACE_AFTER_PROVISIONING"
+migrations_dir = "migrations"
+
+[env.staging.vars]
+APP_ENV = "staging"
+
+# Secrets are set with Wrangler secrets and must never be committed:
+# API_BEARER_TOKEN
+# INBOUND_WEBHOOK_SECRET
+# SMTP2GO_API_KEY
