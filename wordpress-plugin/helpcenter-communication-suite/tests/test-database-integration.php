@@ -232,6 +232,91 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_inbound_attachment_is_encrypted_and_waits_for_scan(): void {
+        global $wpdb;
+        $address = 'attachment-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $provider_id = '<' . wp_generate_uuid4() . '@example.net>';
+        $plain_attachment = "%PDF-1.4\\nHCCS private attachment test\\n";
+        $boundary = 'hccs-' . wp_generate_password(18, false, false);
+        $raw = "From: Test Customer <customer@example.org>\\r\\n"
+            . "To: {$address}\\r\\n"
+            . "Message-ID: {$provider_id}\\r\\n"
+            . "Subject: Invoice attachment test\\r\\n"
+            . "MIME-Version: 1.0\\r\\n"
+            . "Content-Type: multipart/mixed; boundary=\"{$boundary}\"\\r\\n\\r\\n"
+            . "--{$boundary}\\r\\n"
+            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
+            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
+            . "Please review the attached invoice.\\r\\n"
+            . "--{$boundary}\\r\\n"
+            . "Content-Type: application/pdf; name=\"invoice.pdf\"\\r\\n"
+            . "Content-Disposition: attachment; filename=\"invoice.pdf\"\\r\\n"
+            . "Content-Transfer-Encoding: base64\\r\\n\\r\\n"
+            . base64_encode($plain_attachment) . "\\r\\n"
+            . "--{$boundary}--\\r\\n";
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'display_name' => 'Inbound attachment integration test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+        $request->set_body(wp_json_encode(array('raw_mime' => base64_encode($raw))));
+
+        $stored_path = '';
+        try {
+            $response = HCCS_Inbound::receive($request);
+            $this->assertInstanceOf(WP_REST_Response::class, $response);
+            $this->assertSame(201, $response->get_status());
+            $data = $response->get_data();
+            $this->assertSame(1, $data['attachment_count']);
+
+            $attachment = $wpdb->get_row($wpdb->prepare(
+                "SELECT attachment_id,object_key,file_name,file_size,scan_status FROM {$wpdb->prefix}hccs_attachments WHERE message_id=%d",
+                (int) $data['message_id']
+            ), ARRAY_A);
+            $this->assertIsArray($attachment);
+            $this->assertSame('pending', $attachment['scan_status']);
+            $this->assertSame('invoice.pdf', $attachment['file_name']);
+            $this->assertSame(strlen($plain_attachment), (int) $attachment['file_size']);
+            $this->assertMatchesRegularExpression('/^local:enc1:[a-f0-9]{32}\\.enc$/', $attachment['object_key']);
+
+            $upload = wp_upload_dir();
+            $stored_path = trailingslashit($upload['basedir']) . 'hccs-private/' . substr((string) $attachment['object_key'], strlen('local:enc1:'));
+            $encrypted = file_get_contents($stored_path);
+            $this->assertIsString($encrypted);
+            $this->assertStringStartsWith('HCCS1', $encrypted);
+            $this->assertStringNotContainsString($plain_attachment, $encrypted);
+        } finally {
+            $message_id = (int) ($data['message_id'] ?? 0);
+            if ($message_id) {
+                $attachment_rows = $wpdb->get_results($wpdb->prepare(
+                    "SELECT attachment_id,object_key FROM {$wpdb->prefix}hccs_attachments WHERE message_id=%d",
+                    $message_id
+                ), ARRAY_A);
+                foreach ($attachment_rows as $row) {
+                    $object = (string) $row['object_key'];
+                    if (preg_match('/^local:enc1:([a-f0-9]{32}\\.enc)$/', $object, $match)) {
+                        $upload = wp_upload_dir();
+                        $path = trailingslashit($upload['basedir']) . 'hccs-private/' . $match[1];
+                        if (is_file($path)) wp_delete_file($path);
+                    }
+                    $wpdb->delete($wpdb->prefix . 'hccs_attachments', array('attachment_id' => (int) $row['attachment_id']), array('%d'));
+                }
+                $thread_id = (int) ($data['thread_id'] ?? 0);
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+                if ($thread_id) $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            } elseif ($stored_path !== '' && is_file($stored_path)) {
+                wp_delete_file($stored_path);
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_inbound_events', array('provider_message_id' => $provider_id), array('%s'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+        }
+    }
+
     public function test_assignment_returns_no_route_for_unrouted_thread(): void {
         global $wpdb;
         $now = current_time('mysql', true);
