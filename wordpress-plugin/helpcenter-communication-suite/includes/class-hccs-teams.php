@@ -297,7 +297,7 @@ final class HCCS_Teams {
                  INNER JOIN {$presence} ap ON ap.user_id=tm.user_id
                  WHERE tm.team_id=%d AND tm.is_eligible=1
                    AND ap.availability_status='available'
-                 FOR UPDATE",
+",
                 $team_id
             );
         } else {
@@ -311,13 +311,28 @@ final class HCCS_Teams {
                  INNER JOIN {$presence} ap ON ap.user_id=tm.user_id
                  WHERE tm.is_eligible=1 AND ap.availability_status='available'
                  GROUP BY tm.user_id, ap.max_open_threads, ap.last_assigned_at
-                 FOR UPDATE";
+";
         }
         $candidates = $wpdb->get_results($candidate_sql, ARRAY_A) ?: array();
         $eligible = array();
         foreach ($candidates as $candidate) {
-            $limit = !empty($candidate['team_limit']) ? (int) $candidate['team_limit'] : (int) $candidate['global_limit'];
-            if ($limit > 0 && (int) $candidate['open_count'] < $limit) {
+            // Lock the agent's global presence row so concurrent inboxes cannot
+            // both consume the same remaining capacity.
+            $locked_presence = $wpdb->get_row($wpdb->prepare(
+                "SELECT availability_status, max_open_threads, last_assigned_at
+                 FROM {$presence} WHERE user_id=%d FOR UPDATE",
+                (int) $candidate['user_id']
+            ), ARRAY_A);
+            if (!$locked_presence || $locked_presence['availability_status'] !== 'available') continue;
+            $open_count = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$threads}
+                 WHERE assigned_user_id=%d AND status NOT IN ('closed','archived')",
+                (int) $candidate['user_id']
+            ));
+            $limit = !empty($candidate['team_limit']) ? (int) $candidate['team_limit'] : (int) $locked_presence['max_open_threads'];
+            if ($limit > 0 && $open_count < $limit) {
+                $candidate['open_count'] = $open_count;
+                $candidate['last_assigned_at'] = $locked_presence['last_assigned_at'];
                 $candidate['effective_limit'] = $limit;
                 $eligible[] = $candidate;
             }
