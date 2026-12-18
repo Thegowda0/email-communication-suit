@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '6';
+    public const DB_VERSION = '7';
 
     public static function activate(): void {
         self::install_schema();
@@ -229,6 +229,21 @@ final class HCCS_Installer {
             PRIMARY KEY  (message_id),
             KEY conversation_message (conversation_id,message_id),
             KEY sender_created (sender_user_id,created_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_attachments (
+            attachment_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            message_id bigint(20) unsigned NOT NULL,
+            conversation_id bigint(20) unsigned NOT NULL,
+            object_key varchar(512) NOT NULL,
+            file_name varchar(255) NOT NULL,
+            mime_type varchar(190) NOT NULL DEFAULT 'application/octet-stream',
+            file_size bigint(20) unsigned NOT NULL DEFAULT 0,
+            scan_status varchar(20) NOT NULL DEFAULT 'pending',
+            created_at datetime NOT NULL,
+            PRIMARY KEY  (attachment_id),
+            KEY message_id (message_id),
+            KEY conversation_id (conversation_id)
         ) {$charset} ENGINE=InnoDB;";
 
         foreach ($sql as $statement) { dbDelta($statement); }
