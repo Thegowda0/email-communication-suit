@@ -51,6 +51,13 @@ The supervisor-only team administration screen supports creating email teams, ad
 - Administrators can review status and request a rescan in Communication Suite → Attachment Security. The admin UI cannot manually mark a file clean.
 - No antivirus engine or scanner vendor is bundled or provisioned. A real scanner adapter, credentials, timeout handling, and live malware/clean-file tests are still required before production use.
 
+## Quarantined attachment disposal
+- The WordPress admin Attachment Security screen provides a permanent-delete action only for records whose scan status is `quarantined`.
+- The operation rechecks the quarantined state under a database row lock, validates the private encrypted-object key and storage path, removes the encrypted object, deletes the matching attachment metadata, and writes an audit event in the same database transaction.
+- Pending and clean attachments cannot be removed through this action. Rescan returns a quarantined file to pending; administrators cannot manually clear it.
+- This is logical deletion of the encrypted file, not a guarantee of forensic media sanitization. Filesystem snapshots, backups and storage-level copies follow the hosting provider's retention policy and must be handled separately.
+- Automatic age-based retention/purge is intentionally not enabled. Define a retention period and backup policy before adding unattended deletion.
+
 ## Local ClamAV scanner adapter
 - A built-in ClamAV daemon adapter is available for self-hosted scanning. It uses ClamAV's local Unix-socket `INSTREAM` protocol and does not send attachment bytes to an external vendor.
 - To enable it, install and configure ClamAV/clamd on the WordPress host, ensure the PHP/web-server account has permission to access the clamd socket, and add these constants to `wp-config.php`:
