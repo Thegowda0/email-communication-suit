@@ -34,7 +34,7 @@ final class HCCS_Inbound_Log_Admin {
         }
 
         $outcome = sanitize_key(wp_unslash($_GET['outcome'] ?? ''));
-        $allowed = array('accepted','rejected','failed','duplicate');
+        $allowed = array('authenticated','accepted','assigned','unassigned','rejected','failed','duplicate');
         if (!in_array($outcome, $allowed, true)) $outcome = '';
         $where = $outcome !== '' ? $wpdb->prepare('WHERE outcome=%s', $outcome) : '';
         $rows = $wpdb->get_results("SELECT inbound_event_id,request_id,stage,outcome,reason_code,detail_message,provider_message_id,sender_email,recipient_email,inbox_id,thread_id,message_id,attachment_count,created_at FROM {$table} {$where} ORDER BY inbound_event_id DESC LIMIT 100", ARRAY_A);
@@ -63,7 +63,7 @@ final class HCCS_Inbound_Log_Admin {
             echo '<tr><td colspan="9">' . esc_html__('No inbound events match this filter.', 'helpcenter-communication-suite') . '</td></tr>';
         }
         foreach ($rows as $row) {
-            $status_color = $row['outcome'] === 'accepted' ? '#008a20' : (in_array($row['outcome'], array('rejected','failed'), true) ? '#b32d2e' : '#996800');
+            $status_color = in_array($row['outcome'], array('accepted','authenticated','assigned'), true) ? '#008a20' : (in_array($row['outcome'], array('rejected','failed'), true) ? '#b32d2e' : '#996800');
             $thread_message = sprintf('T%s / M%s', $row['thread_id'] ?: '—', $row['message_id'] ?: '—');
             echo '<tr>';
             echo '<td>' . esc_html($row['created_at']) . '</td>';
@@ -78,6 +78,6 @@ final class HCCS_Inbound_Log_Admin {
             echo '</tr>';
         }
         echo '</tbody></table>';
-        echo '<p>' . esc_html__('Showing up to the latest 100 matching events. Authentication failures rejected by the REST permission callback are not recorded by this application-level log.', 'helpcenter-communication-suite') . '</p></div>';
+        echo '<p>' . esc_html__('Showing up to the latest 100 matching events. Authentication outcomes, duplicate detection, MIME parsing, persistence, attachment storage and automatic assignment are logged. Events are retained until an administrator applies an approved retention policy.', 'helpcenter-communication-suite') . '</p></div>';
     }
 }
