@@ -685,8 +685,6 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $thread_id = (int) $wpdb->insert_id;
 
         try {
-            HCCS_REST::register_routes();
-
             $list_request = new WP_REST_Request('GET', '/hccs/v1/agent/threads');
             $list_request->set_param('view', 'assigned');
             $list_response = rest_get_server()->dispatch($list_request);
