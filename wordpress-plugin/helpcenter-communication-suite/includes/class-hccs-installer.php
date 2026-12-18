@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '14';
+    public const DB_VERSION = '15';
 
     public static function activate(): void {
         self::install_schema();
@@ -208,6 +208,20 @@ final class HCCS_Installer {
             KEY outcome_created (outcome,created_at),
             KEY sender_created (sender_email,created_at),
             KEY message_id (message_id)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}sender_verifications (
+            sender_verification_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            sender_type varchar(12) NOT NULL,
+            sender_value varchar(254) NOT NULL,
+            provider_status varchar(32) NOT NULL DEFAULT 'unknown',
+            provider_data longtext NULL,
+            last_checked_at datetime NULL,
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (sender_verification_id),
+            UNIQUE KEY sender_identity (sender_type,sender_value),
+            KEY provider_status (provider_status)
         ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}delivery_events (
