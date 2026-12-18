@@ -866,6 +866,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertSame('delivered', $after_transport_failure['provider_delivery_status']);
             $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('outbox_id' => $outbox_id), array('%d'));
         } finally {
+            if (isset($fail_webhook_state_update)) { remove_filter('query', $fail_webhook_state_update, 999); }
             $wpdb->delete($wpdb->prefix . 'hccs_delivery_events', array('message_id' => $message_id), array('%d'));
             $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
             $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
