@@ -1584,7 +1584,12 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $member->set_body(wp_json_encode(array('user_id'=>$agent_id,'is_eligible'=>false)));
             $updated = rest_get_server()->dispatch($member);
             $this->assertSame(200, $updated->get_status());
-            $this->assertSame(false, $updated->get_data()['eligible']);
+            $this->assertTrue($updated->get_data()['saved']);
+            $updated_pools = array_values(array_filter($updated->get_data()['items'], static function($pool) use ($pool_key) {
+                return $pool['pool_key'] === $pool_key;
+            }));
+            $this->assertCount(1, $updated_pools);
+            $this->assertSame(0, (int) $updated_pools[0]['members'][0]['is_eligible']);
 
             $delete = new WP_REST_Request('DELETE', '/hccs/v1/admin/pools/' . $pool_key . '/members/' . $agent_id);
             $removed = rest_get_server()->dispatch($delete);
