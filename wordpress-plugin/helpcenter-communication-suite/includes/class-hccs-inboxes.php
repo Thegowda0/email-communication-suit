@@ -25,14 +25,17 @@ final class HCCS_Inboxes {
         }
 
         $mode = sanitize_key((string) ($input['routing_mode'] ?? 'team'));
-        if (!in_array($mode, array('team', 'shared_pool', 'manual'), true)) {
+        if (!in_array($mode, array('team', 'pool', 'shared_pool', 'manual'), true)) {
             return new WP_Error('hccs_route_mode', __('Select a valid inbox routing mode.', 'helpcenter-communication-suite'), array('status' => 400));
         }
         $team_id = absint($input['team_id'] ?? 0);
         if ($mode === 'team' && (!$team_id || !HCCS_Teams::is_active_team($team_id))) {
             return new WP_Error('hccs_route_team', __('Select an active team for team-specific routing.', 'helpcenter-communication-suite'), array('status' => 400));
         }
+        $pool_key = sanitize_key((string) ($input['pool_key'] ?? ''));
+        if ($mode === 'pool' && !HCCS_Teams::is_active_pool($pool_key)) return new WP_Error('hccs_route_pool', __('Select an active named pool for pool routing.', 'helpcenter-communication-suite'), array('status' => 400));
         if ($mode !== 'team') { $team_id = 0; }
+        if ($mode !== 'pool') { $pool_key = ''; }
 
         $table = $wpdb->prefix . 'hccs_inboxes';
         $routes = $wpdb->prefix . 'hccs_routes';
@@ -58,7 +61,7 @@ final class HCCS_Inboxes {
             'inbox_id' => $id,
             'route_mode' => $mode,
             'team_id' => $team_id ?: null,
-            'pool_key' => null,
+            'pool_key' => $pool_key !== '' ? $pool_key : null,
             'assignment_strategy' => 'round_robin',
             'status' => 'active',
             'created_at' => $now,
@@ -75,6 +78,7 @@ final class HCCS_Inboxes {
             'sending_enabled' => $sending,
             'routing_mode' => $mode,
             'team_id' => $team_id,
+            'pool_key' => $pool_key,
         ));
         return self::get($id);
     }
