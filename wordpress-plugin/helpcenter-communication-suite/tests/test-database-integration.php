@@ -783,6 +783,79 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_periodic_retry_assigns_previously_unassigned_routed_thread(): void {
+        global $wpdb;
+        add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access' => true));
+        $agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $team_id = 0;
+        $inbox_id = 0;
+        $thread_id = 0;
+        try {
+            $created_team = HCCS_Teams::create(array('team_name' => 'Assignment Retry ' . wp_generate_password(6, false, false)));
+            $this->assertNotWPError($created_team);
+            $team_id = (int) $created_team;
+            $this->assertTrue(HCCS_Teams::save_member($team_id, $agent_id, false, true, 5));
+            $this->assertTrue(HCCS_Teams::set_agent_presence($agent_id, 'away', 5));
+
+            $address = 'retry-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => $address,
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'team',
+                'team_id' => $team_id,
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+            $now = current_time('mysql', true);
+            $inserted = $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                'customer_email' => 'retry-customer@example.net',
+                'customer_name' => 'Retry Customer',
+                'subject' => 'Retry assignment',
+                'inbox_id' => $inbox_id,
+                'assigned_user_id' => null,
+                'status' => 'open',
+                'priority' => 'normal',
+                'last_message_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ));
+            $this->assertNotFalse($inserted);
+            $thread_id = (int) $wpdb->insert_id;
+
+            $first = HCCS_Teams::retry_unassigned_threads(50);
+            $this->assertSame(1, $first['examined']);
+            $this->assertSame(0, $first['assigned']);
+            $this->assertSame(1, $first['unassigned']);
+
+            $this->assertTrue(HCCS_Teams::set_agent_presence($agent_id, 'available', 5));
+            $second = HCCS_Teams::retry_unassigned_threads(50);
+            $this->assertSame(1, $second['examined']);
+            $this->assertSame(1, $second['assigned']);
+            $this->assertSame(0, $second['failed']);
+
+            $saved_agent = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT assigned_user_id FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_id
+            ));
+            $this->assertSame($agent_id, $saved_agent);
+            $third = HCCS_Teams::retry_unassigned_threads(50);
+            $this->assertSame(0, $third['examined']);
+        } finally {
+            if ($thread_id) $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            if ($team_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_team_members', array('team_id' => $team_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $agent_id), array('%d'));
+            wp_delete_user($agent_id);
+        }
+    }
+
     public function test_inbound_routed_thread_is_assigned_to_available_team_agent(): void {
         global $wpdb;
         add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access' => true));
