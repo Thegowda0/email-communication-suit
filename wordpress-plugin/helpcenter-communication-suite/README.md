@@ -127,6 +127,6 @@ The supervisor-only team administration screen supports creating email teams, ad
 
 ## WordPress database integration tests
 - PHPUnit integration tests run against a disposable MySQL 8 service in GitHub Actions using the WordPress core test library.
-- Current database-backed coverage verifies plugin table installation/versioning, exact-body inbound HMAC validation and tamper rejection, invalid inbound payload event logging, UTC expiry-preview counting against stored rows, inbound MIME persistence and duplicate Message-ID idempotency, RFC Message-ID reply threading, encrypted inbound attachment persistence with pending scan state, and the no-route assignment outcome.
+- Current database-backed coverage verifies plugin table installation/versioning, exact-body inbound HMAC validation and tamper rejection, invalid inbound payload event logging, UTC expiry-preview counting against stored rows, inbound MIME persistence and duplicate Message-ID idempotency, RFC Message-ID reply threading, encrypted inbound attachment persistence, atomic scanner leases, scanner-exception recovery and retry, and quarantine download blocking.
 - The suite is configured by `phpunit.xml.dist`; local runs require a configured WordPress PHPUnit test database and `WP_TESTS_DIR`.
 - These tests do not yet constitute full end-to-end inbound MIME ingestion, attachment storage/scanning, duplicate Message-ID race, SMTP2GO delivery, Cloudflare transport, or the admin-post cleanup/rollback workflow. Those require additional fixtures and provider or browser integration tests.
