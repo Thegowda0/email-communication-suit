@@ -7,6 +7,7 @@ final class HCCS_Admin {
         add_action('admin_post_hccs_create_inbox', array(__CLASS__, 'create_inbox'));
         add_action('admin_post_hccs_sender_action', array(__CLASS__, 'sender_action'));
         add_action('admin_post_hccs_team_action', array(__CLASS__, 'team_action'));
+        add_action('admin_post_hccs_retry_delivery', array(__CLASS__, 'retry_delivery'));
         add_action('admin_init', array(__CLASS__, 'register_settings'));
     }
 
@@ -27,6 +28,7 @@ final class HCCS_Admin {
         add_submenu_page('hccs-home', __('Email Accounts', 'helpcenter-communication-suite'), __('Email Accounts', 'helpcenter-communication-suite'), 'hccs_manage_inboxes', 'hccs-inboxes', array(__CLASS__, 'inboxes'));
         add_submenu_page('hccs-home', __('Teams & Agents', 'helpcenter-communication-suite'), __('Teams & Agents', 'helpcenter-communication-suite'), 'manage_options', 'hccs-teams', array(__CLASS__, 'teams_agents'));
         add_submenu_page('hccs-home', __('Sender Verification', 'helpcenter-communication-suite'), __('Sender Verification', 'helpcenter-communication-suite'), 'manage_options', 'hccs-senders', array(__CLASS__, 'sender_verification'));
+        add_submenu_page('hccs-home', __('Delivery Queue', 'helpcenter-communication-suite'), __('Delivery Queue', 'helpcenter-communication-suite'), 'manage_options', 'hccs-delivery', array(__CLASS__, 'delivery_queue'));
         add_submenu_page('hccs-home', __('Integration', 'helpcenter-communication-suite'), __('Integration', 'helpcenter-communication-suite'), 'manage_options', 'hccs-integration', array(__CLASS__, 'integration'));
     }
 
@@ -279,6 +281,91 @@ final class HCCS_Admin {
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
         echo '<input type="hidden" name="action" value="hccs_team_action">';
         wp_nonce_field('hccs_team_action');
+    }
+
+    public static function retry_delivery(): void {
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        check_admin_referer('hccs_retry_delivery');
+        global $wpdb;
+        $outbox_id = absint($_POST['outbox_id'] ?? 0);
+        $table = $wpdb->prefix . 'hccs_outbox';
+        $event = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE outbox_id=%d", $outbox_id), ARRAY_A);
+        if (!$event || $event['status'] !== 'failed' || $event['event_type'] !== 'email.send' || $event['aggregate_type'] !== 'message') {
+            wp_safe_redirect(add_query_arg(array('page'=>'hccs-delivery','hccs_result'=>'invalid'), admin_url('admin.php')));
+            exit;
+        }
+        $payload = json_decode((string) $event['payload'], true);
+        $message_id = absint($payload['message_id'] ?? $event['aggregate_id']);
+        $message_table = $wpdb->prefix . 'hccs_messages';
+        $message = $wpdb->get_row($wpdb->prepare("SELECT message_id,delivery_status,direction,visibility FROM {$message_table} WHERE message_id=%d", $message_id), ARRAY_A);
+        if (!$message || $message['direction'] !== 'outbound' || $message['visibility'] !== 'customer' || $message['delivery_status'] !== 'failed') {
+            wp_safe_redirect(add_query_arg(array('page'=>'hccs-delivery','hccs_result'=>'invalid'), admin_url('admin.php')));
+            exit;
+        }
+        $updated = $wpdb->update($table, array('status'=>'pending','attempts'=>0,'available_at'=>current_time('mysql', true),'locked_at'=>null), array('outbox_id'=>$outbox_id,'status'=>'failed'), array('%s','%d','%s','%s'), array('%d','%s'));
+        if ($updated === 1) {
+            $wpdb->update($message_table, array('delivery_status'=>'queued'), array('message_id'=>$message_id), array('%s'), array('%d'));
+            HCCS_Inboxes::audit('message.delivery_manual_retry', 'message', $message_id, array('outbox_id'=>$outbox_id,'previous_attempts'=>(int)$event['attempts']));
+            wp_safe_redirect(add_query_arg(array('page'=>'hccs-delivery','hccs_result'=>'queued'), admin_url('admin.php')));
+        } else {
+            wp_safe_redirect(add_query_arg(array('page'=>'hccs-delivery','hccs_result'=>'error'), admin_url('admin.php')));
+        }
+        exit;
+    }
+
+    public static function delivery_queue(): void {
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        global $wpdb;
+        $outbox = $wpdb->prefix . 'hccs_outbox';
+        $messages = $wpdb->prefix . 'hccs_messages';
+        $threads = $wpdb->prefix . 'hccs_threads';
+        $inboxes = $wpdb->prefix . 'hccs_inboxes';
+        $page = max(1, absint($_GET['paged'] ?? 1));
+        $per_page = 25;
+        $offset = ($page - 1) * $per_page;
+        $total = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$outbox} WHERE event_type='email.send' AND aggregate_type='message'");
+        $counts = array();
+        foreach (array('pending','processing','sent','failed') as $state) {
+            $counts[$state] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$outbox} WHERE event_type='email.send' AND aggregate_type='message' AND status=%s", $state));
+        }
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT o.outbox_id,o.status AS outbox_status,o.attempts,o.available_at,o.created_at,
+                    m.message_id,m.subject,m.recipient_email,m.delivery_status,t.thread_id,i.email_address AS inbox_email
+             FROM {$outbox} o
+             LEFT JOIN {$messages} m ON m.message_id=o.aggregate_id
+             LEFT JOIN {$threads} t ON t.thread_id=m.thread_id
+             LEFT JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+             WHERE o.event_type='email.send' AND o.aggregate_type='message'
+             ORDER BY o.outbox_id DESC LIMIT %d OFFSET %d",
+            $per_page,$offset
+        ), ARRAY_A);
+        self::header(__('Email Delivery Queue', 'helpcenter-communication-suite'), __('Monitor WordPress outbox processing and manually retry terminal failures. SMTP2GO acceptance is not final mailbox delivery confirmation.', 'helpcenter-communication-suite'));
+        $result = sanitize_key(wp_unslash($_GET['hccs_result'] ?? ''));
+        if ($result === 'queued') { echo '<div class="notice notice-success"><p>' . esc_html__('Failed message queued for a fresh delivery attempt.', 'helpcenter-communication-suite') . '</p></div>'; }
+        elseif ($result === 'invalid') { echo '<div class="notice notice-error"><p>' . esc_html__('This delivery cannot be retried. Refresh the queue and check its current status.', 'helpcenter-communication-suite') . '</p></div>'; }
+        elseif ($result === 'error') { echo '<div class="notice notice-error"><p>' . esc_html__('Could not update the outbox record. Please refresh and retry.', 'helpcenter-communication-suite') . '</p></div>'; }
+        echo '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:18px 0">';
+        foreach ($counts as $state=>$count) {
+            echo '<div class="card" style="padding:14px 18px;min-width:120px"><strong style="display:block;font-size:22px">' . esc_html((string)$count) . '</strong><span>' . esc_html(ucfirst($state)) . '</span></div>';
+        }
+        echo '</div><p>' . esc_html__('Queue processing is scheduled by WordPress Cron. For reliable production processing, configure a system cron to trigger wp-cron.php regularly. Failed rows can be retried here; retry resets the attempt counter and makes the event immediately eligible.', 'helpcenter-communication-suite') . '</p>';
+        echo '<table class="widefat striped"><thead><tr><th>' . esc_html__('Message', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('From inbox', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Recipient', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Attempts', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Queued / next attempt', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Action', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) { echo '<tr><td colspan="7">' . esc_html__('No email delivery events yet.', 'helpcenter-communication-suite') . '</td></tr>'; }
+        foreach ($rows as $row) {
+            echo '<tr><td><strong>' . esc_html((string)($row['subject'] ?? __('Missing message record','helpcenter-communication-suite'))) . '</strong><br><small>#' . esc_html((string)$row['message_id']) . ' · Thread #' . esc_html((string)$row['thread_id']) . '</small></td><td>' . esc_html((string)$row['inbox_email']) . '</td><td>' . esc_html((string)$row['recipient_email']) . '</td><td><strong>' . esc_html((string)$row['outbox_status']) . '</strong><br><small>' . esc_html((string)$row['delivery_status']) . '</small></td><td>' . esc_html((string)$row['attempts']) . '</td><td><small>' . esc_html((string)$row['created_at']) . '</small><br>' . esc_html((string)$row['available_at']) . '</td><td>';
+            if ($row['outbox_status'] === 'failed' && !empty($row['message_id'])) {
+                echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="hccs_retry_delivery"><input type="hidden" name="outbox_id" value="' . esc_attr((string)$row['outbox_id']) . '">';
+                wp_nonce_field('hccs_retry_delivery');
+                echo '<button class="button button-secondary">' . esc_html__('Retry delivery', 'helpcenter-communication-suite') . '</button></form>';
+            } else { echo '&mdash;'; }
+            echo '</td></tr>';
+        }
+        echo '</tbody></table>';
+        $pages = max(1, (int)ceil($total / $per_page));
+        if ($pages > 1) {
+            echo '<div class="tablenav"><div class="tablenav-pages">' . wp_kses_post(paginate_links(array('base'=>add_query_arg('paged','%#%'),'format'=>'','current'=>$page,'total'=>$pages,'prev_text'=>__('&laquo; Previous'),'next_text'=>__('Next &raquo;')))) . '</div></div>';
+        }
+        echo '</div>';
     }
 
     public static function integration(): void {
