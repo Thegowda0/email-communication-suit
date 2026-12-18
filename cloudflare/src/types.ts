@@ -1,0 +1,20 @@
+export interface Env {
+  DB: D1Database;
+  APP_ENV: string;
+  API_BEARER_TOKEN: string;
+  INBOUND_WEBHOOK_SECRET: string;
+  SMTP2GO_API_KEY: string;
+}
+
+export interface InboundEmailPayload {
+  messageId: string;
+  inReplyTo?: string | null;
+  references?: string | null;
+  recipient: string;
+  sender: string;
+  senderName?: string;
+  subject?: string;
+  textBody?: string;
+  htmlBody?: string;
+  receivedAt?: string;
+}
