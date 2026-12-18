@@ -16,6 +16,7 @@ final class HCCS_Scanner {
         add_action('hccs_attachment_received', array(__CLASS__, 'schedule'), 10, 3);
         add_action('hccs_internal_attachment_received', array(__CLASS__, 'schedule'), 10, 3);
         add_action('hccs_scan_pending_attachments', array(__CLASS__, 'process_batch'));
+        add_action('hccs_scan_stale_recovery', array(__CLASS__, 'process_batch'));
         if (self::clamav_configured()) {
             add_filter('hccs_scan_attachment', array(__CLASS__, 'clamav_scan'), 5, 3);
         }
@@ -155,19 +156,23 @@ final class HCCS_Scanner {
         $customer = $wpdb->get_results($wpdb->prepare(
             "SELECT attachment_id,'customer' AS attachment_kind,file_name,mime_type,file_size
              FROM {$wpdb->prefix}hccs_attachments
-             WHERE scan_status='pending' AND scan_attempts < 10
-                OR scan_status='scanning' AND scan_started_at IS NOT NULL AND scan_started_at < %s
+             WHERE (scan_status='pending' AND scan_attempts < 10)
+                OR (scan_status='scanning' AND scan_started_at IS NOT NULL AND scan_started_at < %s)
              ORDER BY attachment_id ASC LIMIT %d", $stale, $limit
         ), ARRAY_A);
         $remaining = max(0, $limit - count($customer));
         $internal = $remaining ? $wpdb->get_results($wpdb->prepare(
             "SELECT attachment_id,'internal' AS attachment_kind,file_name,mime_type,file_size
              FROM {$wpdb->prefix}hccs_internal_attachments
-             WHERE scan_status='pending' AND scan_attempts < 10
-                OR scan_status='scanning' AND scan_started_at IS NOT NULL AND scan_started_at < %s
+             WHERE (scan_status='pending' AND scan_attempts < 10)
+                OR (scan_status='scanning' AND scan_started_at IS NOT NULL AND scan_started_at < %s)
              ORDER BY attachment_id ASC LIMIT %d", $stale, $remaining
         ), ARRAY_A) : array();
         $items = array_merge($customer ?: array(), $internal ?: array());
+        if ($items && !wp_next_scheduled('hccs_scan_stale_recovery')) {
+            // Independent watchdog survives a worker process dying mid-scan.
+            wp_schedule_single_event(time() + 660, 'hccs_scan_stale_recovery');
+        }
         foreach ($items as $item) self::scan_one($item);
 
         // Recoverable scanner failures are retried at a controlled interval.
