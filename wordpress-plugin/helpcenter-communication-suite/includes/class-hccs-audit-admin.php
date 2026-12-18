@@ -8,6 +8,7 @@ final class HCCS_Audit_Admin {
     public static function init(): void {
         add_action('admin_menu', array(__CLASS__, 'menu'));
         add_action('admin_post_hccs_export_audit', array(__CLASS__, 'export_csv'));
+        add_action('admin_post_hccs_verify_audit', array(__CLASS__, 'verify_chain_action'));
     }
 
     public static function menu(): void {
@@ -18,6 +19,91 @@ final class HCCS_Audit_Admin {
             'manage_options',
             'hccs-audit',
             array(__CLASS__, 'render')
+        );
+    }
+
+    public static function verify_chain_action(): void {
+        if (!current_user_can('manage_options')) {
+            wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite'));
+        }
+        check_admin_referer('hccs_verify_audit');
+        $result = self::verify_chain();
+        set_transient('hccs_audit_verify_' . get_current_user_id(), $result, 5 * MINUTE_IN_SECONDS);
+        wp_safe_redirect(admin_url('admin.php?page=hccs-audit&integrity_checked=1'));
+        exit;
+    }
+
+    /**
+     * Verify HMAC-SHA256 links in audit_id order. Pre-existing rows without
+     * hashes are reported as legacy and are not represented as verified.
+     */
+    private static function verify_chain(): array {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_audit';
+        $rows = $wpdb->get_results(
+            "SELECT audit_id,actor_user_id,event_type,object_type,object_id,details_json,created_at,previous_hash,event_hash
+             FROM {$table} ORDER BY audit_id ASC",
+            ARRAY_A
+        );
+        if (!is_array($rows)) {
+            return array('status'=>'error','checked'=>0,'legacy'=>0,'issues'=>1,'message'=>'Could not read audit records.');
+        }
+        $secret = function_exists('wp_salt') ? wp_salt('auth') : '';
+        if ($secret === '') {
+            return array('status'=>'error','checked'=>0,'legacy'=>0,'issues'=>1,'message'=>'WordPress authentication salt is unavailable.');
+        }
+        $zero = str_repeat('0', 64);
+        $previous = $zero;
+        $started = false;
+        $checked = 0;
+        $legacy = 0;
+        $issues = 0;
+        $last_id = 0;
+        $last_hash = '';
+        foreach ($rows as $row) {
+            $hash = (string)($row['event_hash'] ?? '');
+            $prev = (string)($row['previous_hash'] ?? '');
+            if ($hash === '' || $prev === '') {
+                if ($started) $issues++;
+                else $legacy++;
+                continue;
+            }
+            $started = true;
+            $payload = array(
+                'audit_id' => (int)$row['audit_id'],
+                'actor_user_id' => $row['actor_user_id'] === null ? null : (int)$row['actor_user_id'],
+                'event_type' => (string)$row['event_type'],
+                'object_type' => (string)$row['object_type'],
+                'object_id' => (int)$row['object_id'],
+                'details_json' => $row['details_json'],
+                'created_at' => (string)$row['created_at'],
+                'previous_hash' => $prev,
+            );
+            $canonical = wp_json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $expected = is_string($canonical) ? hash_hmac('sha256', $canonical, $secret) : '';
+            if (!hash_equals($previous, $prev) || $expected === '' || !hash_equals($expected, $hash)) {
+                $issues++;
+            }
+            $previous = $hash;
+            $last_id = (int)$row['audit_id'];
+            $last_hash = $hash;
+            $checked++;
+        }
+        $head = get_option('hccs_audit_chain_head', array());
+        if (is_array($head) && !empty($head['audit_id'])) {
+            if ((int)$head['audit_id'] !== $last_id || !hash_equals((string)($head['event_hash'] ?? ''), $last_hash)) {
+                $issues++;
+            }
+        } elseif ($checked > 0) {
+            $issues++;
+        }
+        return array(
+            'status' => $issues === 0 ? 'ok' : 'issues',
+            'checked' => $checked,
+            'legacy' => $legacy,
+            'issues' => $issues,
+            'last_audit_id' => $last_id,
+            'verified_at_utc' => gmdate('Y-m-d H:i:s'),
         );
     }
 
@@ -119,6 +205,21 @@ final class HCCS_Audit_Admin {
         $rows = $wpdb->get_results($wpdb->prepare($rows_sql, $rows_args), ARRAY_A) ?: array();
 
         echo '<div class="wrap"><h1>' . esc_html__('Communication Suite Audit History', 'helpcenter-communication-suite') . '</h1>';
+        if (!empty($_GET['integrity_checked'])) {
+            $result = get_transient('hccs_audit_verify_' . get_current_user_id());
+            delete_transient('hccs_audit_verify_' . get_current_user_id());
+            if (is_array($result)) {
+                $is_ok = ($result['status'] ?? '') === 'ok';
+                echo '<div class="notice ' . ($is_ok ? 'notice-success' : 'notice-error') . '"><p><strong>' . esc_html($is_ok ? __('Audit chain verification passed.', 'helpcenter-communication-suite') : __('Audit chain verification found issues.', 'helpcenter-communication-suite')) . '</strong> ';
+                echo esc_html(sprintf(__('Verified links: %1$s. Legacy unchained records: %2$s. Integrity issues: %3$s.', 'helpcenter-communication-suite'), number_format_i18n((int)($result['checked'] ?? 0)), number_format_i18n((int)($result['legacy'] ?? 0)), number_format_i18n((int)($result['issues'] ?? 0))));
+                if (!empty($result['verified_at_utc'])) echo ' ' . esc_html(sprintf(__('Checked at %s UTC.', 'helpcenter-communication-suite'), $result['verified_at_utc']));
+                echo '</p></div>';
+            }
+        }
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin:12px 0">';
+        echo '<input type="hidden" name="action" value="hccs_verify_audit">';
+        wp_nonce_field('hccs_verify_audit');
+        echo '<button class="button button-secondary">' . esc_html__('Verify audit integrity', 'helpcenter-communication-suite') . '</button></form>';
         echo '<p>' . esc_html__('Read-only record of security and operational events currently emitted by the plugin. This is not a complete access log; downloads and every lifecycle action are not yet audited.', 'helpcenter-communication-suite') . '</p>';
         echo '<form method="get" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:16px 0">';
         echo '<input type="hidden" name="page" value="hccs-audit">';
