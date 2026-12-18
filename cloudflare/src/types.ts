@@ -19,3 +19,7 @@ export interface InboundEmailPayload {
   htmlBody?: string;
   receivedAt?: string;
 }
+
+export interface OutboundQueueMessage {
+  eventKey: string;
+}
