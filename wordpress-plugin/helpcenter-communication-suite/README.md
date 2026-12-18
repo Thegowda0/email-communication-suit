@@ -28,8 +28,8 @@ A reply is saved as an outbound message and a pending outbox event in one databa
 ## Current API
 
 - `GET /wp-json/hccs/v1/health`
-- `GET /wp-json/hccs/v1/admin/inboxes` — requires `hccs_manage_inboxes`.
-- `POST /wp-json/hccs/v1/admin/inboxes` — requires `hccs_manage_inboxes`.
+- `GET /wp-json/hccs/v1/admin/inboxes` — requires the existing HCK/WordPress supervisor authorization check.
+- `POST /wp-json/hccs/v1/admin/inboxes` — requires the existing HCK/WordPress supervisor authorization check.
 
 ## Not yet complete
 
