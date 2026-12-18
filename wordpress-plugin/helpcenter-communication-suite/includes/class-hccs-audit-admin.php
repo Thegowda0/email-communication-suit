@@ -7,6 +7,7 @@ if (!defined('ABSPATH')) { exit; }
 final class HCCS_Audit_Admin {
     public static function init(): void {
         add_action('admin_menu', array(__CLASS__, 'menu'));
+        add_action('admin_post_hccs_export_audit', array(__CLASS__, 'export_csv'));
     }
 
     public static function menu(): void {
@@ -18,6 +19,67 @@ final class HCCS_Audit_Admin {
             'hccs-audit',
             array(__CLASS__, 'render')
         );
+    }
+
+    /**
+     * Export a bounded, filtered audit snapshot. Spreadsheet formula prefixes
+     * are neutralized so untrusted detail strings cannot execute as formulas.
+     */
+    public static function export_csv(): void {
+        if (!current_user_can('manage_options')) {
+            wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite'));
+        }
+        check_admin_referer('hccs_export_audit');
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_audit';
+        $event = sanitize_text_field(wp_unslash($_GET['event'] ?? ''));
+        $object = sanitize_key(wp_unslash($_GET['object'] ?? ''));
+        $actor = absint($_GET['actor'] ?? 0);
+        $where = array('1=1');
+        $args = array();
+        if ($event !== '') {
+            $where[] = 'event_type LIKE %s';
+            $args[] = '%' . $wpdb->esc_like($event) . '%';
+        }
+        if ($object !== '') {
+            $where[] = 'object_type=%s';
+            $args[] = $object;
+        }
+        if ($actor > 0) {
+            $where[] = 'actor_user_id=%d';
+            $args[] = $actor;
+        }
+        $sql = "SELECT audit_id,created_at,event_type,object_type,object_id,actor_user_id,details_json
+                FROM {$table} WHERE " . implode(' AND ', $where) . "
+                ORDER BY audit_id DESC LIMIT 10000";
+        $rows = $args
+            ? $wpdb->get_results($wpdb->prepare($sql, $args), ARRAY_A)
+            : $wpdb->get_results($sql, ARRAY_A);
+        if (!is_array($rows)) {
+            wp_die(esc_html__('Could not export audit history.', 'helpcenter-communication-suite'));
+        }
+        nocache_headers();
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="communication-suite-audit-' . gmdate('Y-m-d-His') . '.csv"');
+        $output = fopen('php://output', 'w');
+        if (!$output) {
+            wp_die(esc_html__('Could not open the export stream.', 'helpcenter-communication-suite'));
+        }
+        fwrite($output, "\xEF\xBB\xBF");
+        fputcsv($output, array('Audit ID','Created At UTC','Event','Object Type','Object ID','Actor User ID','Details JSON'));
+        foreach ($rows as $row) {
+            $values = array_values($row);
+            foreach ($values as &$value) {
+                $value = (string) $value;
+                if (preg_match('/^[\\s]*[=+@\\-]/u', $value)) {
+                    $value = "'" . $value;
+                }
+            }
+            unset($value);
+            fputcsv($output, $values);
+        }
+        fclose($output);
+        exit;
     }
 
     public static function render(): void {
@@ -70,6 +132,11 @@ final class HCCS_Audit_Admin {
         echo '<button class="button button-primary">' . esc_html__('Filter', 'helpcenter-communication-suite') . '</button>';
         echo '<a class="button" href="' . esc_url(admin_url('admin.php?page=hccs-audit')) . '">' . esc_html__('Reset', 'helpcenter-communication-suite') . '</a>';
         echo '</form>';
+        echo '<form method="get" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin:8px 0 18px">';
+        echo '<input type="hidden" name="action" value="hccs_export_audit">';
+        echo '<input type="hidden" name="event" value="' . esc_attr($event) . '"><input type="hidden" name="object" value="' . esc_attr($object) . '"><input type="hidden" name="actor" value="' . esc_attr((string)$actor) . '">';
+        wp_nonce_field('hccs_export_audit');
+        echo '<button class="button">' . esc_html__('Export filtered audit CSV (up to 10,000 rows)', 'helpcenter-communication-suite') . '</button></form>';
 
         echo '<p>' . esc_html(sprintf(_n('%s matching event', '%s matching events', $total, 'helpcenter-communication-suite'), number_format_i18n($total))) . '</p>';
         echo '<table class="widefat striped"><thead><tr><th>' . esc_html__('Time (UTC)', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Event', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Object', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Actor', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Details', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
