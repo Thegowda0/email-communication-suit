@@ -5,6 +5,7 @@ final class HCCS_Admin {
     public static function init(): void {
         add_action('admin_menu', array(__CLASS__, 'menu'));
         add_action('admin_post_hccs_create_inbox', array(__CLASS__, 'create_inbox'));
+        add_action('admin_post_hccs_sender_action', array(__CLASS__, 'sender_action'));
         add_action('admin_init', array(__CLASS__, 'register_settings'));
     }
 
@@ -23,6 +24,7 @@ final class HCCS_Admin {
         add_menu_page(__('Communication Suite', 'helpcenter-communication-suite'), __('Communication Suite', 'helpcenter-communication-suite'), 'hccs_manage', 'hccs-home', array(__CLASS__, 'dashboard'), 'dashicons-email-alt2', 57);
         add_submenu_page('hccs-home', __('Overview', 'helpcenter-communication-suite'), __('Overview', 'helpcenter-communication-suite'), 'hccs_manage', 'hccs-home', array(__CLASS__, 'dashboard'));
         add_submenu_page('hccs-home', __('Email Accounts', 'helpcenter-communication-suite'), __('Email Accounts', 'helpcenter-communication-suite'), 'hccs_manage_inboxes', 'hccs-inboxes', array(__CLASS__, 'inboxes'));
+        add_submenu_page('hccs-home', __('Sender Verification', 'helpcenter-communication-suite'), __('Sender Verification', 'helpcenter-communication-suite'), 'hccs_manage_inboxes', 'hccs-senders', array(__CLASS__, 'sender_verification'));
         add_submenu_page('hccs-home', __('Integration', 'helpcenter-communication-suite'), __('Integration', 'helpcenter-communication-suite'), 'manage_options', 'hccs-integration', array(__CLASS__, 'integration'));
     }
 
