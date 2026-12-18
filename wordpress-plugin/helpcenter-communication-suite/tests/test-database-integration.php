@@ -1593,6 +1593,10 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_pool_members WHERE pool_id=%d AND user_id=%d",
                 $pool_id, $agent_id
             )));
+
+            wp_set_current_user($agent_id);
+            $forbidden = rest_get_server()->dispatch(new WP_REST_Request('GET', '/hccs/v1/admin/pools'));
+            $this->assertSame(403, $forbidden->get_status(), 'Agents must not administer shared pools.');
         } finally {
             if ($pool_id) {
                 $wpdb->delete($wpdb->prefix . 'hccs_pool_members', array('pool_id'=>$pool_id), array('%d'));
