@@ -8,6 +8,7 @@ if (!defined('ABSPATH')) { exit; }
 final class HCCS_Inbound {
     private const MAX_MESSAGE_BYTES = 15728640;
     private const MAX_ATTACHMENTS = 20;
+    private static int $parsed_parts = 0;
 
     public static function register_routes(): void {
         register_rest_route('hccs/v1', '/inbound', array(
@@ -198,6 +199,8 @@ final class HCCS_Inbound {
     }
 
     private static function parse_entity(string $raw, int $depth) {
+        self::$parsed_parts++;
+        if (self::$parsed_parts > 100) return new WP_Error('hccs_mime_parts', __('The email contains too many MIME parts.', 'helpcenter-communication-suite'), array('status' => 413));
         if ($depth > 8) return new WP_Error('hccs_mime_depth', __('The email MIME structure is too deeply nested.', 'helpcenter-communication-suite'), array('status' => 422));
         $parts = preg_split("/\r?\n\r?\n/", $raw, 2);
         if (count($parts) !== 2) return new WP_Error('hccs_mime_headers', __('The email has invalid MIME headers.', 'helpcenter-communication-suite'), array('status' => 422));
