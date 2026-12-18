@@ -290,6 +290,65 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertIsString($encrypted);
             $this->assertStringStartsWith('HCCS1', $encrypted);
             $this->assertStringNotContainsString($plain_attachment, $encrypted);
+
+            // A scanner exception must release its lease, retain pending state,
+            // and schedule a bounded retry rather than accidentally clearing the file.
+            wp_clear_scheduled_hook('hccs_scan_pending_attachments');
+            $failing_scanner = static function () {
+                throw new RuntimeException('Simulated scanner outage');
+            };
+            add_filter('hccs_scan_attachment', $failing_scanner, 99, 3);
+            HCCS_Scanner::process_batch();
+            remove_filter('hccs_scan_attachment', $failing_scanner, 99);
+            $retry_state = $wpdb->get_row($wpdb->prepare(
+                "SELECT scan_status,scan_attempts,scan_started_at,scan_last_error FROM {$wpdb->prefix}hccs_attachments WHERE attachment_id=%d",
+                (int) $attachment['attachment_id']
+            ), ARRAY_A);
+            $this->assertSame('pending', $retry_state['scan_status']);
+            $this->assertSame(1, (int) $retry_state['scan_attempts']);
+            $this->assertNull($retry_state['scan_started_at']);
+            $this->assertSame('scanner_exception', $retry_state['scan_last_error']);
+            $this->assertNotFalse(wp_next_scheduled('hccs_scan_pending_attachments'));
+
+            // A subsequent healthy scanner can claim and clear the same item.
+            wp_clear_scheduled_hook('hccs_scan_pending_attachments');
+            $healthy_scanner = static function () {
+                return 'clean';
+            };
+            add_filter('hccs_scan_attachment', $healthy_scanner, 99, 3);
+            HCCS_Scanner::process_batch();
+            remove_filter('hccs_scan_attachment', $healthy_scanner, 99);
+            $clean_state = $wpdb->get_row($wpdb->prepare(
+                "SELECT scan_status,scan_attempts,scan_started_at,scan_last_error FROM {$wpdb->prefix}hccs_attachments WHERE attachment_id=%d",
+                (int) $attachment['attachment_id']
+            ), ARRAY_A);
+            $this->assertSame('clean', $clean_state['scan_status']);
+            $this->assertSame(2, (int) $clean_state['scan_attempts']);
+            $this->assertNull($clean_state['scan_started_at']);
+            $this->assertSame('', $clean_state['scan_last_error']);
+
+            // Quarantine is terminal for ordinary downloads; a rescan request
+            // resets the retry budget but never makes the object downloadable.
+            $this->assertTrue(HCCS_Scanner::request_rescan((int) $attachment['attachment_id'], 'customer'));
+            wp_clear_scheduled_hook('hccs_scan_pending_attachments');
+            $quarantine_scanner = static function () {
+                return 'quarantined';
+            };
+            add_filter('hccs_scan_attachment', $quarantine_scanner, 99, 3);
+            HCCS_Scanner::process_batch();
+            remove_filter('hccs_scan_attachment', $quarantine_scanner, 99);
+            $quarantined_state = $wpdb->get_row($wpdb->prepare(
+                "SELECT scan_status FROM {$wpdb->prefix}hccs_attachments WHERE attachment_id=%d",
+                (int) $attachment['attachment_id']
+            ), ARRAY_A);
+            $this->assertSame('quarantined', $quarantined_state['scan_status']);
+            $download_request = new WP_REST_Request('GET', '/hccs/v1/agent/attachments/' . (int) $attachment['attachment_id']);
+            $download_request['attachment_id'] = (int) $attachment['attachment_id'];
+            $download_result = HCCS_Attachments::download($download_request);
+            $this->assertWPError($download_result);
+            $this->assertSame('hccs_attachment_not_cleared', $download_result->get_error_code());
+            $this->assertSame(423, $download_result->get_error_data()['status']);
+            wp_clear_scheduled_hook('hccs_scan_pending_attachments');
         } finally {
             $message_id = (int) ($data['message_id'] ?? 0);
             if ($message_id) {
