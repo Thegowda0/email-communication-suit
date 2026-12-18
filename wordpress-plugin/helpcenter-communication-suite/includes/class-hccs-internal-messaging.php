@@ -39,6 +39,16 @@ final class HCCS_Internal_Messaging {
             $user_id, $conversation_id
         ), ARRAY_A) ?: array();
         if ($messages) {
+            $ids = array_map(static function($message) { return (int)$message['message_id']; }, $messages);
+            $placeholders = implode(',', array_fill(0, count($ids), '%d'));
+            $attachments = $wpdb->get_results($wpdb->prepare(
+                "SELECT attachment_id,message_id,file_name,mime_type,file_size,scan_status FROM {$p}internal_attachments WHERE conversation_id=%d AND message_id IN ({$placeholders}) ORDER BY attachment_id ASC",
+                array_merge(array($conversation_id), $ids)
+            ), ARRAY_A) ?: array();
+            $by_message = array();
+            foreach ($attachments as $attachment) $by_message[(int)$attachment['message_id']][] = $attachment;
+            foreach ($messages as &$message) $message['attachments'] = $by_message[(int)$message['message_id']] ?? array();
+            unset($message);
             $last_id = (int) end($messages)['message_id'];
             $wpdb->update($p . 'internal_participants', array('last_read_message_id' => $last_id), array('conversation_id' => $conversation_id, 'user_id' => $user_id), array('%d'), array('%d','%d'));
         }
