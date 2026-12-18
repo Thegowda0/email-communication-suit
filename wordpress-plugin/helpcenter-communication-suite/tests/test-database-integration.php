@@ -933,6 +933,25 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 'provider_email_id' => $provider_email_id,
             ), array('message_id' => $message_id), array('%s'), array('%d'));
 
+            // A reconciliation attempt must not link an event if it cannot
+            // acquire the target message lock. The unmatched event stays
+            // available for a later retry.
+            $fail_message_lock = static function ($sql) {
+                if (stripos($sql, 'SELECT') === 0 && stripos($sql, 'FOR UPDATE') !== false && stripos($sql, 'hccs_messages') !== false) {
+                    return 'SELECT message_id FROM hccs_forced_message_lock_failure WHERE message_id=0 FOR UPDATE';
+                }
+                return $sql;
+            };
+            add_filter('query', $fail_message_lock, 999);
+            $lock_failure = HCCS_Delivery_Webhook::reconcile_unmatched(100);
+            remove_filter('query', $fail_message_lock, 999);
+            $this->assertSame(1, $lock_failure['failed']);
+            $unlinked_after_lock_failure = $wpdb->get_var($wpdb->prepare(
+                "SELECT message_id FROM {$wpdb->prefix}hccs_delivery_events WHERE delivery_event_id=%d",
+                $delivery_event_id
+            ));
+            $this->assertNull($unlinked_after_lock_failure);
+
             // Force the message-state update to fail after the event row is
             // tentatively linked. The transaction must leave it unmatched so a
             // later retry can safely process it.
