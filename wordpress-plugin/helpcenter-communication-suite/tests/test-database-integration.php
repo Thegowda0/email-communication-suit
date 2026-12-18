@@ -154,6 +154,67 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_inbound_without_provider_message_id_uses_stable_content_fingerprint_for_retries(): void {
+        global $wpdb;
+        $address = 'fingerprint-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $raw_mime = "From: Fingerprint Customer <fingerprint-customer@example.org>\\r\\n"
+            . "To: {$address}\\r\\n"
+            . "Subject: Missing provider Message-ID\\r\\n"
+            . "MIME-Version: 1.0\\r\\n"
+            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
+            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
+            . "This message intentionally has no Message-ID header.";
+        $fingerprint_id = '<' . hash('sha256', $raw_mime) . '@hccs.local>';
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'display_name' => 'Inbound fingerprint test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+        $request->set_body(wp_json_encode(array(
+            'raw_mime' => base64_encode($raw_mime),
+            'envelope_recipient' => $address,
+        )));
+
+        try {
+            $first = HCCS_Inbound::receive($request);
+            $this->assertInstanceOf(WP_REST_Response::class, $first);
+            $this->assertSame(201, $first->get_status());
+            $this->assertFalse($first->get_data()['duplicate']);
+
+            $retry = HCCS_Inbound::receive($request);
+            $this->assertInstanceOf(WP_REST_Response::class, $retry);
+            $this->assertSame(200, $retry->get_status());
+            $this->assertTrue($retry->get_data()['duplicate']);
+            $this->assertSame($first->get_data()['message_id'], $retry->get_data()['message_id']);
+
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE provider_message_id=%s",
+                $fingerprint_id
+            )));
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(DISTINCT thread_id) FROM {$wpdb->prefix}hccs_messages WHERE provider_message_id=%s",
+                $fingerprint_id
+            )));
+        } finally {
+            $message = $wpdb->get_row($wpdb->prepare(
+                "SELECT message_id, thread_id FROM {$wpdb->prefix}hccs_messages WHERE provider_message_id=%s",
+                $fingerprint_id
+            ), ARRAY_A);
+            if ($message) {
+                $wpdb->delete($wpdb->prefix . 'hccs_attachments', array('message_id' => (int) $message['message_id']), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => (int) $message['message_id']), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => (int) $message['thread_id']), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_inbound_events', array('provider_message_id' => $fingerprint_id), array('%s'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+        }
+    }
+
     public function test_inbound_reply_uses_message_references_to_reuse_customer_thread(): void {
         global $wpdb;
         $address = 'thread-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
