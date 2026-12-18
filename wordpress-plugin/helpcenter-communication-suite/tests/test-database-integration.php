@@ -697,6 +697,42 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             ), ARRAY_A);
             $this->assertSame('delivered', $final['delivery_status']);
             $this->assertSame('delivered', $final['provider_delivery_status']);
+
+            // Simulate a slow SMTP2GO HTTP failure after the delivered webhook
+            // has already been committed. The failed worker must not downgrade it.
+            $event_key = 'delivery-race-' . wp_generate_uuid4();
+            $wpdb->insert($wpdb->prefix . 'hccs_outbox', array(
+                'event_key' => $event_key,
+                'event_type' => 'email.send',
+                'aggregate_type' => 'message',
+                'aggregate_id' => $message_id,
+                'payload' => wp_json_encode(array('message_id' => $message_id)),
+                'status' => 'processing',
+                'attempts' => 1,
+                'available_at' => $now,
+                'locked_at' => $now,
+                'lock_token' => str_repeat('c', 64),
+                'created_at' => $now,
+            ));
+            $outbox_id = (int) $wpdb->insert_id;
+            $fail = new ReflectionMethod(HCCS_Outbound::class, 'fail_event');
+            $fail->setAccessible(true);
+            $fail->invoke(null, array(
+                'outbox_id' => $outbox_id,
+                'event_type' => 'email.send',
+                'aggregate_type' => 'message',
+                'aggregate_id' => $message_id,
+                'payload' => wp_json_encode(array('message_id' => $message_id)),
+                'attempts' => 1,
+                'lock_token' => str_repeat('c', 64),
+            ), 'simulated transport timeout after provider webhook', true);
+            $after_transport_failure = $wpdb->get_row($wpdb->prepare(
+                "SELECT delivery_status,provider_delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ), ARRAY_A);
+            $this->assertSame('delivered', $after_transport_failure['delivery_status']);
+            $this->assertSame('delivered', $after_transport_failure['provider_delivery_status']);
+            $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('outbox_id' => $outbox_id), array('%d'));
         } finally {
             $wpdb->delete($wpdb->prefix . 'hccs_delivery_events', array('message_id' => $message_id), array('%d'));
             $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
