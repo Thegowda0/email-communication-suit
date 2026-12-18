@@ -315,6 +315,7 @@ final class HCCS_Teams {
         }
         $candidates = $wpdb->get_results($candidate_sql, ARRAY_A) ?: array();
         $eligible = array();
+        usort($candidates, static function (array $a, array $b): int { return (int) $a['user_id'] <=> (int) $b['user_id']; });
         foreach ($candidates as $candidate) {
             // Lock the agent's global presence row so concurrent inboxes cannot
             // both consume the same remaining capacity.
