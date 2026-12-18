@@ -42,6 +42,7 @@ final class HCCS_Inbound {
             return new WP_Error('hccs_inbound_size', __('The email is empty, invalidly encoded, or exceeds the 15 MB receiving limit.', 'helpcenter-communication-suite'), array('status' => 413));
         }
 
+        self::$parsed_parts = 0;
         $parsed = self::parse_entity($raw, 0);
         if (is_wp_error($parsed)) return $parsed;
         $headers = $parsed['headers'];
@@ -345,13 +346,17 @@ final class HCCS_Inbound {
                 self::delete_stored_files($stored);
                 return new WP_Error('hccs_attachment_size', __('An individual attachment exceeds the 10 MB limit.', 'helpcenter-communication-suite'), array('status' => 413));
             }
+            if (!defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') || !is_string(HCCS_ATTACHMENT_ENCRYPTION_KEY) || strlen(HCCS_ATTACHMENT_ENCRYPTION_KEY) < 32) {
+                self::delete_stored_files($stored);
+                return new WP_Error('hccs_attachment_key_missing', __('Configure a stable HCCS_ATTACHMENT_ENCRYPTION_KEY of at least 32 characters in wp-config.php before receiving attachments.', 'helpcenter-communication-suite'), array('status' => 503));
+            }
             if (!function_exists('openssl_encrypt')) {
                 self::delete_stored_files($stored);
                 return new WP_Error('hccs_attachment_crypto', __('Secure attachment encryption is unavailable on this server.', 'helpcenter-communication-suite'), array('status' => 503));
             }
             $nonce = random_bytes(12);
             $tag = '';
-            $key_material = hash('sha256', wp_salt('auth') . (defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') ? HCCS_ATTACHMENT_ENCRYPTION_KEY : ''), true);
+            $key_material = hash('sha256', HCCS_ATTACHMENT_ENCRYPTION_KEY, true);
             $ciphertext = openssl_encrypt($data, 'aes-256-gcm', $key_material, OPENSSL_RAW_DATA, $nonce, $tag);
             if ($ciphertext === false) {
                 self::delete_stored_files($stored);
