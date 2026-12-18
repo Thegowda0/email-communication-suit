@@ -419,6 +419,10 @@ final class HCCS_Teams {
         return array('assigned' => true, 'user_id' => (int) $chosen['user_id'], 'team_id' => $mode === 'team' ? (int) $chosen['team_id'] : 0);
     }
 
+    public static function is_active_team(int $team_id): bool {
+        return $team_id > 0 && self::team_exists($team_id);
+    }
+
     private static function team_exists(int $team_id): bool {
         global $wpdb;
         return (int) $wpdb->get_var($wpdb->prepare(
