@@ -24,7 +24,10 @@
 - [x] Authenticated reply endpoint with assigned-agent authorization, idempotency key and original-inbox sender locking.
 - [x] D1 outbox + Cloudflare Queue delivery consumer, retry handling and scheduled pending-event dispatcher.
 - [x] RFC Message-ID, In-Reply-To and References header generation.
-- [ ] SMTP2GO sender verification workflow for each configured inbox.
+- [x] SMTP2GO sender-domain registration and status refresh endpoints.
+- [x] Single-sender email verification request and status refresh fallback.
+- [x] Sender verification is fail-closed; sending is enabled only after explicit provider confirmation.
+- [ ] WordPress admin UI for sender verification and DNS record review.
 - [x] Locked From address from the original receiving inbox.
 - [ ] Delivery/bounce/complaint status webhooks and reconciliation.
 - [ ] Admin CRUD for teams, agents, pools and routes.
