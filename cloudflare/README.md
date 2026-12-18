@@ -43,7 +43,7 @@ npm run typecheck
 npm test
 ```
 
-The inbound transport tests verify byte-preserving MIME forwarding, the WordPress HMAC contract, oversized-message rejection, permanent validation handling, and retry behavior for transient failures.
+The Worker tests verify byte-preserving MIME forwarding, the WordPress HMAC contract, oversized-message rejection, permanent validation handling, retry behavior for transient failures, and HTTP 410 responses for retired D1 management, agent, sender-verification and inbound endpoints.
 
 ## Deployment status
 
