@@ -362,34 +362,48 @@ final class HCCS_Attachments {
      * Permanently remove a quarantined attachment and its encrypted object.
      * Clean and pending files are deliberately ineligible for this operation.
      */
+
     public static function delete_quarantined(int $attachment_id, string $kind) {
         if ($attachment_id < 1 || !in_array($kind, array('customer', 'internal'), true)) {
             return new WP_Error('hccs_attachment_delete_invalid', __('Invalid attachment reference.', 'helpcenter-communication-suite'));
         }
-        $record = $kind === 'customer' ? self::get_record($attachment_id) : self::get_internal_record($attachment_id);
-        if (!$record) return new WP_Error('hccs_attachment_delete_missing', __('Attachment not found.', 'helpcenter-communication-suite'));
-        if (($record['scan_status'] ?? '') !== 'quarantined') {
-            return new WP_Error('hccs_attachment_delete_state', __('Only quarantined attachments can be permanently deleted.', 'helpcenter-communication-suite'));
+        global $wpdb;
+        $table = $kind === 'customer' ? $wpdb->prefix . 'hccs_attachments' : $wpdb->prefix . 'hccs_internal_attachments';
+        $wpdb->query('START TRANSACTION');
+        $record = $wpdb->get_row($wpdb->prepare(
+            "SELECT attachment_id,object_key,file_name,file_size,scan_status FROM {$table} WHERE attachment_id=%d FOR UPDATE",
+            $attachment_id
+        ), ARRAY_A);
+        if (!$record || $record['scan_status'] !== 'quarantined') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_attachment_delete_state', __('Only existing quarantined attachments can be permanently deleted.', 'helpcenter-communication-suite'));
         }
-        $object_key = (string)($record['object_key'] ?? '');
-        if (!preg_match('/^local:enc1:([a-zA-Z0-9]{32})\\.enc$/', $object_key, $match)) {
+        if (!preg_match('/^local:enc1:([a-zA-Z0-9]{32})\\.enc$/', (string)$record['object_key'], $match)) {
+            $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_attachment_delete_key', __('The private attachment reference is invalid; nothing was deleted.', 'helpcenter-communication-suite'));
         }
         $upload = wp_upload_dir();
-        if (!empty($upload['error'])) return new WP_Error('hccs_attachment_delete_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'));
+        if (!empty($upload['error'])) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_attachment_delete_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'));
+        }
         $base = realpath(trailingslashit($upload['basedir']) . 'hccs-private');
-        if (!$base) return new WP_Error('hccs_attachment_delete_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'));
+        if (!$base) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_attachment_delete_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'));
+        }
         $path = realpath($base . DIRECTORY_SEPARATOR . $match[1] . '.enc');
         if ($path && (strpos($path, $base . DIRECTORY_SEPARATOR) !== 0 || !is_file($path))) {
+            $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_attachment_delete_path', __('The private attachment path is invalid; nothing was deleted.', 'helpcenter-communication-suite'));
         }
         if ($path && (!is_writable($path) || !@unlink($path))) {
+            $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_attachment_delete_file', __('The encrypted file could not be removed; its record was retained.', 'helpcenter-communication-suite'));
         }
-        global $wpdb;
-        $table = $kind === 'customer' ? $wpdb->prefix . 'hccs_attachments' : $wpdb->prefix . 'hccs_internal_attachments';
         $deleted = $wpdb->delete($table, array('attachment_id' => $attachment_id, 'scan_status' => 'quarantined'), array('%d', '%s'));
         if ($deleted !== 1) {
+            $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_attachment_delete_record', __('The attachment record could not be removed. Check storage for an orphaned encrypted file.', 'helpcenter-communication-suite'));
         }
         HCCS_Inboxes::audit(
@@ -398,6 +412,7 @@ final class HCCS_Attachments {
             $attachment_id,
             array('file_name' => sanitize_file_name((string)$record['file_name']), 'file_size' => (int)$record['file_size'])
         );
+        $wpdb->query('COMMIT');
         return true;
     }
 
