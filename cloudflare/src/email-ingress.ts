@@ -10,6 +10,10 @@ function cleanFileName(value: string, index: number): string {
   return safe || `attachment-${index + 1}.bin`;
 }
 
+function contentByteLength(content: string | ArrayBuffer | Uint8Array): number {
+  return typeof content === "string" ? new TextEncoder().encode(content).byteLength : content.byteLength;
+}
+
 function extractMessageId(value: string | undefined | null): string {
   return (value ?? "").trim().slice(0, 255);
 }
@@ -127,7 +131,7 @@ export async function handleCloudflareEmail(message: ForwardableEmailMessage, en
         objectKey,
         fileName,
         attachment.mimeType || "application/octet-stream",
-        attachment.content.byteLength,
+        contentByteLength(attachment.content),
         now,
       ),
     );
