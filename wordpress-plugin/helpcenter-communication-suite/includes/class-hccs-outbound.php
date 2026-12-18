@@ -137,7 +137,7 @@ final class HCCS_Outbound {
             return;
         }
         $row = $wpdb->get_row($wpdb->prepare(
-            "SELECT m.*, t.thread_id, t.customer_email, i.email_address AS inbox_email, i.display_name AS inbox_name,
+            "SELECT m.*, t.thread_id, t.customer_email, i.inbox_id, i.email_address AS inbox_email, i.display_name AS inbox_name,
                     i.sending_enabled, i.status AS inbox_status
              FROM {$wpdb->prefix}hccs_messages m
              INNER JOIN {$wpdb->prefix}hccs_threads t ON t.thread_id=m.thread_id
