@@ -24,3 +24,33 @@ describe("retired D1 inbound route", () => {
     });
   });
 });
+
+describe("retired D1 management routes", () => {
+  const cases: Array<[string, string]> = [
+    ["GET", "/v1/admin/teams"],
+    ["POST", "/v1/admin/teams"],
+    ["POST", "/v1/admin/teams/12/members"],
+    ["GET", "/v1/admin/agents"],
+    ["PUT", "/v1/admin/agents/agent-1/presence"],
+    ["GET", "/v1/admin/pools"],
+    ["POST", "/v1/admin/pools"],
+    ["POST", "/v1/admin/pools/support/members"],
+    ["GET", "/v1/admin/inboxes"],
+  ];
+
+  it.each(cases)("retires %s %s in favor of WordPress persistence", async (method, path) => {
+    const response = await worker.fetch(
+      new Request(`https://worker.example${path}`, {
+        method,
+        headers: { authorization: "Bearer legacy-test-token", "content-type": "application/json" },
+        body: method === "GET" ? undefined : JSON.stringify({}),
+      }),
+      { APP_ENV: "test", API_BEARER_TOKEN: "legacy-test-token" } as Env,
+    );
+
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({
+      error: "management_api_retired",
+    });
+  });
+});
