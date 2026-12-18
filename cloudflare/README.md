@@ -60,3 +60,13 @@ The legacy D1-backed Cloudflare management routes for inboxes, teams, agent pres
 - `/wp-json/hccs/v1/admin/pools` and `/wp-json/hccs/v1/admin/pools/{pool_key}/members` for named pools.
 
 The Worker remains the raw inbound email transport bridge and Cloudflare infrastructure adapter; it is not the application database or management API.
+
+### WordPress agent workspace is canonical
+
+The old D1-backed Worker endpoints for agent thread lists, thread details and customer replies return HTTP 410. Agent sessions must use the authenticated WordPress endpoints:
+
+- `/wp-json/hccs/v1/agent/threads?view=assigned` (or `view=closed`) for the current agent's permitted thread list.
+- `/wp-json/hccs/v1/agent/threads/{thread_id}` for assigned-thread detail.
+- `/wp-json/hccs/v1/agent/threads/{thread_id}/reply` for an authenticated, assignment-checked customer reply.
+
+Cloudflare no longer stores or serves the agent conversation workspace.
