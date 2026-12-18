@@ -58,17 +58,28 @@ final class HCCS_Outbound {
             return null;
         }
         $attempts = (int) $event['attempts'] + 1;
+        try {
+            $lock_token = bin2hex(random_bytes(32));
+        } catch (Throwable $error) {
+            $wpdb->query('ROLLBACK');
+            return null;
+        }
         $updated = $wpdb->update($table, array(
             'status' => 'processing',
             'attempts' => $attempts,
             'locked_at' => $now,
-        ), array('outbox_id' => (int) $event['outbox_id']), array('%s','%d','%s'), array('%d'));
+            'lock_token' => $lock_token,
+        ), array('outbox_id' => (int) $event['outbox_id']), array('%s','%d','%s','%s'), array('%d'));
         if ($updated !== 1) {
             $wpdb->query('ROLLBACK');
             return null;
         }
-        $wpdb->query('COMMIT');
+        if ($wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return null;
+        }
         $event['attempts'] = $attempts;
+        $event['lock_token'] = $lock_token;
         return $event;
     }
 
@@ -181,6 +192,8 @@ final class HCCS_Outbound {
             }
         }
 
+        if (!self::owns_lease($event)) return;
+
         $sender_name = trim((string) $row['inbox_name']);
         $sender = $sender_name !== '' ? $sender_name . ' <' . $row['inbox_email'] . '>' : $row['inbox_email'];
         $response = wp_remote_post(self::API_URL, array(
@@ -224,6 +237,17 @@ final class HCCS_Outbound {
 
         $now = current_time('mysql', true);
         $message_table = $wpdb->prefix . 'hccs_messages';
+        // Fence finalization: a stale worker cannot overwrite a newer claim.
+        $finalized = $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
+            'status' => 'sent',
+            'locked_at' => null,
+            'lock_token' => '',
+        ), array(
+            'outbox_id' => (int) $event['outbox_id'],
+            'status' => 'processing',
+            'lock_token' => (string) ($event['lock_token'] ?? ''),
+        ), array('%s','%s','%s'), array('%d','%s','%s'));
+        if ($finalized !== 1) return;
         $wpdb->update($message_table, array(
             'provider_message_id' => $rfc_message_id,
             'provider_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
@@ -236,15 +260,22 @@ final class HCCS_Outbound {
              WHERE message_id=%d AND delivery_status='queued' AND provider_delivery_status='unknown'",
             $message_id
         ));
-        $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
-            'status' => 'sent',
-            'locked_at' => null,
-        ), array('outbox_id' => (int) $event['outbox_id']), array('%s','%s'), array('%d'));
         HCCS_Inboxes::audit('message.delivery_accepted', 'message', $message_id, array(
             'smtp2go_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
             'transport' => 'smtp2go',
             'accepted_at' => $now,
         ));
+    }
+
+    private static function owns_lease(array $event): bool {
+        global $wpdb;
+        $token = (string) ($event['lock_token'] ?? '');
+        if (!preg_match('/^[a-f0-9]{64}$/', $token)) return false;
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_outbox
+             WHERE outbox_id=%d AND status='processing' AND lock_token=%s",
+            (int) $event['outbox_id'], $token
+        )) === 1;
     }
 
     private static function defer_for_attachment_scan(array $event): void {
@@ -255,7 +286,8 @@ final class HCCS_Outbound {
             'attempts' => max(0, (int)($event['attempts'] ?? 1) - 1),
             'available_at' => $available,
             'locked_at' => null,
-        ), array('outbox_id' => (int)$event['outbox_id']), array('%s','%d','%s','%s'), array('%d'));
+            'lock_token' => '',
+        ), array('outbox_id' => (int)$event['outbox_id'], 'status' => 'processing', 'lock_token' => (string)($event['lock_token'] ?? '')), array('%s','%d','%s','%s','%s'), array('%d','%s','%s'));
     }
 
     private static function fail_event(array $event, string $reason, bool $permanent): void {
@@ -263,11 +295,13 @@ final class HCCS_Outbound {
         $attempts = (int) ($event['attempts'] ?? 1);
         $terminal = $permanent || $attempts >= self::MAX_ATTEMPTS;
         $delay = min(3600, 60 * (2 ** min(6, max(0, $attempts - 1))));
-        $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
+        $updated = $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
             'status' => $terminal ? 'failed' : 'pending',
             'available_at' => gmdate('Y-m-d H:i:s', time() + $delay),
             'locked_at' => null,
-        ), array('outbox_id' => (int) $event['outbox_id']), array('%s','%s','%s'), array('%d'));
+            'lock_token' => '',
+        ), array('outbox_id' => (int) $event['outbox_id'], 'status' => 'processing', 'lock_token' => (string)($event['lock_token'] ?? '')), array('%s','%s','%s','%s'), array('%d','%s','%s'));
+        if ($updated !== 1) return;
         $payload = json_decode((string) ($event['payload'] ?? ''), true);
         $message_id = absint($payload['message_id'] ?? $event['aggregate_id']);
         if ($message_id) {
