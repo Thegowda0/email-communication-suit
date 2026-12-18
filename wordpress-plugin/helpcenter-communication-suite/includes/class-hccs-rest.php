@@ -14,6 +14,13 @@ final class HCCS_REST {
                 'after_message_id' => array('type'=>'integer','default'=>0,'minimum'=>0),
             ),
         ));
+        register_rest_route('hccs/v1', '/agent/presence-heartbeat', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'presence_heartbeat'),
+            'permission_callback' => static function (): bool {
+                return is_user_logged_in() && HCCS_Authorization::can_access_agent_workspace();
+            },
+        ));
         register_rest_route('hccs/v1', '/health', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'health'),
@@ -53,6 +60,12 @@ final class HCCS_REST {
         );
         if (is_wp_error($result)) return $result;
         return new WP_REST_Response($result,200);
+    }
+
+    public static function presence_heartbeat(WP_REST_Request $request): WP_REST_Response {
+        $user_id = get_current_user_id();
+        $ok = HCCS_Teams::touch_agent_presence($user_id);
+        return new WP_REST_Response(array('online'=>$ok,'server_time'=>current_time('mysql',true)), $ok ? 200 : 500);
     }
 
     public static function health(): WP_REST_Response {
