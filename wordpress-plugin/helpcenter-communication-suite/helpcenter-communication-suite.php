@@ -26,6 +26,7 @@ require_once HCCS_DIR . 'includes/class-hccs-scanner.php';
 require_once HCCS_DIR . 'includes/class-hccs-internal-messaging.php';
 require_once HCCS_DIR . 'includes/class-hccs-rest.php';
 require_once HCCS_DIR . 'includes/class-hccs-admin.php';
+require_once HCCS_DIR . 'includes/class-hccs-audit-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-portal.php';
 
 register_activation_hook(__FILE__, static function (): void {
@@ -44,6 +45,7 @@ add_action('plugins_loaded', static function (): void {
     add_action('rest_api_init', array('HCCS_Delivery_Webhook', 'register_routes'));
     add_action('rest_api_init', array('HCCS_Attachments', 'register_routes'));
     HCCS_Portal::init();
+    HCCS_Audit_Admin::init();
     add_action('hccs_thread_created', static function ($thread_id): void {
         HCCS_Teams::assign_thread(absint($thread_id));
     }, 20, 1);
