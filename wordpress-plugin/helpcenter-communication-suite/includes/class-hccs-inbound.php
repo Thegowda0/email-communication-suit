@@ -158,6 +158,7 @@ final class HCCS_Inbound {
             return new WP_Error('hccs_inbound_message', __('Could not save the incoming email message.', 'helpcenter-communication-suite'), array('status' => 500));
         }
         $new_message_id = (int) $wpdb->insert_id;
+        $attachment_ids = array();
         foreach ($stored_files as $file) {
             $saved = $wpdb->insert($attachments, array(
                 'message_id' => $new_message_id,
@@ -173,6 +174,7 @@ final class HCCS_Inbound {
                 self::delete_stored_files($stored_files);
                 return new WP_Error('hccs_inbound_attachment', __('The email attachment metadata could not be saved.', 'helpcenter-communication-suite'), array('status' => 500));
             }
+            $attachment_ids[] = (int) $wpdb->insert_id;
         }
         $thread_updated = $wpdb->update($threads, array('last_message_at' => $now, 'updated_at' => $now), array('thread_id' => $thread_id), array('%s','%s'), array('%d'));
         if ($thread_updated === false) {
@@ -187,6 +189,9 @@ final class HCCS_Inbound {
         // Retrying on each inbound message also covers a thread that previously
         // had no available agent when its first message arrived.
         do_action('hccs_thread_created', $thread_id);
+        foreach ($attachment_ids as $attachment_id) {
+            do_action('hccs_attachment_received', $attachment_id);
+        }
         do_action('hccs_inbound_message_received', $new_message_id, $thread_id);
         return new WP_REST_Response(array(
             'accepted' => true,
