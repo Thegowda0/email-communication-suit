@@ -10,7 +10,13 @@ final class HCCS_Threads {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
-        if ($view === 'closed') {
+        if (HCCS_Authorization::is_supervisor()) {
+            $status_clause = $view === 'closed' ? "t.status='closed'" : "t.status NOT IN ('closed','archived')";
+            $sql = "SELECT t.*, i.email_address AS inbox_email FROM {$threads} t
+                    INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+                    WHERE {$status_clause}
+                    ORDER BY t.last_message_at DESC, t.thread_id DESC LIMIT 200";
+        } elseif ($view === 'closed') {
             $sql = $wpdb->prepare(
                 "SELECT t.*, i.email_address AS inbox_email
                  FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
@@ -34,12 +40,20 @@ final class HCCS_Threads {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
-        $thread = $wpdb->get_row($wpdb->prepare(
-            "SELECT t.*, i.email_address AS inbox_email, i.sending_enabled, i.reply_policy
-             FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
-             WHERE t.thread_id=%d AND t.assigned_user_id=%d",
-            $thread_id, $user_id
-        ), ARRAY_A);
+        if (HCCS_Authorization::is_supervisor()) {
+            $thread = $wpdb->get_row($wpdb->prepare(
+                "SELECT t.*, i.email_address AS inbox_email, i.sending_enabled, i.reply_policy
+                 FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+                 WHERE t.thread_id=%d", $thread_id
+            ), ARRAY_A);
+        } else {
+            $thread = $wpdb->get_row($wpdb->prepare(
+                "SELECT t.*, i.email_address AS inbox_email, i.sending_enabled, i.reply_policy
+                 FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+                 WHERE t.thread_id=%d AND t.assigned_user_id=%d",
+                $thread_id, $user_id
+            ), ARRAY_A);
+        }
         if (!$thread) {
             return new WP_Error('hccs_thread_forbidden', __('This conversation is not assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
         }
@@ -58,6 +72,9 @@ final class HCCS_Threads {
         $body = trim(sanitize_textarea_field($body));
         if ($body === '') {
             return new WP_Error('hccs_empty_reply', __('Enter a reply before sending.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        if (!HCCS_Authorization::can_reply_to_conversation($thread_id, $user_id)) {
+            return new WP_Error('hccs_reply_forbidden', __('Your HCK account does not have permission to reply to this conversation.', 'helpcenter-communication-suite'), array('status' => 403));
         }
         $detail = self::get_for_agent($thread_id, $user_id);
         if (is_wp_error($detail)) return $detail;
