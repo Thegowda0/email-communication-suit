@@ -206,6 +206,28 @@ final class HCCS_Portal {
                 $thread = (array) ($detail['thread'] ?? array());
                 $thread_messages = (array) ($detail['messages'] ?? array());
             }
+
+            if ($thread && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_reply'])) {
+                $nonce = sanitize_text_field(wp_unslash($_POST['hccs_reply_nonce'] ?? ''));
+                if (!wp_verify_nonce($nonce, 'hccs_reply_' . $thread_id)) {
+                    $thread_error = __('The reply form expired. Refresh the conversation and try again.', 'helpcenter-communication-suite');
+                } else {
+                    $reply_text = sanitize_textarea_field(wp_unslash($_POST['reply_text'] ?? ''));
+                    $idempotency_key = sanitize_text_field(wp_unslash($_POST['idempotency_key'] ?? ''));
+                    if ($reply_text === '' || !preg_match('/^[a-zA-Z0-9._:-]{8,128}$/', $idempotency_key)) {
+                        $thread_error = __('Enter a reply before sending.', 'helpcenter-communication-suite');
+                    } else {
+                        $sent = self::worker_request('POST', '/v1/threads/' . $thread_id . '/reply', $user_id, array('textBody' => $reply_text), $idempotency_key);
+                        if (is_wp_error($sent)) {
+                            $thread_error = $sent->get_error_message();
+                        } else {
+                            $redirect = add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'reply' => 'sent'), home_url('/communication/agent/'));
+                            wp_safe_redirect($redirect);
+                            exit;
+                        }
+                    }
+                }
+            }
         }
 
         self::html_start(__('Agent workspace', 'helpcenter-communication-suite'));
@@ -232,7 +254,16 @@ final class HCCS_Portal {
             foreach ($thread_messages as $message) {
                 echo '<article class="hccs-message"><small>' . esc_html((string) ($message['sender_email'] ?? '')) . ' · ' . esc_html((string) ($message['created_at'] ?? '')) . '</small><div>' . nl2br(esc_html((string) ($message['text_body'] ?? ''))) . '</div></article>';
             }
-            echo '</div><p class="hccs-muted">' . esc_html__('Conversation history is loaded from the Communication Suite service. Reply controls are the next step.', 'helpcenter-communication-suite') . '</p>';
+            echo '</div>';
+            if ($tab !== 'closed' && !empty($thread['sending_enabled']) && ($thread['reply_policy'] ?? '') === 'allowed') {
+                echo '<form class="hccs-reply-form" method="post">';
+                wp_nonce_field('hccs_reply_' . $thread_id, 'hccs_reply_nonce');
+                echo '<label>' . esc_html__('Reply to customer', 'helpcenter-communication-suite') . '<textarea name="reply_text" rows="5" maxlength="200000" required></textarea></label>';
+                echo '<input type="hidden" name="idempotency_key" value="' . esc_attr('wp-' . wp_generate_uuid4()) . '">';
+                echo '<button type="submit" name="hccs_agent_reply" value="1">' . esc_html__('Send reply', 'helpcenter-communication-suite') . '</button></form>';
+            } else {
+                echo '<p class="hccs-muted">' . esc_html__('Replies are disabled for this inbox or this closed conversation.', 'helpcenter-communication-suite') . '</p>';
+            }
         } else {
             echo '<h2>' . esc_html__('Conversation preview', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Select one of your assigned conversations to review its customer-visible message history.', 'helpcenter-communication-suite') . '</p>';
         }
@@ -243,7 +274,7 @@ final class HCCS_Portal {
     /**
      * Server-to-server Worker request. API credentials never enter browser markup.
      */
-    private static function worker_request(string $method, string $path, string $agent_id) {
+    private static function worker_request(string $method, string $path, string $agent_id, array $payload = array(), string $idempotency_key = '') {
         if (!defined('HCCS_CLOUDFLARE_API_URL') || !defined('HCCS_CLOUDFLARE_API_TOKEN') || !HCCS_CLOUDFLARE_API_URL || !HCCS_CLOUDFLARE_API_TOKEN) {
             return new WP_Error('hccs_worker_not_configured', __('The Communication Suite service connection is not configured yet.', 'helpcenter-communication-suite'));
         }
@@ -259,7 +290,10 @@ final class HCCS_Portal {
                 'Accept' => 'application/json',
                 'Authorization' => 'Bearer ' . (string) HCCS_CLOUDFLARE_API_TOKEN,
                 'X-HCCS-Agent-Id' => $agent_id,
+                'Content-Type' => 'application/json',
+                'Idempotency-Key' => $idempotency_key,
             ),
+            'body' => $payload ? wp_json_encode($payload) : '',
         ));
         if (is_wp_error($response)) {
             return new WP_Error('hccs_worker_unavailable', __('The Communication Suite service could not be reached. Please retry shortly.', 'helpcenter-communication-suite'));
