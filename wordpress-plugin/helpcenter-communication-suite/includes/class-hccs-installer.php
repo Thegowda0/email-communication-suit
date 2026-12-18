@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '15';
+    public const DB_VERSION = '16';
 
     public static function activate(): void {
         self::install_schema();
@@ -79,6 +79,28 @@ final class HCCS_Installer {
             max_open_threads int(10) unsigned NOT NULL DEFAULT 0,
             created_at datetime NOT NULL,
             PRIMARY KEY  (team_id,user_id),
+            KEY user_id (user_id)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}pools (
+            pool_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            pool_key varchar(90) NOT NULL,
+            pool_name varchar(100) NOT NULL,
+            status varchar(20) NOT NULL DEFAULT 'active',
+            created_by bigint(20) unsigned NOT NULL DEFAULT 0,
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (pool_id),
+            UNIQUE KEY pool_key (pool_key),
+            KEY status (status)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}pool_members (
+            pool_id bigint(20) unsigned NOT NULL,
+            user_id bigint(20) unsigned NOT NULL,
+            is_eligible tinyint(1) NOT NULL DEFAULT 1,
+            created_at datetime NOT NULL,
+            PRIMARY KEY  (pool_id,user_id),
             KEY user_id (user_id)
         ) {$charset} ENGINE=InnoDB;";
 
