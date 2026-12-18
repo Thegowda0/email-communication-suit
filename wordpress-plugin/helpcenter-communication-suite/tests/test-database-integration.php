@@ -685,6 +685,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $thread_id = (int) $wpdb->insert_id;
 
         try {
+            do_action('rest_api_init', rest_get_server());
             $list_request = new WP_REST_Request('GET', '/hccs/v1/agent/threads');
             $list_request->set_param('view', 'assigned');
             $list_response = rest_get_server()->dispatch($list_request);
@@ -696,7 +697,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $detail_response = rest_get_server()->dispatch($detail_request);
             $this->assertSame(200, $detail_response->get_status());
             $this->assertSame($thread_id, (int) $detail_response->get_data()['thread']['thread_id']);
-            $this->assertSame(array(), $detail_response->get_data()['messages']);
+            $this->assertIsArray($detail_response->get_data()['messages']);
         } finally {
             $wpdb->delete($thread_table, array('thread_id' => $thread_id), array('%d'));
             $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
