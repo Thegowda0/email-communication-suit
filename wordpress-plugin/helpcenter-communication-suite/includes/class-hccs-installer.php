@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '7';
+    public const DB_VERSION = '8';
 
     public static function activate(): void {
         self::install_schema();
@@ -244,6 +244,21 @@ final class HCCS_Installer {
             PRIMARY KEY  (attachment_id),
             KEY message_id (message_id),
             KEY conversation_id (conversation_id)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_notifications (
+            notification_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            user_id bigint(20) unsigned NOT NULL,
+            conversation_id bigint(20) unsigned NOT NULL,
+            message_id bigint(20) unsigned NOT NULL,
+            sender_user_id bigint(20) unsigned NOT NULL,
+            is_read tinyint(1) NOT NULL DEFAULT 0,
+            created_at datetime NOT NULL,
+            read_at datetime NULL,
+            PRIMARY KEY  (notification_id),
+            UNIQUE KEY user_message (user_id,message_id),
+            KEY user_unread_created (user_id,is_read,created_at),
+            KEY conversation_message (conversation_id,message_id)
         ) {$charset} ENGINE=InnoDB;";
 
         foreach ($sql as $statement) { dbDelta($statement); }
