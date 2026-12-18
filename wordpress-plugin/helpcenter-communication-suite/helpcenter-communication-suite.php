@@ -52,7 +52,4 @@ add_action('plugins_loaded', static function (): void {
     HCCS_Retention_Admin::init();
     HCCS_Health_Admin::init();
     HCCS_Inbound_Log_Admin::init();
-    add_action('hccs_thread_created', static function ($thread_id): void {
-        HCCS_Teams::assign_thread(absint($thread_id));
-    }, 20, 1);
 });
