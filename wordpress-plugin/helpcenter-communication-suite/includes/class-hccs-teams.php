@@ -142,7 +142,14 @@ final class HCCS_Teams {
             'created_at' => $now,
             'updated_at' => $now,
         ), array('%d','%s','%d','%s','%s','%s','%s','%s'));
-        if (!$inserted) {
+        $inbox_updated = $inserted ? $wpdb->update(
+            $wpdb->prefix . 'hccs_inboxes',
+            array('routing_mode' => $mode, 'updated_at' => $now),
+            array('inbox_id' => $inbox_id),
+            array('%s','%s'),
+            array('%d')
+        ) : false;
+        if (!$inserted || $inbox_updated === false) {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_route_save', __('Could not save the inbox routing rule.', 'helpcenter-communication-suite'));
         }
