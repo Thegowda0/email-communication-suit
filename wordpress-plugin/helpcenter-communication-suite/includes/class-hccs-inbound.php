@@ -61,6 +61,13 @@ final class HCCS_Inbound {
         $headers = $parsed['headers'];
         $from = self::first_address($headers['from'] ?? '');
         $recipient_candidates = array();
+        // The envelope recipient is supplied only by the authenticated transport
+        // bridge. It covers aliases/forwarding where the original To header does
+        // not contain the address that actually received this SMTP transaction.
+        $envelope_recipient = sanitize_email((string) ($payload['envelope_recipient'] ?? ''));
+        if ($envelope_recipient !== '' && is_email($envelope_recipient)) {
+            $recipient_candidates[] = strtolower($envelope_recipient);
+        }
         foreach (array('x-original-to', 'delivered-to', 'envelope-to', 'to', 'cc') as $key) {
             foreach (self::addresses($headers[$key] ?? '') as $address) $recipient_candidates[] = $address;
         }
