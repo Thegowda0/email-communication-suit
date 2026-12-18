@@ -51,6 +51,19 @@ The supervisor-only team administration screen supports creating email teams, ad
 - Administrators can review status and request a rescan in Communication Suite → Attachment Security. The admin UI cannot manually mark a file clean.
 - No antivirus engine or scanner vendor is bundled or provisioned. A real scanner adapter, credentials, timeout handling, and live malware/clean-file tests are still required before production use.
 
+## Local ClamAV scanner adapter
+- A built-in ClamAV daemon adapter is available for self-hosted scanning. It uses ClamAV's local Unix-socket `INSTREAM` protocol and does not send attachment bytes to an external vendor.
+- To enable it, install and configure ClamAV/clamd on the WordPress host, ensure the PHP/web-server account has permission to access the clamd socket, and add these constants to `wp-config.php`:
+  ```php
+  define('HCCS_CLAMAV_SOCKET', '/run/clamav/clamd.ctl');
+  define('HCCS_CLAMAV_TIMEOUT', 15); // optional; 3–60 seconds
+  ```
+- Supported socket path prefixes are `/run/clamav/` and `/var/run/clamav/`. The adapter uses the local Unix socket only; remote TCP scanning endpoints are not accepted.
+- ClamAV `OK` maps to `clean`; `FOUND` maps to `quarantined`; daemon unavailable, timeout, protocol error or any unknown response maps to `pending` (fail closed).
+- Confirm the daemon's `StreamMaxLength` is greater than the maximum upload size and that virus definitions are updating successfully. Do not expose the clamd socket publicly.
+- The adapter is code-complete but has not been tested against a live ClamAV daemon in this environment. Validate clean test files, the EICAR test file in an isolated test environment, timeout/daemon-down behavior, and the PHP worker's socket permissions before production use.
+- Custom scanner providers may still integrate through the `hccs_scan_attachment` filter documented below.
+
 ## Security and deployment
 
 - Provider credentials must never be exposed to browser JavaScript or stored in public source.
