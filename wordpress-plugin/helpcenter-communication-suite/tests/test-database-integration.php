@@ -627,6 +627,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 'email_id' => $provider_email_id,
                 'rcpt' => 'customer@example.org',
                 'message' => 'Delivered event',
+                'time' => gmdate('Y-m-d H:i:s', strtotime($now . ' UTC') + 600),
             )));
             HCCS_Delivery_Webhook::receive($delivered);
 
@@ -638,8 +639,23 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 'email_id' => $provider_email_id,
                 'rcpt' => 'customer@example.org',
                 'message' => 'Delayed processed event',
+                'time' => gmdate('Y-m-d H:i:s', strtotime($now . ' UTC') + 300),
             )));
             HCCS_Delivery_Webhook::receive($late_processed);
+
+            // A bounce delivered after the delivered webhook but carrying an
+            // older provider timestamp must not downgrade the message.
+            $late_bounce = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $late_bounce->set_header('content-type', 'application/json');
+            $late_bounce->set_body(wp_json_encode(array(
+                'event' => 'bounce',
+                'id' => 'evt-old-bounce-' . wp_generate_uuid4(),
+                'email_id' => $provider_email_id,
+                'rcpt' => 'customer@example.org',
+                'message' => 'Older bounce event',
+                'time' => gmdate('Y-m-d H:i:s', strtotime($now . ' UTC') + 100),
+            )));
+            HCCS_Delivery_Webhook::receive($late_bounce);
             $final = $wpdb->get_row($wpdb->prepare(
                 "SELECT delivery_status,provider_delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
                 $message_id
