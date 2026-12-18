@@ -79,7 +79,7 @@ final class HCCS_Delivery_Webhook {
             $linked = $wpdb->update($events, array('message_id' => $message_id),
                 array('delivery_event_id' => (int) $event['delivery_event_id'], 'message_id' => null),
                 array('%d'), array('%d','%d'));
-            if ($linked !== 1 || !self::apply_event_state($message_id, (string) $event['event_type'])) {
+            if ($linked !== 1 || !self::apply_event_state($message_id)) {
                 $wpdb->query('ROLLBACK');
                 $result['failed']++;
                 continue;
@@ -99,7 +99,7 @@ final class HCCS_Delivery_Webhook {
         return $result;
     }
 
-    private static function apply_event_state(int $message_id, string $event = ''): bool {
+    private static function apply_event_state(int $message_id): bool {
         global $wpdb;
         $messages = $wpdb->prefix . 'hccs_messages';
         $events = $wpdb->prefix . 'hccs_delivery_events';
@@ -216,7 +216,7 @@ final class HCCS_Delivery_Webhook {
                 $wpdb->update($messages, array('provider_email_id' => $provider_email_id),
                     array('message_id' => $message_id), array('%s'), array('%d'));
             }
-            self::apply_event_state($message_id, $event);
+            self::apply_event_state($message_id);
             HCCS_Inboxes::audit('message.provider_' . $event, 'message', $message_id, array(
                 'provider_event_id' => $provider_event_id,
                 'provider_email_id' => $provider_email_id,
