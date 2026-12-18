@@ -707,8 +707,9 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     }
 
     public function test_agent_presence_rest_endpoint_updates_only_current_user(): void {
-        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
-        $other_id = self::factory()->user->create(array('role' => 'administrator'));
+        add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access' => true));
+        $admin_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $other_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
         wp_set_current_user($admin_id);
         try {
             do_action('rest_api_init', rest_get_server());
