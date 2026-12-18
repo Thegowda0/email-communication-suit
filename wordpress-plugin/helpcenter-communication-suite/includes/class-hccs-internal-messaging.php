@@ -173,6 +173,10 @@ final class HCCS_Internal_Messaging {
             "SELECT participant_id,status FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d FOR UPDATE",
             $conversation_id, $user_id
         ), ARRAY_A);
+        $active_count = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}internal_participants WHERE conversation_id=%d AND status='active'", $conversation_id));
+        if (!$existing || $existing['status'] !== 'active') {
+            if ($active_count >= 50) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_limit', __('A group can contain at most 50 active participants.', 'helpcenter-communication-suite')); }
+        }
         if ($existing && $existing['status'] === 'active') { $wpdb->query('COMMIT'); return true; }
         if ($existing) {
             $ok = $wpdb->update($p . 'internal_participants', array('status'=>'active','role'=>'member','last_read_message_id'=>0,'joined_at'=>current_time('mysql', true)), array('participant_id'=>(int)$existing['participant_id']), array('%s','%s','%d','%s'), array('%d'));
@@ -199,13 +203,14 @@ final class HCCS_Internal_Messaging {
             "SELECT COUNT(*) FROM {$p}internal_participants WHERE conversation_id=%d AND status='active'",
             $conversation_id
         ));
-        $target = $wpdb->get_var($wpdb->prepare(
-            "SELECT participant_id FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d AND status='active' FOR UPDATE",
+        $target = $wpdb->get_row($wpdb->prepare(
+            "SELECT participant_id,role FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d AND status='active' FOR UPDATE",
             $conversation_id, $user_id
-        ));
+        ), ARRAY_A);
         if (!$target) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_missing', __('That participant is not active in this group.', 'helpcenter-communication-suite')); }
+        if ($target['role'] === 'owner') { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_owner_protected', __('The group creator cannot be removed. Transfer ownership before removing them.', 'helpcenter-communication-suite')); }
         if ($active_count <= 2) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_min_members', __('A group must retain at least two active participants.', 'helpcenter-communication-suite')); }
-        $ok = $wpdb->update($p . 'internal_participants', array('status'=>'removed'), array('participant_id'=>(int)$target), array('%s'), array('%d'));
+        $ok = $wpdb->update($p . 'internal_participants', array('status'=>'removed'), array('participant_id'=>(int)$target['participant_id']), array('%s'), array('%d'));
         if ($ok === false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_save', __('Could not remove this participant.', 'helpcenter-communication-suite')); }
         $wpdb->query('COMMIT');
         do_action('hccs_internal_participant_removed', $conversation_id, $user_id);
