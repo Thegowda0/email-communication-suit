@@ -266,7 +266,11 @@ final class HCCS_Portal {
     private static function agent_workspace(): void {
         $user_id = get_current_user_id();
         $tab = sanitize_key(wp_unslash($_GET['tab'] ?? 'assigned'));
-        if (!in_array($tab, array('assigned', 'closed'), true)) $tab = 'assigned';
+        if (!in_array($tab, array('assigned', 'closed', 'internal'), true)) $tab = 'assigned';
+        if ($tab === 'internal') {
+            self::internal_chat_workspace($user_id);
+            return;
+        }
         $thread_id = absint($_GET['thread'] ?? 0);
         $presence_notice = '';
         $presence_error = '';
@@ -320,7 +324,7 @@ final class HCCS_Portal {
 
         self::html_start(__('Agent workspace', 'helpcenter-communication-suite'));
         self::portal_header('agent');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($tab === 'assigned' ? 'active' : '') . '" href="' . esc_url(home_url('/communication/agent/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a class="' . ($tab === 'closed' ? 'active' : '') . '" href="' . esc_url(add_query_arg('tab', 'closed', home_url('/communication/agent/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($tab === 'assigned' ? 'active' : '') . '" href="' . esc_url(home_url('/communication/agent/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a class="' . ($tab === 'closed' ? 'active' : '') . '" href="' . esc_url(add_query_arg('tab', 'closed', home_url('/communication/agent/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab', 'internal', home_url('/communication/agent/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
         if (isset($_GET['presence']) && sanitize_key(wp_unslash($_GET['presence'])) === 'saved') echo '<div class="hccs-notice">' . esc_html__('Your email availability has been updated.', 'helpcenter-communication-suite') . '</div>';
         if ($presence_error !== '') echo '<div class="hccs-notice error">' . esc_html($presence_error) . '</div>';
         echo '<section class="hccs-panel hccs-presence-panel"><form method="post" class="hccs-form"><input type="hidden" name="hccs_agent_presence" value="1">';
@@ -374,6 +378,121 @@ final class HCCS_Portal {
         self::html_end();
     }
 
+
+    private static function internal_chat_workspace(int $user_id): void {
+        $notice = '';
+        $error = '';
+        $conversation_id = absint($_GET['conversation'] ?? 0);
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_internal_action'])) {
+            $nonce = sanitize_text_field(wp_unslash($_POST['hccs_internal_nonce'] ?? ''));
+            if (!wp_verify_nonce($nonce, 'hccs_internal_chat_' . $user_id)) {
+                $error = __('The internal chat form expired. Refresh and try again.', 'helpcenter-communication-suite');
+            } else {
+                $action = sanitize_key(wp_unslash($_POST['hccs_internal_action']));
+                if ($action === 'send') {
+                    $conversation_id = absint($_POST['conversation_id'] ?? 0);
+                    $result = HCCS_Internal_Messaging::send($conversation_id, $user_id, (string) wp_unslash($_POST['message_body'] ?? ''));
+                    if (is_wp_error($result)) $error = $result->get_error_message();
+                    else {
+                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>$conversation_id,'sent'=>'1'), home_url('/communication/agent/')));
+                        exit;
+                    }
+                } elseif ($action === 'direct') {
+                    $result = HCCS_Internal_Messaging::create_direct($user_id, absint($_POST['other_user_id'] ?? 0));
+                    if (is_wp_error($result)) $error = $result->get_error_message();
+                    else {
+                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>(int)$result), home_url('/communication/agent/')));
+                        exit;
+                    }
+                } elseif ($action === 'group') {
+                    $ids = array_map('absint', (array) ($_POST['participant_ids'] ?? array()));
+                    $result = HCCS_Internal_Messaging::create_group($user_id, sanitize_text_field(wp_unslash($_POST['group_title'] ?? '')), $ids);
+                    if (is_wp_error($result)) $error = $result->get_error_message();
+                    else {
+                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>(int)$result), home_url('/communication/agent/')));
+                        exit;
+                    }
+                } else {
+                    $error = __('Unknown internal chat action.', 'helpcenter-communication-suite');
+                }
+            }
+        }
+
+        $conversations = HCCS_Internal_Messaging::conversations_for_user($user_id);
+        $messages = array();
+        $conversation_error = '';
+        if ($conversation_id) {
+            $messages = HCCS_Internal_Messaging::messages_for_user($conversation_id, $user_id);
+            if (is_wp_error($messages)) {
+                $conversation_error = $messages->get_error_message();
+                $messages = array();
+            }
+        }
+        $agents = HCCS_Internal_Messaging::eligible_agents();
+        self::html_start(__('Internal team chat', 'helpcenter-communication-suite'));
+        self::portal_header('agent');
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a href="' . esc_url(home_url('/communication/agent/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab','closed',home_url('/communication/agent/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a class="active" href="' . esc_url(add_query_arg('tab','internal',home_url('/communication/agent/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
+        if ($error !== '') echo '<div class="hccs-notice error">' . esc_html($error) . '</div>';
+        if (isset($_GET['sent'])) echo '<div class="hccs-notice">' . esc_html__('Internal message sent.', 'helpcenter-communication-suite') . '</div>';
+        echo '<div class="hccs-internal-layout"><aside class="hccs-panel"><h2>' . esc_html__('Team conversations', 'helpcenter-communication-suite') . '</h2>';
+        if (!$conversations) echo '<p class="hccs-muted">' . esc_html__('No internal conversations yet. Start a direct message below.', 'helpcenter-communication-suite') . '</p>';
+        foreach ($conversations as $conversation) {
+            $id = (int) $conversation['conversation_id'];
+            $label = $conversation['conversation_type'] === 'group' ? $conversation['title'] : self::direct_conversation_title($id, $user_id);
+            $url = add_query_arg(array('tab'=>'internal','conversation'=>$id), home_url('/communication/agent/'));
+            echo '<a class="hccs-internal-row ' . ($id === $conversation_id ? 'active' : '') . '" href="' . esc_url($url) . '"><strong>' . esc_html($label) . '</strong><span>' . esc_html(wp_trim_words((string) $conversation['last_message'], 12)) . '</span><small>' . esc_html($conversation['last_message_at'] ?: $conversation['updated_at']) . '</small></a>';
+        }
+        echo '<h3>' . esc_html__('Start a direct message', 'helpcenter-communication-suite') . '</h3><form method="post" class="hccs-internal-form">';
+        wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
+        echo '<input type="hidden" name="hccs_internal_action" value="direct"><select name="other_user_id" required><option value="">' . esc_html__('Choose an agent', 'helpcenter-communication-suite') . '</option>';
+        foreach ($agents as $agent) {
+            if ((int)$agent->ID === $user_id) continue;
+            echo '<option value="' . esc_attr((string)$agent->ID) . '">' . esc_html($agent->display_name) . '</option>';
+        }
+        echo '</select><button class="hccs-button" type="submit">' . esc_html__('Open direct message', 'helpcenter-communication-suite') . '</button></form>';
+        if (HCCS_Authorization::can_manage_suite()) {
+            echo '<h3>' . esc_html__('Create a group', 'helpcenter-communication-suite') . '</h3><form method="post" class="hccs-internal-form">';
+            wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
+            echo '<input type="hidden" name="hccs_internal_action" value="group"><label>' . esc_html__('Group name', 'helpcenter-communication-suite') . '<input name="group_title" maxlength="120" required></label><label>' . esc_html__('Add agents', 'helpcenter-communication-suite') . '<select name="participant_ids[]" multiple size="5">';
+            foreach ($agents as $agent) {
+                if ((int)$agent->ID === $user_id) continue;
+                echo '<option value="' . esc_attr((string)$agent->ID) . '">' . esc_html($agent->display_name) . '</option>';
+            }
+            echo '</select></label><button class="hccs-button" type="submit">' . esc_html__('Create group', 'helpcenter-communication-suite') . '</button></form>';
+        }
+        echo '</aside><section class="hccs-panel hccs-internal-detail">';
+        if ($conversation_error !== '') {
+            echo '<div class="hccs-notice error">' . esc_html($conversation_error) . '</div>';
+        } elseif ($conversation_id && $messages) {
+            $selected = null;
+            foreach ($conversations as $item) if ((int)$item['conversation_id'] === $conversation_id) $selected = $item;
+            $heading = $selected && $selected['conversation_type'] === 'group' ? $selected['title'] : self::direct_conversation_title($conversation_id, $user_id);
+            echo '<h2>' . esc_html($heading) . '</h2><div class="hccs-message-list">';
+            foreach ($messages as $message) {
+                $mine = (int)$message['sender_user_id'] === $user_id;
+                echo '<article class="hccs-message ' . ($mine ? 'mine' : '') . '"><small>' . esc_html($message['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ' · ' . esc_html($message['created_at']) . '</small><div>' . nl2br(esc_html($message['message_body'])) . '</div></article>';
+            }
+            echo '</div><form method="post" class="hccs-internal-compose">';
+            wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
+            echo '<input type="hidden" name="hccs_internal_action" value="send"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '"><textarea name="message_body" rows="4" maxlength="20000" required placeholder="' . esc_attr__('Write an internal message…', 'helpcenter-communication-suite') . '"></textarea><button class="hccs-button" type="submit">' . esc_html__('Send message', 'helpcenter-communication-suite') . '</button></form>';
+        } else {
+            echo '<h2>' . esc_html__('Internal messages', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Select a conversation or start a direct message with another HelpCenter agent. Internal messages are visible only to conversation participants.', 'helpcenter-communication-suite') . '</p>';
+        }
+        echo '</section></div></main>';
+        self::html_end();
+    }
+
+    private static function direct_conversation_title(int $conversation_id, int $user_id): string {
+        global $wpdb;
+        $other = $wpdb->get_var($wpdb->prepare(
+            "SELECT u.display_name FROM {$wpdb->prefix}hccs_internal_participants p
+             INNER JOIN {$wpdb->users} u ON u.ID=p.user_id
+             WHERE p.conversation_id=%d AND p.user_id<>%d AND p.status='active' LIMIT 1",
+            $conversation_id, $user_id
+        ));
+        return $other ? (string)$other : __('Direct message', 'helpcenter-communication-suite');
+    }
+
     private static function portal_header(string $area): void {
         $title = $area === 'admin' ? __('Administration', 'helpcenter-communication-suite') : __('Agent workspace', 'helpcenter-communication-suite');
         echo '<header class="hccs-top"><strong>' . esc_html__('Communication Suite', 'helpcenter-communication-suite') . '</strong><span>' . esc_html($title) . ' · ' . esc_html(wp_get_current_user()->display_name) . '</span><a href="' . esc_url(wp_logout_url(home_url('/communication/' . $area . '/login/'))) . '">' . esc_html__('Sign out', 'helpcenter-communication-suite') . '</a></header>';
@@ -396,7 +515,7 @@ final class HCCS_Portal {
             .hccs-panel{background:#fff;border:1px solid #e1e8f2;border-radius:14px;padding:24px;margin-top:24px;box-shadow:0 8px 28px #19365a0a}
             .hccs-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 30px}.hccs-nav a{padding:10px 14px;border-radius:9px;text-decoration:none;color:#40516b;background:#fff;border:1px solid #e1e8f2}.hccs-nav a.active{background:#175cd3;color:#fff;border-color:#175cd3}.hccs-nav span{margin-left:auto;color:#718096;font-size:12px}
             .hccs-presence-panel{margin-top:0}.hccs-presence-panel .hccs-form{grid-template-columns:minmax(200px,1fr) minmax(200px,1fr) auto;align-items:end}.hccs-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}.hccs-stats .hccs-panel{margin:0}.hccs-stats small,.hccs-stats strong{display:block}.hccs-stats strong{font-size:30px;margin-top:8px}.hccs-muted{color:#68778d;line-height:1.6}.hccs-button{display:inline-flex;align-items:center;justify-content:center;background:#175cd3;color:#fff!important;border:0;border-radius:9px;padding:11px 16px;text-decoration:none;font-weight:650;cursor:pointer}.hccs-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;align-items:end}.hccs-form>label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-form input:not([type=checkbox]),.hccs-form select{height:43px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font:inherit;width:100%;background:#fff}.hccs-checks{grid-column:1/-1;display:flex;gap:18px;flex-wrap:wrap}.hccs-form button{justify-self:start}.hccs-route-form{display:grid;grid-template-columns:minmax(180px,1.4fr) minmax(150px,1fr) minmax(150px,1fr) auto;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #edf1f6}.hccs-route-form select,.hccs-member-form select,.hccs-capacity-label input{height:42px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;background:#fff;font:inherit;min-width:0}.hccs-capacity-label{display:flex;align-items:center;gap:8px;font-size:13px}.hccs-capacity-label input{width:76px;height:40px;border:1px solid #cbd5e1;border-radius:8px;padding:0 8px}.hccs-route-form small{display:block;color:#64748b;margin-top:3px}.hccs-member-form{margin-top:18px;padding-top:16px;border-top:1px solid #edf1f6}.hccs-link-button{border:0;background:transparent;color:#b42318;cursor:pointer}@media(max-width:760px){.hccs-route-form{grid-template-columns:1fr}.hccs-route-form button{justify-self:start}}.hccs-table-wrap{overflow:auto}.hccs-table{width:100%;border-collapse:collapse;min-width:620px}.hccs-table th,.hccs-table td{text-align:left;padding:12px;border-bottom:1px solid #edf1f6}.hccs-table th{font-size:12px;color:#68778d}.hccs-table small{display:block;color:#718096;margin-top:4px}.hccs-notice{padding:12px 15px;border-radius:9px;margin:16px 0;background:#eaf7ef;color:#17623a}.hccs-notice.error{background:#fff0ef;color:#a42620}
-            .hccs-agent-layout{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:18px;align-items:start}.hccs-thread-row{display:block;padding:13px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-thread-row:hover{background:#f7f9fc}.hccs-thread-row strong,.hccs-thread-row span,.hccs-thread-row small{display:block}.hccs-thread-row span{margin:5px 0;color:#4b5b70}.hccs-thread-row small,.hccs-message small{font-size:11px;color:#7a8798}.hccs-thread-detail{min-height:360px}.hccs-back{display:inline-block;margin-bottom:16px;text-decoration:none}.hccs-message-list{display:flex;flex-direction:column;gap:12px;margin:20px 0}.hccs-message{border:1px solid #e6ebf2;border-radius:10px;padding:13px}.hccs-message div{margin-top:8px;white-space:normal;overflow-wrap:anywhere}.hccs-attachments{margin-top:12px;padding-top:10px;border-top:1px solid #edf1f6}.hccs-attachments ul{margin:7px 0 0;padding-left:20px}.hccs-attachments li{margin:5px 0}.hccs-attachments a{color:#175cd3;text-decoration:none}.hccs-attachments small{color:#7a8798}.hccs-reply-form{display:grid;gap:12px;margin-top:18px}.hccs-reply-form label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-reply-form textarea{width:100%;min-height:120px;padding:12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;resize:vertical}.hccs-reply-form button{justify-self:start;border:0;border-radius:9px;background:#175cd3;color:#fff;padding:11px 17px;font-weight:700;cursor:pointer}.hccs-reply-form button:hover{background:#124aa8}@media(max-width:760px){.hccs-presence-panel .hccs-form{grid-template-columns:1fr}.hccs-agent-layout{grid-template-columns:1fr}.hccs-nav span{margin-left:0}}
+            .hccs-agent-layout{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:18px;align-items:start}.hccs-thread-row{display:block;padding:13px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-thread-row:hover{background:#f7f9fc}.hccs-thread-row strong,.hccs-thread-row span,.hccs-thread-row small{display:block}.hccs-thread-row span{margin:5px 0;color:#4b5b70}.hccs-thread-row small,.hccs-message small{font-size:11px;color:#7a8798}.hccs-internal-layout{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:18px;align-items:start}.hccs-internal-row{display:block;padding:12px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-internal-row.active{background:#eef4ff;border-radius:8px;padding-left:10px}.hccs-internal-row strong,.hccs-internal-row span,.hccs-internal-row small{display:block}.hccs-internal-row span{margin:5px 0;color:#65748a;font-size:13px}.hccs-internal-row small{font-size:11px;color:#7a8798}.hccs-internal-form{display:grid;gap:9px;margin:10px 0 20px}.hccs-internal-form input,.hccs-internal-form select,.hccs-internal-compose textarea{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font:inherit}.hccs-internal-detail{min-height:460px}.hccs-internal-compose{display:grid;gap:10px}.hccs-internal-compose button{justify-self:end}.hccs-message.mine{background:#f0f6ff;border-color:#d7e5ff}@media(max-width:760px){.hccs-internal-layout{grid-template-columns:1fr}}.hccs-thread-detail{min-height:360px}.hccs-back{display:inline-block;margin-bottom:16px;text-decoration:none}.hccs-message-list{display:flex;flex-direction:column;gap:12px;margin:20px 0}.hccs-message{border:1px solid #e6ebf2;border-radius:10px;padding:13px}.hccs-message div{margin-top:8px;white-space:normal;overflow-wrap:anywhere}.hccs-attachments{margin-top:12px;padding-top:10px;border-top:1px solid #edf1f6}.hccs-attachments ul{margin:7px 0 0;padding-left:20px}.hccs-attachments li{margin:5px 0}.hccs-attachments a{color:#175cd3;text-decoration:none}.hccs-attachments small{color:#7a8798}.hccs-reply-form{display:grid;gap:12px;margin-top:18px}.hccs-reply-form label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-reply-form textarea{width:100%;min-height:120px;padding:12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;resize:vertical}.hccs-reply-form button{justify-self:start;border:0;border-radius:9px;background:#175cd3;color:#fff;padding:11px 17px;font-weight:700;cursor:pointer}.hccs-reply-form button:hover{background:#124aa8}@media(max-width:760px){.hccs-presence-panel .hccs-form{grid-template-columns:1fr}.hccs-agent-layout{grid-template-columns:1fr}.hccs-nav span{margin-left:0}}
 
 
             @media(max-width:600px){.hccs-auth{padding:25px;margin-top:6vh}.hccs-top{padding:0 16px;gap:12px}.hccs-workspace{margin:28px auto}}
