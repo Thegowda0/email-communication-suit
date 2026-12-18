@@ -21,6 +21,7 @@ require_once HCCS_DIR . 'includes/class-hccs-threads.php';
 require_once HCCS_DIR . 'includes/class-hccs-inbound.php';
 require_once HCCS_DIR . 'includes/class-hccs-outbound.php';
 require_once HCCS_DIR . 'includes/class-hccs-delivery-webhook.php';
+require_once HCCS_DIR . 'includes/class-hccs-sender-verification.php';
 require_once HCCS_DIR . 'includes/class-hccs-attachments.php';
 require_once HCCS_DIR . 'includes/class-hccs-scanner.php';
 require_once HCCS_DIR . 'includes/class-hccs-internal-messaging.php';
