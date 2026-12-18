@@ -1454,6 +1454,13 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertSame('pool',$route['route_mode']);
             $this->assertSame($pool_key,$route['pool_key']);
 
+            $this->assertTrue(HCCS_Teams::save_inbox_route($inbox_id, 'pool', 0, $pool_key));
+            $updated_route = HCCS_Teams::route_for_inbox($inbox_id);
+            $this->assertSame('pool', $updated_route['route_mode']);
+            $this->assertSame($pool_key, $updated_route['pool_key']);
+            $invalid_route = HCCS_Teams::save_inbox_route($inbox_id, 'pool', 0, 'missing-pool');
+            $this->assertWPError($invalid_route);
+
             $this->assertTrue(HCCS_Teams::set_agent_presence($agent_id, 'available', 5));
             $now = current_time('mysql', true);
             $inserted = $wpdb->insert($wpdb->prefix.'hccs_threads', array(
