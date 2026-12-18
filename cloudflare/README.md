@@ -70,3 +70,7 @@ The old D1-backed Worker endpoints for agent thread lists, thread details and cu
 - `/wp-json/hccs/v1/agent/threads/{thread_id}/reply` for an authenticated, assignment-checked customer reply.
 
 Cloudflare no longer stores or serves the agent conversation workspace.
+
+### Outbound ownership and legacy infrastructure
+
+Customer-facing outbound messages are queued and delivered by the WordPress plugin's transactional outbox through SMTP2GO. The Worker no longer consumes a Cloudflare Queue, runs a D1-backed cron dispatcher, or has D1/R2/SMTP2GO bindings. Existing D1 databases, queues and R2 buckets are not deleted by this repository change; their infrastructure lifecycle must be handled separately after an operator confirms they are no longer needed.
