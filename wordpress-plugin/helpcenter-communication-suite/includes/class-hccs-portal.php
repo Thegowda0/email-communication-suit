@@ -32,14 +32,20 @@ final class HCCS_Portal {
         if (!is_user_logged_in() || wp_doing_ajax() || (defined('DOING_CRON') && DOING_CRON)) {
             return;
         }
-        if (current_user_can('hccs_use_agent_workspace') && !current_user_can('hccs_manage_suite') && !current_user_can('manage_options')) {
-            wp_safe_redirect(home_url('/communication/agent/'));
-            exit;
+        if (!current_user_can('manage_options')) {
+            if (current_user_can('hccs_manage_suite')) {
+                wp_safe_redirect(home_url('/communication/admin/'));
+                exit;
+            }
+            if (current_user_can('hccs_use_agent_workspace')) {
+                wp_safe_redirect(home_url('/communication/agent/'));
+                exit;
+            }
         }
     }
 
     public static function admin_bar(bool $show): bool {
-        if (current_user_can('hccs_use_agent_workspace') && !current_user_can('hccs_manage_suite') && !current_user_can('manage_options')) {
+        if (!current_user_can('manage_options') && (current_user_can('hccs_use_agent_workspace') || current_user_can('hccs_manage_suite'))) {
             return false;
         }
         return $show;
