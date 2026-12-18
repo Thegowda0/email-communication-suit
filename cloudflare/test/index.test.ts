@@ -42,10 +42,10 @@ describe("retired D1 management routes", () => {
     const response = await worker.fetch(
       new Request(`https://worker.example${path}`, {
         method,
-        headers: { authorization: "Bearer legacy-test-token", "content-type": "application/json" },
+        headers: { "content-type": "application/json" },
         body: method === "GET" ? undefined : JSON.stringify({}),
       }),
-      { APP_ENV: "test", API_BEARER_TOKEN: "legacy-test-token" } as Env,
+      { APP_ENV: "test", INBOUND_WEBHOOK_SECRET: "test-secret", INBOUND_WORDPRESS_URL: "https://wordpress.example/wp-json/hccs/v1/inbound" } satisfies Env,
     );
 
     expect(response.status).toBe(410);
@@ -66,10 +66,10 @@ describe("retired D1 agent workspace routes", () => {
     const response = await worker.fetch(
       new Request(`https://worker.example${path}`, {
         method,
-        headers: { authorization: "Bearer legacy-test-token", "content-type": "application/json" },
+        headers: { "content-type": "application/json" },
         body: method === "GET" ? undefined : JSON.stringify({ body: "legacy reply" }),
       }),
-      { APP_ENV: "test", API_BEARER_TOKEN: "legacy-test-token" } as Env,
+      { APP_ENV: "test", INBOUND_WEBHOOK_SECRET: "test-secret", INBOUND_WORDPRESS_URL: "https://wordpress.example/wp-json/hccs/v1/inbound" } satisfies Env,
     );
 
     expect(response.status).toBe(410);
@@ -91,7 +91,7 @@ describe("retired D1 sender verification routes", () => {
     const response = await worker.fetch(
       new Request(`https://worker.example${path}`, {
         method,
-        headers: { authorization: "Bearer legacy-test-token", "content-type": "application/json" },
+        headers: { "content-type": "application/json" },
         body: method === "GET" ? undefined : JSON.stringify({ domain: "example.com", email: "support@example.com" }),
       }),
       { APP_ENV: "test" } as Env,
