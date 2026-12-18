@@ -17,6 +17,8 @@ jobs:
           php-version: "8.3"
       - name: Lint plugin PHP files
         run: find wordpress-plugin/helpcenter-communication-suite -name "*.php" -print0 | xargs -0 -n1 php -l
+      - name: Run retention policy smoke tests
+        run: php wordpress-plugin/helpcenter-communication-suite/tests/retention-policy-smoke.php
 
   cloudflare:
     runs-on: ubuntu-latest
