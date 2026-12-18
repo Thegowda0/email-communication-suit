@@ -38,20 +38,28 @@ async function handleInbound(request: Request, env: Env): Promise<Response> {
   const customer = sender;
   const subject = String(payload.subject ?? "").slice(0, 998);
   const now = new Date().toISOString();
-  const providerThreadKey = payload.references?.trim() || payload.inReplyTo?.trim() || messageId;
+  // Resolve replies through the parent Message-ID first. References may contain
+  // multiple IDs; the final one is the nearest parent in the RFC thread chain.
+  const referenceIds = (payload.references ?? "").match(/<[^>]+>/g) ?? [];
+  const parentMessageId = payload.inReplyTo?.trim() || referenceIds.at(-1) || "";
+  let threadId: number | undefined;
+  if (parentMessageId) {
+    const parent = await env.DB.prepare(
+      "SELECT thread_id FROM email_messages WHERE provider_message_id = ? LIMIT 1",
+    ).bind(parentMessageId).first<{ thread_id: number }>();
+    threadId = parent?.thread_id;
+  }
 
-  // D1 batch commits the thread/message/outbox unit together. A retry is safe because
-  // provider_message_id and event_key are unique.
-  const thread = await env.DB.prepare(
-    "SELECT id FROM email_threads WHERE provider_thread_key = ? LIMIT 1",
-  ).bind(providerThreadKey).first<{ id: number }>();
-
-  let threadId = thread?.id;
+  // If this is a new conversation (or the parent is outside our retained history),
+  // use its own Message-ID as the stable provider thread key.
   if (!threadId) {
-    const result = await env.DB.prepare(
-      "INSERT INTO email_threads (provider_thread_key, customer_email, customer_name, subject, inbox_id, status, last_message_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?) RETURNING id",
-    ).bind(providerThreadKey, customer, String(payload.senderName ?? "").slice(0, 191), subject, inbox.id, now, now, now).first<{ id: number }>();
-    threadId = result?.id;
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO email_threads (provider_thread_key, customer_email, customer_name, subject, inbox_id, status, last_message_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+    ).bind(messageId, customer, String(payload.senderName ?? "").slice(0, 191), subject, inbox.id, now, now, now).run();
+    const created = await env.DB.prepare(
+      "SELECT id FROM email_threads WHERE provider_thread_key = ? LIMIT 1",
+    ).bind(messageId).first<{ id: number }>();
+    threadId = created?.id;
   }
   if (!threadId) return json({ error: "thread_persist_failed" }, 500);
 
