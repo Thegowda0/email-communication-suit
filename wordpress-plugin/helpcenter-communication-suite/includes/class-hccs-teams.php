@@ -129,7 +129,18 @@ final class HCCS_Teams {
 
     public static function all_pools(): array {
         global $wpdb;
-        return $wpdb->get_results("SELECT p.*,COUNT(pm.user_id) AS member_count FROM {$wpdb->prefix}hccs_pools p LEFT JOIN {$wpdb->prefix}hccs_pool_members pm ON pm.pool_id=p.pool_id GROUP BY p.pool_id ORDER BY p.pool_name ASC", ARRAY_A) ?: array();
+        $pools = $wpdb->get_results("SELECT p.*,COUNT(pm.user_id) AS member_count FROM {$wpdb->prefix}hccs_pools p LEFT JOIN {$wpdb->prefix}hccs_pool_members pm ON pm.pool_id=p.pool_id GROUP BY p.pool_id ORDER BY p.pool_name ASC", ARRAY_A) ?: array();
+        foreach ($pools as &$pool) {
+            $pool['members'] = $wpdb->get_results($wpdb->prepare(
+                "SELECT pm.user_id,pm.is_eligible,u.display_name,u.user_email
+                 FROM {$wpdb->prefix}hccs_pool_members pm
+                 INNER JOIN {$wpdb->users} u ON u.ID=pm.user_id
+                 WHERE pm.pool_id=%d ORDER BY u.display_name ASC",
+                (int) $pool['pool_id']
+            ), ARRAY_A) ?: array();
+        }
+        unset($pool);
+        return $pools;
     }
 
     public static function save_pool_member(string $pool_key, int $user_id, bool $eligible = true) {
