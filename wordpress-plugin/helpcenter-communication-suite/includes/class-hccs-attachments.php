@@ -179,9 +179,14 @@ final class HCCS_Attachments {
         global $wpdb;
         $p = $wpdb->prefix.'hccs_';
         $allowed = array(
-            'application/pdf','image/jpeg','image/png','image/gif','image/webp','text/plain','text/csv',
-            'application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            'pdf'=>array('application/pdf'),
+            'jpg'=>array('image/jpeg'),'jpeg'=>array('image/jpeg'),
+            'png'=>array('image/png'),'gif'=>array('image/gif'),'webp'=>array('image/webp'),
+            'txt'=>array('text/plain'),'csv'=>array('text/csv','text/plain'),
+            'doc'=>array('application/msword'),
+            'docx'=>array('application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/zip'),
+            'xls'=>array('application/vnd.ms-excel'),
+            'xlsx'=>array('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/zip')
         );
         $context = $wpdb->get_row($wpdb->prepare(
             "SELECT m.message_id FROM {$p}internal_messages m
@@ -195,7 +200,11 @@ final class HCCS_Attachments {
         $finfo = function_exists('finfo_open') ? finfo_open(FILEINFO_MIME_TYPE) : false;
         $mime = $finfo ? (string)finfo_file($finfo,$tmp) : '';
         if ($finfo) finfo_close($finfo);
-        if (!in_array($mime,$allowed,true)) return new WP_Error('hccs_internal_attachment_type', __('This file type is not allowed for internal messages.', 'helpcenter-communication-suite'));
+        $extension = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
+        if (!isset($allowed[$extension]) || !in_array($mime,$allowed[$extension],true)) return new WP_Error('hccs_internal_attachment_type', __('This file type is not allowed for internal messages.', 'helpcenter-communication-suite'));
+        if ($extension === 'csv') $mime = 'text/csv';
+        if ($extension === 'docx') $mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        if ($extension === 'xlsx') $mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
         $bytes = file_get_contents($tmp);
         if (!is_string($bytes) || strlen($bytes) !== $size) return new WP_Error('hccs_internal_attachment_read', __('The uploaded file could not be read completely.', 'helpcenter-communication-suite'));
         $upload = wp_upload_dir();
