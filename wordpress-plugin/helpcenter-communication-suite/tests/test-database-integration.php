@@ -1562,4 +1562,31 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertWPError(HCCS_Sender_Verification::request_email('invalid-email'));
     }
 
+    public function test_outbound_sender_eligibility_requires_verified_exact_address_or_domain(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_sender_verifications';
+        $now = current_time('mysql', true);
+        $fixtures = array(
+            array('sender_type'=>'domain','sender_value'=>'verified-domain.example','provider_status'=>'verified'),
+            array('sender_type'=>'domain','sender_value'=>'pending-domain.example','provider_status'=>'pending_dns'),
+            array('sender_type'=>'email','sender_value'=>'verified-person@other.example','provider_status'=>'verified'),
+            array('sender_type'=>'email','sender_value'=>'pending-person@other.example','provider_status'=>'pending_verification'),
+        );
+        foreach ($fixtures as $fixture) {
+            $wpdb->insert($table, $fixture + array('provider_data'=>null,'last_checked_at'=>$now,'created_at'=>$now,'updated_at'=>$now));
+        }
+        try {
+            $this->assertTrue(HCCS_Sender_Verification::is_verified_sender('agent@verified-domain.example'));
+            $this->assertFalse(HCCS_Sender_Verification::is_verified_sender('agent@pending-domain.example'));
+            $this->assertTrue(HCCS_Sender_Verification::is_verified_sender('verified-person@other.example'));
+            $this->assertFalse(HCCS_Sender_Verification::is_verified_sender('pending-person@other.example'));
+            $this->assertFalse(HCCS_Sender_Verification::is_verified_sender('unregistered@other.example'));
+            $this->assertFalse(HCCS_Sender_Verification::is_verified_sender('not-an-email'));
+        } finally {
+            foreach ($fixtures as $fixture) {
+                $wpdb->delete($table, array('sender_type'=>$fixture['sender_type'],'sender_value'=>$fixture['sender_value']), array('%s','%s'));
+            }
+        }
+    }
+
 }
