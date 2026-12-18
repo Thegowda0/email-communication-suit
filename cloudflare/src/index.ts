@@ -106,9 +106,11 @@ export default {
     if (request.method === "POST" && url.pathname === "/v1/inbound/email") {
       return handleInbound(request, env);
     }
-    const replyMatch = url.pathname.match(/^\/v1\/threads\/(\d+)\/reply$/);
-    if (request.method === "POST" && replyMatch) {
-      return createReply(request, env, Number(replyMatch[1]));
+    const replyParts = url.pathname.split("/");
+    const replyId = Number(replyParts[3]);
+    const replyThreadId = replyParts.length === 5 && replyParts[1] === "v1" && replyParts[2] === "threads" && replyParts[4] === "reply" && Number.isSafeInteger(replyId) && String(replyId) === replyParts[3] ? replyId : null;
+    if (request.method === "POST" && replyThreadId !== null) {
+      return createReply(request, env, replyThreadId);
     }
     if (request.method === "GET" && url.pathname === "/v1/admin/inboxes") {
       const auth = request.headers.get("authorization") ?? "";
