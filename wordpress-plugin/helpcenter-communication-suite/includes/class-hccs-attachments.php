@@ -96,7 +96,7 @@ final class HCCS_Attachments {
      * The caller holds the thread transaction/assignment lock and has inserted
      * the outbound message row. Delivery remains blocked until scan_status=clean.
      */
-    public static function store_outbound_upload(int $message_id, int $thread_id, int $user_id, array $file) {
+    public static function store_outbound_upload(int $message_id, int $thread_id, int $user_id, array $file, bool $is_supervisor = false) {
         if ($message_id < 1 || $thread_id < 1 || $user_id < 1) return new WP_Error('hccs_outbound_attachment_context', __('Invalid outbound attachment context.', 'helpcenter-communication-suite'));
         if (!isset($file['error'],$file['tmp_name'],$file['name'],$file['size']) || (int)$file['error'] !== UPLOAD_ERR_OK) return new WP_Error('hccs_outbound_attachment_upload', __('The attachment upload did not complete successfully.', 'helpcenter-communication-suite'));
         $size = (int)$file['size'];
@@ -107,8 +107,8 @@ final class HCCS_Attachments {
         $context = $wpdb->get_row($wpdb->prepare(
             "SELECT m.message_id FROM {$p}messages m
              INNER JOIN {$p}threads t ON t.thread_id=m.thread_id
-             WHERE m.message_id=%d AND m.thread_id=%d AND m.direction='outbound' AND m.visibility='customer' AND t.assigned_user_id=%d",
-            $message_id,$thread_id,$user_id
+             WHERE m.message_id=%d AND m.thread_id=%d AND m.direction='outbound' AND m.visibility='customer' AND (t.assigned_user_id=%d OR %d=1)",
+            $message_id,$thread_id,$user_id,$is_supervisor ? 1 : 0
         ));
         if (!$context) return new WP_Error('hccs_outbound_attachment_forbidden', __('You cannot attach files to this customer reply.', 'helpcenter-communication-suite'), array('status'=>403));
         $tmp = (string)$file['tmp_name'];
