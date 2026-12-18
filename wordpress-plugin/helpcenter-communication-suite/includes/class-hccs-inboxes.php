@@ -59,7 +59,7 @@ final class HCCS_Inboxes {
         global $wpdb;
         $wpdb->insert($wpdb->prefix . 'hccs_audit', array(
             'actor_user_id' => get_current_user_id() ?: null,
-            'event_type' => sanitize_key($event),
+            'event_type' => strtolower((string) preg_replace('/[^a-zA-Z0-9_.-]/', '', $event)),
             'object_type' => sanitize_key($type),
             'object_id' => $id,
             'details_json' => wp_json_encode($details),
