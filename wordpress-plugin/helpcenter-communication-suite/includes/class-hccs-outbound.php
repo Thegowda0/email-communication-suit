@@ -259,8 +259,8 @@ final class HCCS_Outbound {
             "UPDATE {$message_table}
              SET provider_message_id=%s,
                  provider_email_id=%s,
-                 delivery_status=IF(delivery_status='queued' AND provider_delivery_status='unknown','sent',delivery_status),
-                 provider_delivery_status=IF(delivery_status='queued' AND provider_delivery_status='unknown','processed',provider_delivery_status)
+                 provider_delivery_status=IF(delivery_status='queued' AND provider_delivery_status='unknown','processed',provider_delivery_status),
+                 delivery_status=IF(delivery_status='queued' AND provider_delivery_status='unknown','sent',delivery_status)
              WHERE message_id=%d",
             $rfc_message_id,
             sanitize_text_field((string) ($delivery['email_id'] ?? '')),
