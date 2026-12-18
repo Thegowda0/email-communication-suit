@@ -5,6 +5,7 @@ final class HCCS_Admin {
     public static function init(): void {
         add_action('admin_menu', array(__CLASS__, 'menu'));
         add_action('admin_post_hccs_create_inbox', array(__CLASS__, 'create_inbox'));
+        add_action('admin_post_hccs_update_inbox_route', array(__CLASS__, 'update_inbox_route'));
         add_action('admin_post_hccs_sender_action', array(__CLASS__, 'sender_action'));
         add_action('admin_post_hccs_team_action', array(__CLASS__, 'team_action'));
         add_action('admin_post_hccs_retry_delivery', array(__CLASS__, 'retry_delivery'));
@@ -66,6 +67,19 @@ final class HCCS_Admin {
         exit;
     }
 
+    public static function update_inbox_route(): void {
+        if (!current_user_can('hccs_manage_inboxes')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        check_admin_referer('hccs_update_inbox_route');
+        $inbox_id = absint($_POST['inbox_id'] ?? 0);
+        $mode = sanitize_key((string) wp_unslash($_POST['routing_mode'] ?? ''));
+        $team_id = absint($_POST['team_id'] ?? 0);
+        $result = HCCS_Teams::save_inbox_route($inbox_id, $mode, $team_id);
+        $status = is_wp_error($result) ? 'error' : 'route_saved';
+        $code = is_wp_error($result) ? $result->get_error_code() : '';
+        wp_safe_redirect(add_query_arg(array('page' => 'hccs-inboxes', 'hccs_status' => $status, 'hccs_error' => $code), admin_url('admin.php')));
+        exit;
+    }
+
     public static function inboxes(): void {
         if (!current_user_can('hccs_manage_inboxes')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
         $rows = HCCS_Inboxes::all();
@@ -73,6 +87,8 @@ final class HCCS_Admin {
         $status = sanitize_key(wp_unslash($_GET['hccs_status'] ?? ''));
         if ($status === 'created') { echo '<div class="notice notice-success"><p>' . esc_html__('Inbox added.', 'helpcenter-communication-suite') . '</p></div>'; }
         if ($status === 'error') { echo '<div class="notice notice-error"><p>' . esc_html__('Could not add inbox. Check the address and ensure it is not already registered.', 'helpcenter-communication-suite') . '</p></div>'; }
+        if ($status === 'route_saved') { echo '<div class="notice notice-success"><p>' . esc_html__('Inbox routing updated.', 'helpcenter-communication-suite') . '</p></div>'; }
+        if ($status === 'error' && !empty($_GET['hccs_error'])) { echo '<div class="notice notice-error"><p>' . esc_html__('The requested inbox or routing configuration could not be saved.', 'helpcenter-communication-suite') . '</p></div>'; }
         echo '<h2>' . esc_html__('Add an email address', 'helpcenter-communication-suite') . '</h2><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="hccs_create_inbox">';
         wp_nonce_field('hccs_create_inbox');
         echo '<table class="form-table"><tr><th><label for="hccs-address">' . esc_html__('Email address', 'helpcenter-communication-suite') . '</label></th><td><input class="regular-text" required type="email" id="hccs-address" name="email_address" placeholder="contact@example.com"></td></tr>';
@@ -90,7 +106,20 @@ final class HCCS_Admin {
         echo '</form><hr><h2>' . esc_html__('Registered addresses', 'helpcenter-communication-suite') . '</h2><table class="widefat striped"><thead><tr><th>' . esc_html__('Address', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Receive', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Send', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Routing', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
         if (!$rows) { echo '<tr><td colspan="5">' . esc_html__('No inboxes configured.', 'helpcenter-communication-suite') . '</td></tr>'; }
         foreach ($rows as $row) {
-            echo '<tr><td><strong>' . esc_html($row['email_address']) . '</strong><br><small>' . esc_html($row['display_name']) . '</small></td><td>' . esc_html($row['receiving_enabled'] ? 'Enabled' : 'Disabled') . '</td><td>' . esc_html($row['sending_enabled'] ? 'Enabled' : 'Disabled') . '</td><td>' . esc_html($row['routing_mode']) . '</td><td>' . esc_html($row['status']) . '</td></tr>';
+            $route = HCCS_Teams::route_for_inbox((int) $row['inbox_id']);
+            $route_mode = $route['route_mode'] ?? $row['routing_mode'];
+            $route_team_id = (int) ($route['team_id'] ?? 0);
+            echo '<tr><td><strong>' . esc_html($row['email_address']) . '</strong><br><small>' . esc_html($row['display_name']) . '</small></td><td>' . esc_html($row['receiving_enabled'] ? 'Enabled' : 'Disabled') . '</td><td>' . esc_html($row['sending_enabled'] ? 'Enabled' : 'Disabled') . '</td><td>';
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="hccs_update_inbox_route"><input type="hidden" name="inbox_id" value="' . esc_attr((string) $row['inbox_id']) . '">';
+            wp_nonce_field('hccs_update_inbox_route');
+            echo '<select name="routing_mode"><option value="team" ' . selected($route_mode, 'team', false) . '>' . esc_html__('Team-specific', 'helpcenter-communication-suite') . '</option><option value="shared_pool" ' . selected($route_mode, 'shared_pool', false) . '>' . esc_html__('Shared pool', 'helpcenter-communication-suite') . '</option><option value="manual" ' . selected($route_mode, 'manual', false) . '>' . esc_html__('Manual', 'helpcenter-communication-suite') . '</option></select> ';
+            echo '<select name="team_id"><option value="0">' . esc_html__('Select team', 'helpcenter-communication-suite') . '</option>';
+            foreach ($teams as $team) {
+                echo '<option value="' . esc_attr((string) $team['team_id']) . '" ' . selected($route_team_id, (int) $team['team_id'], false) . '>' . esc_html($team['team_name']) . '</option>';
+            }
+            echo '</select> ';
+            submit_button(__('Save routing', 'helpcenter-communication-suite'), 'secondary small', 'submit', false);
+            echo '</form></td><td>' . esc_html($row['status']) . '</td></tr>';
         }
         echo '</tbody></table><p class="description">' . esc_html__('Adding an address does not change DNS, MX records or provider configuration.', 'helpcenter-communication-suite') . '</p></div>';
     }
