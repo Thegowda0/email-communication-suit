@@ -87,6 +87,9 @@ export async function assignIncomingThread(env: Env, threadId: number, inboxId: 
         assigned_team_id = (
           SELECT r.team_id FROM inbox_routes r
           JOIN inboxes i ON i.id = r.inbox_id
+          JOIN team_members tm ON tm.team_id = r.team_id
+            AND tm.agent_id = (SELECT agent_id FROM agent_presence WHERE last_assigned_at = ? LIMIT 1)
+            AND tm.eligible = 1
           WHERE r.inbox_id = ? AND i.routing_mode = 'team'
             AND r.mode = 'team' AND r.status = 'active'
           ORDER BY r.id ASC LIMIT 1
@@ -94,7 +97,7 @@ export async function assignIncomingThread(env: Env, threadId: number, inboxId: 
         updated_at = ?
     WHERE id = ? AND assigned_agent_id IS NULL
       AND EXISTS (SELECT 1 FROM agent_presence WHERE last_assigned_at = ?)`)
-    .bind(reservationToken, inboxId, now, threadId, reservationToken);
+    .bind(reservationToken, reservationToken, inboxId, now, threadId, reservationToken);
 
   const notify = env.DB.prepare(`INSERT OR IGNORE INTO outbox
     (event_key,event_type,aggregate_type,aggregate_id,payload,status,available_at,created_at)
