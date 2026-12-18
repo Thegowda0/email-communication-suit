@@ -4,7 +4,7 @@ import type { Env } from "./types";
 
 /**
  * Agent workspace data and customer replies are persisted by WordPress.
- * Retire the old D1-backed thread API to prevent split-brain conversations.
+ * Legacy D1-backed thread routes return 410 to prevent split-brain state.
  */
 function rejectLegacyAgentWorkspace(): Response {
   return json({
@@ -14,14 +14,8 @@ function rejectLegacyAgentWorkspace(): Response {
 }
 
 /**
- * The legacy JSON/D1 inbound endpoint is intentionally disabled. All new
- * inbound mail must arrive through the Email Worker raw-MIME bridge and be
- * persisted by the WordPress Communication Suite endpoint.
- */
-/**
- * Management state is owned by the WordPress plugin. These D1-backed
- * management routes are retired so Cloudflare cannot become a second source
- * of truth for teams, agents, pools, or inbox configuration.
+ * Management state is owned by the WordPress plugin. These legacy routes
+ * return 410 so Cloudflare cannot become a second source of truth.
  */
 function rejectLegacyManagement(): Response {
   return json({
