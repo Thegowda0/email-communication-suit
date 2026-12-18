@@ -21,6 +21,9 @@ tests_add_filter('muplugins_loaded', static function (): void {
     if (!defined('HCCS_INBOUND_WEBHOOK_SECRET')) {
         define('HCCS_INBOUND_WEBHOOK_SECRET', 'test-only-secret-0123456789-abcdef-012345');
     }
+    if (!defined('HCCS_ATTACHMENT_ENCRYPTION_KEY')) {
+        define('HCCS_ATTACHMENT_ENCRYPTION_KEY', 'test-only-attachment-key-0123456789-abcdef');
+    }
     require dirname(__DIR__) . '/helpcenter-communication-suite.php';
 });
 
