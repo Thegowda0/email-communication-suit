@@ -157,12 +157,12 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     public function test_inbound_without_provider_message_id_uses_stable_content_fingerprint_for_retries(): void {
         global $wpdb;
         $address = 'fingerprint-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
-        $raw_mime = "From: Fingerprint Customer <fingerprint-customer@example.org>\\r\\n"
-            . "To: {$address}\\r\\n"
-            . "Subject: Missing provider Message-ID\\r\\n"
-            . "MIME-Version: 1.0\\r\\n"
-            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
-            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
+        $raw_mime = "From: Fingerprint Customer <fingerprint-customer@example.org>\r\n"
+            . "To: {$address}\r\n"
+            . "Subject: Missing provider Message-ID\r\n"
+            . "MIME-Version: 1.0\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\n"
+            . "Content-Transfer-Encoding: 8bit\r\n\r\n"
             . "This message intentionally has no Message-ID header.";
         $fingerprint_id = '<' . hash('sha256', $raw_mime) . '@hccs.local>';
         $inbox = HCCS_Inboxes::create(array(
