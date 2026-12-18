@@ -125,7 +125,7 @@ final class HCCS_Scanner {
     }
 
     public static function schedule($attachment_id = 0, $context_id = 0, $message_id = 0): void {
-                if (!wp_next_scheduled('hccs_scan_pending_attachments')) {
+        if (!wp_next_scheduled('hccs_scan_pending_attachments')) {
             wp_schedule_single_event(time() + 5, 'hccs_scan_pending_attachments');
         }
     }
