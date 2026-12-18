@@ -10,7 +10,9 @@ final class HCCS_Threads {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
-        if (HCCS_Authorization::is_supervisor()) {
+        $user = get_user_by('id', $user_id);
+        $is_supervisor = $user && HCCS_Authorization::is_supervisor($user);
+        if ($is_supervisor) {
             $status_clause = $view === 'closed' ? "t.status='closed'" : "t.status NOT IN ('closed','archived')";
             $sql = "SELECT t.*, i.email_address AS inbox_email FROM {$threads} t
                     INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
@@ -40,7 +42,9 @@ final class HCCS_Threads {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
-        if (HCCS_Authorization::is_supervisor()) {
+        $user = get_user_by('id', $user_id);
+        $is_supervisor = $user && HCCS_Authorization::is_supervisor($user);
+        if ($is_supervisor) {
             $thread = $wpdb->get_row($wpdb->prepare(
                 "SELECT t.*, i.email_address AS inbox_email, i.sending_enabled, i.reply_policy
                  FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
