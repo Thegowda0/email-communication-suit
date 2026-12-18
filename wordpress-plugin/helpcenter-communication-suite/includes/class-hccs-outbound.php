@@ -57,7 +57,46 @@ final class HCCS_Outbound {
             $wpdb->query('COMMIT');
             return null;
         }
-        $attempts = (int) $event['attempts'] + 1;
+        $current_attempts = (int) $event['attempts'];
+        if ($current_attempts >= self::MAX_ATTEMPTS) {
+            // A worker may die after claiming a lease and never execute
+            // fail_event(). Exhaust that abandoned delivery on its next stale
+            // recovery instead of retrying forever.
+            $failed = $wpdb->update($table, array(
+                'status' => 'failed',
+                'locked_at' => null,
+                'lock_token' => '',
+            ), array('outbox_id' => (int) $event['outbox_id']), array('%s','%s','%s'), array('%d'));
+            if ($failed !== 1) {
+                $wpdb->query('ROLLBACK');
+                return null;
+            }
+            $payload = json_decode((string) ($event['payload'] ?? ''), true);
+            $message_id = absint($payload['message_id'] ?? $event['aggregate_id']);
+            if ($message_id && ($event['event_type'] ?? '') === 'email.send' && ($event['aggregate_type'] ?? '') === 'message') {
+                $message_updated = $wpdb->update($wpdb->prefix . 'hccs_messages', array(
+                    'delivery_status' => 'failed',
+                ), array('message_id' => $message_id, 'delivery_status' => 'queued'), array('%s'), array('%d','%s'));
+                if ($message_updated === false) {
+                    $wpdb->query('ROLLBACK');
+                    return null;
+                }
+            }
+            if ($wpdb->query('COMMIT') === false) {
+                $wpdb->query('ROLLBACK');
+                return null;
+            }
+            if ($message_id && ($event['event_type'] ?? '') === 'email.send') {
+                HCCS_Inboxes::audit('message.delivery_failed', 'message', $message_id, array(
+                    'attempt' => $current_attempts,
+                    'reason' => 'The delivery worker lease expired after the maximum number of attempts.',
+                    'retry' => false,
+                    'reason_code' => 'stale_lease_attempts_exhausted',
+                ));
+            }
+            return null;
+        }
+        $attempts = $current_attempts + 1;
         try {
             $lock_token = bin2hex(random_bytes(32));
         } catch (Throwable $error) {
