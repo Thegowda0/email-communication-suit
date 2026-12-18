@@ -1654,6 +1654,9 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         wp_set_current_user($admin_id);
         $team_id = HCCS_Teams::create(array('team_name' => 'Route Edit ' . wp_generate_password(6, false, false)));
         $this->assertNotWPError($team_id);
+        $pool_key = 'route-edit-pool-' . strtolower(wp_generate_password(6, false, false));
+        $pool_id = HCCS_Teams::create_pool(array('pool_name'=>'Route Edit Pool','pool_key'=>$pool_key));
+        $this->assertNotWPError($pool_id);
         $address = 'route-edit-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
         $inbox = HCCS_Inboxes::create(array(
             'email_address' => $address,
@@ -1683,10 +1686,23 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $bad_response = rest_get_server()->dispatch($invalid);
             $this->assertSame(400, $bad_response->get_status());
             $this->assertSame('team', HCCS_Teams::route_for_inbox($inbox_id)['route_mode']);
+
+            $pool_route = new WP_REST_Request('POST', '/hccs/v1/admin/inboxes/' . $inbox_id . '/route');
+            $pool_route->set_header('content-type', 'application/json');
+            $pool_route->set_body(wp_json_encode(array('routing_mode'=>'pool','pool_key'=>$pool_key)));
+            $pool_response = rest_get_server()->dispatch($pool_route);
+            $this->assertSame(200, $pool_response->get_status());
+            $saved_pool_route = HCCS_Teams::route_for_inbox($inbox_id);
+            $this->assertSame('pool', $saved_pool_route['route_mode']);
+            $this->assertSame($pool_key, $saved_pool_route['pool_key']);
         } finally {
             $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
             $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
             $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            if ($pool_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_pool_members', array('pool_id'=>$pool_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_pools', array('pool_id'=>$pool_id), array('%d'));
+            }
             wp_delete_user($admin_id);
             wp_set_current_user(0);
         }
