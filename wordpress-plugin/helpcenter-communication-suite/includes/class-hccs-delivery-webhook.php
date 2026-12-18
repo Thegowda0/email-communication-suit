@@ -105,10 +105,19 @@ final class HCCS_Delivery_Webhook {
                 $formats[] = '%s';
             }
             if (isset($status_map[$event])) {
-                $update['delivery_status'] = $status_map[$event];
-                $formats[] = '%s';
-                $update['provider_delivery_status'] = $event;
-                $formats[] = '%s';
+                $current_status = (string) $wpdb->get_var($wpdb->prepare(
+                    "SELECT delivery_status FROM {$messages} WHERE message_id=%d",
+                    $message_id
+                ));
+                $terminal_statuses = array('delivered','bounced','rejected','spam');
+                // SMTP2GO may retry webhook delivery; a delayed "processed"
+                // event must not roll back a final delivery outcome.
+                if ($event !== 'processed' || !in_array($current_status, $terminal_statuses, true)) {
+                    $update['delivery_status'] = $status_map[$event];
+                    $formats[] = '%s';
+                    $update['provider_delivery_status'] = $event;
+                    $formats[] = '%s';
+                }
             }
             if ($update) {
                 $wpdb->update($messages, $update, array('message_id' => $message_id), $formats, array('%d'));
