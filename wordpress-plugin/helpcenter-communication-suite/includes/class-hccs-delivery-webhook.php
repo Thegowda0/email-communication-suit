@@ -25,6 +25,84 @@ final class HCCS_Delivery_Webhook {
         return hash_equals($expected, trim($matches[1]));
     }
 
+    /**
+     * Attach previously unmatched provider events once a message's provider
+     * identifiers become available. Ambiguous matches are deliberately left
+     * unresolved for supervisor review rather than attached to the wrong email.
+     */
+    public static function reconcile_unmatched(int $limit = 100): array {
+        global $wpdb;
+        $events = $wpdb->prefix . 'hccs_delivery_events';
+        $messages = $wpdb->prefix . 'hccs_messages';
+        $limit = max(1, min(500, $limit));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT * FROM {$events}
+             WHERE message_id IS NULL
+               AND (provider_email_id IS NOT NULL OR provider_message_id IS NOT NULL)
+             ORDER BY delivery_event_id ASC LIMIT %d",
+            $limit
+        ), ARRAY_A);
+        $result = array('matched' => 0, 'ambiguous' => 0, 'unmatched' => 0, 'failed' => 0);
+        foreach ($rows as $event) {
+            $clauses = array();
+            $args = array();
+            if (!empty($event['provider_email_id'])) {
+                $clauses[] = 'provider_email_id=%s';
+                $args[] = $event['provider_email_id'];
+            }
+            if (!empty($event['provider_message_id'])) {
+                $clauses[] = 'provider_message_id=%s';
+                $args[] = $event['provider_message_id'];
+            }
+            if (!$clauses) { $result['unmatched']++; continue; }
+            $sql = "SELECT message_id FROM {$messages} WHERE (" . implode(' OR ', $clauses) . ')';
+            if (!empty($event['recipient_email'])) {
+                $sql .= ' AND recipient_email=%s';
+                $args[] = $event['recipient_email'];
+            }
+            $candidates = $wpdb->get_col($wpdb->prepare($sql, $args));
+            if (count($candidates) > 1) { $result['ambiguous']++; continue; }
+            if (!$candidates) { $result['unmatched']++; continue; }
+            $message_id = (int) $candidates[0];
+            $linked = $wpdb->update($events, array('message_id' => $message_id),
+                array('delivery_event_id' => (int) $event['delivery_event_id'], 'message_id' => null),
+                array('%d'), array('%d','%d'));
+            if ($linked === false) { $result['failed']++; continue; }
+            if ($linked === 1) {
+                self::apply_event_state($message_id, (string) $event['event_type']);
+                HCCS_Inboxes::audit('message.provider_event_reconciled', 'message', $message_id, array(
+                    'delivery_event_id' => (int) $event['delivery_event_id'],
+                    'provider_event_id' => (string) $event['provider_event_id'],
+                    'event_type' => (string) $event['event_type'],
+                ));
+                $result['matched']++;
+            }
+        }
+        return $result;
+    }
+
+    private static function apply_event_state(int $message_id, string $event): void {
+        global $wpdb;
+        $messages = $wpdb->prefix . 'hccs_messages';
+        $status_map = array(
+            'processed' => 'processing',
+            'delivered' => 'delivered',
+            'bounce' => 'bounced',
+            'reject' => 'rejected',
+            'spam' => 'spam',
+        );
+        if (!isset($status_map[$event])) { return; }
+        $current = (string) $wpdb->get_var($wpdb->prepare(
+            "SELECT delivery_status FROM {$messages} WHERE message_id=%d", $message_id
+        ));
+        $terminal = array('sent','delivered','bounced','rejected','spam');
+        if ($event === 'processed' && in_array($current, $terminal, true)) { return; }
+        $wpdb->update($messages, array(
+            'delivery_status' => $status_map[$event],
+            'provider_delivery_status' => $event,
+        ), array('message_id' => $message_id), array('%s','%s'), array('%d'));
+    }
+
     public static function receive(WP_REST_Request $request): WP_REST_Response {
         global $wpdb;
         $payload = $request->get_json_params();
@@ -91,37 +169,11 @@ final class HCCS_Delivery_Webhook {
         }
 
         if ($message_id) {
-            $status_map = array(
-                'processed' => 'processing',
-                'delivered' => 'delivered',
-                'bounce' => 'bounced',
-                'reject' => 'rejected',
-                'spam' => 'spam',
-            );
-            $update = array();
-            $formats = array();
             if ($provider_email_id !== '') {
-                $update['provider_email_id'] = $provider_email_id;
-                $formats[] = '%s';
+                $wpdb->update($messages, array('provider_email_id' => $provider_email_id),
+                    array('message_id' => $message_id), array('%s'), array('%d'));
             }
-            if (isset($status_map[$event])) {
-                $current_status = (string) $wpdb->get_var($wpdb->prepare(
-                    "SELECT delivery_status FROM {$messages} WHERE message_id=%d",
-                    $message_id
-                ));
-                $terminal_statuses = array('sent','delivered','bounced','rejected','spam');
-                // SMTP2GO may retry webhook delivery; a delayed "processed"
-                // event must not roll back a final delivery outcome.
-                if ($event !== 'processed' || !in_array($current_status, $terminal_statuses, true)) {
-                    $update['delivery_status'] = $status_map[$event];
-                    $formats[] = '%s';
-                    $update['provider_delivery_status'] = $event;
-                    $formats[] = '%s';
-                }
-            }
-            if ($update) {
-                $wpdb->update($messages, $update, array('message_id' => $message_id), $formats, array('%d'));
-            }
+            self::apply_event_state($message_id, $event);
             HCCS_Inboxes::audit('message.provider_' . $event, 'message', $message_id, array(
                 'provider_event_id' => $provider_event_id,
                 'provider_email_id' => $provider_email_id,
