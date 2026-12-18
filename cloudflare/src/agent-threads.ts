@@ -41,7 +41,7 @@ export async function getAgentThread(request: Request, env: Env, threadId: numbe
   const thread = await env.DB.prepare(`
     SELECT t.id, t.customer_email, t.customer_name, t.subject, t.status, t.priority,
            t.last_message_at, t.updated_at, i.email_address AS inbox_email,
-           i.display_name AS inbox_name, i.sending_enabled, i.reply_policy
+           i.display_name AS inbox_name, i.sending_enabled, i.sender_verified, i.reply_policy
       FROM email_threads t
       JOIN inboxes i ON i.id = t.inbox_id
      WHERE t.id = ? AND t.assigned_agent_id = ? LIMIT 1
