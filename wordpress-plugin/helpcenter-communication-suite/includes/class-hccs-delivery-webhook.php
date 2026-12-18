@@ -64,24 +64,42 @@ final class HCCS_Delivery_Webhook {
             if (count($candidates) > 1) { $result['ambiguous']++; continue; }
             if (!$candidates) { $result['unmatched']++; continue; }
             $message_id = (int) $candidates[0];
+            // Link the event and apply its delivery state atomically. Without
+            // this transaction a failed message update would permanently remove
+            // the event from the unmatched retry queue.
+            if ($wpdb->query('START TRANSACTION') === false) { $result['failed']++; continue; }
+            $locked_event = $wpdb->get_var($wpdb->prepare(
+                "SELECT delivery_event_id FROM {$events} WHERE delivery_event_id=%d AND message_id IS NULL FOR UPDATE",
+                (int) $event['delivery_event_id']
+            ));
+            if (!$locked_event) {
+                $wpdb->query('COMMIT');
+                continue;
+            }
             $linked = $wpdb->update($events, array('message_id' => $message_id),
                 array('delivery_event_id' => (int) $event['delivery_event_id'], 'message_id' => null),
                 array('%d'), array('%d','%d'));
-            if ($linked === false) { $result['failed']++; continue; }
-            if ($linked === 1) {
-                self::apply_event_state($message_id, (string) $event['event_type']);
-                HCCS_Inboxes::audit('message.provider_event_reconciled', 'message', $message_id, array(
-                    'delivery_event_id' => (int) $event['delivery_event_id'],
-                    'provider_event_id' => (string) $event['provider_event_id'],
-                    'event_type' => (string) $event['event_type'],
-                ));
-                $result['matched']++;
+            if ($linked !== 1 || !self::apply_event_state($message_id, (string) $event['event_type'])) {
+                $wpdb->query('ROLLBACK');
+                $result['failed']++;
+                continue;
             }
+            if ($wpdb->query('COMMIT') === false) {
+                $wpdb->query('ROLLBACK');
+                $result['failed']++;
+                continue;
+            }
+            HCCS_Inboxes::audit('message.provider_event_reconciled', 'message', $message_id, array(
+                'delivery_event_id' => (int) $event['delivery_event_id'],
+                'provider_event_id' => (string) $event['provider_event_id'],
+                'event_type' => (string) $event['event_type'],
+            ));
+            $result['matched']++;
         }
         return $result;
     }
 
-    private static function apply_event_state(int $message_id, string $event): void {
+    private static function apply_event_state(int $message_id, string $event): bool {
         global $wpdb;
         $messages = $wpdb->prefix . 'hccs_messages';
         $status_map = array(
@@ -91,16 +109,16 @@ final class HCCS_Delivery_Webhook {
             'reject' => 'rejected',
             'spam' => 'spam',
         );
-        if (!isset($status_map[$event])) { return; }
+        if (!isset($status_map[$event])) { return true; }
         $current = (string) $wpdb->get_var($wpdb->prepare(
             "SELECT delivery_status FROM {$messages} WHERE message_id=%d", $message_id
         ));
         $terminal = array('sent','delivered','bounced','rejected','spam');
         if ($event === 'processed' && in_array($current, $terminal, true)) { return; }
-        $wpdb->update($messages, array(
+        return $wpdb->update($messages, array(
             'delivery_status' => $status_map[$event],
             'provider_delivery_status' => $event,
-        ), array('message_id' => $message_id), array('%s','%s'), array('%d'));
+        ), array('message_id' => $message_id), array('%s','%s'), array('%d')) !== false;
     }
 
     public static function receive(WP_REST_Request $request): WP_REST_Response {
