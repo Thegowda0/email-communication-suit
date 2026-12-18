@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '8';
+    public const DB_VERSION = '9';
 
     public static function activate(): void {
         self::install_schema();
@@ -87,6 +87,7 @@ final class HCCS_Installer {
             availability_status varchar(20) NOT NULL DEFAULT 'unavailable',
             max_open_threads int(10) unsigned NOT NULL DEFAULT 10,
             last_assigned_at datetime NULL,
+            last_seen_at datetime NULL,
             updated_at datetime NOT NULL,
             PRIMARY KEY  (user_id),
             KEY availability_status (availability_status)
