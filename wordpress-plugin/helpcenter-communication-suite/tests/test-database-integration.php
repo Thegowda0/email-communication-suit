@@ -481,6 +481,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         ));
         try {
             $processed = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $processed->set_header('content-type', 'application/json');
             $processed->set_body(wp_json_encode(array(
                 'event' => 'processed',
                 'id' => 'evt-processed-' . wp_generate_uuid4(),
@@ -498,6 +499,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertSame('unknown', $state['provider_delivery_status']);
 
             $delivered = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $delivered->set_header('content-type', 'application/json');
             $delivered->set_body(wp_json_encode(array(
                 'event' => 'delivered',
                 'id' => 'evt-delivered-' . wp_generate_uuid4(),
@@ -508,6 +510,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             HCCS_Delivery_Webhook::receive($delivered);
 
             $late_processed = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $late_processed->set_header('content-type', 'application/json');
             $late_processed->set_body(wp_json_encode(array(
                 'event' => 'processed',
                 'id' => 'evt-late-processed-' . wp_generate_uuid4(),
