@@ -61,11 +61,12 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     public function test_inbound_event_expiry_preview_counts_database_rows(): void {
         global $wpdb;
         $table = $wpdb->prefix . 'hccs_inbound_events';
+        $fixture_reason = 'integration_' . strtolower(wp_generate_password(12, false, false));
         $wpdb->insert($table, array(
             'request_id' => wp_generate_uuid4(),
             'stage' => 'test',
             'outcome' => 'rejected',
-            'reason_code' => 'integration_fixture',
+            'reason_code' => $fixture_reason,
             'detail_message' => 'test fixture',
             'created_at' => gmdate('Y-m-d H:i:s', time() - (40 * DAY_IN_SECONDS)),
         ));
@@ -81,15 +82,17 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $reflection = new ReflectionClass('HCCS_Retention_Admin');
         $method = $reflection->getMethod('count_expired');
         $method->setAccessible(true);
-        $count = $method->invoke(null, $table, 'reason_code=%s', array('integration_fixture'), gmdate('Y-m-d H:i:s', time() - (30 * DAY_IN_SECONDS)));
+        $count = $method->invoke(null, $table, 'reason_code=%s', array($fixture_reason), gmdate('Y-m-d H:i:s', time() - (30 * DAY_IN_SECONDS)));
         $this->assertSame(1, $count);
+        $wpdb->delete($table, array('reason_code' => $fixture_reason), array('%s'));
     }
 
     public function test_assignment_returns_no_route_for_unrouted_thread(): void {
         global $wpdb;
         $now = current_time('mysql', true);
+        $test_email = 'route-' . strtolower(wp_generate_password(10, false, false)) . '@example.net';
         $wpdb->insert($wpdb->prefix . 'hccs_inboxes', array(
-            'email_address' => 'route-test@example.net',
+            'email_address' => $test_email,
             'display_name' => 'Route test',
             'receiving_enabled' => 1,
             'sending_enabled' => 1,
@@ -117,5 +120,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertIsArray($result);
         $this->assertFalse($result['assigned']);
         $this->assertSame('no_route', $result['reason']);
+        $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+        $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
     }
 }
