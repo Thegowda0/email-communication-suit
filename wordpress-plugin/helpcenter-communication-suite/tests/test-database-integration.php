@@ -734,9 +734,14 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertSame($address, $saved_message['recipient_email']);
             $this->assertStringContainsString('recent order', $saved_message['text_body']);
 
-            $events = $wpdb->get_results($wpdb->prepare(
-                "SELECT stage, outcome, reason_code FROM {$wpdb->prefix}hccs_inbound_events WHERE provider_message_id=%s ORDER BY inbound_event_id ASC",
+            $accepted_event = $wpdb->get_row($wpdb->prepare(
+                "SELECT request_id FROM {$wpdb->prefix}hccs_inbound_events WHERE provider_message_id=%s AND stage='persistence' AND outcome='accepted' ORDER BY inbound_event_id DESC LIMIT 1",
                 $provider_id
+            ), ARRAY_A);
+            $this->assertNotEmpty($accepted_event, 'The inbound persistence event should be recorded with the provider Message-ID.');
+            $events = $wpdb->get_results($wpdb->prepare(
+                "SELECT stage, outcome, reason_code FROM {$wpdb->prefix}hccs_inbound_events WHERE request_id=%s ORDER BY inbound_event_id ASC",
+                $accepted_event['request_id']
             ), ARRAY_A);
             $event_keys = array();
             foreach ($events as $event) $event_keys[] = $event['stage'] . ':' . $event['outcome'] . ':' . $event['reason_code'];
