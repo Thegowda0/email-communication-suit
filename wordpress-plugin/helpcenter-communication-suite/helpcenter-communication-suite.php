@@ -19,6 +19,7 @@ require_once HCCS_DIR . 'includes/class-hccs-inboxes.php';
 require_once HCCS_DIR . 'includes/class-hccs-teams.php';
 require_once HCCS_DIR . 'includes/class-hccs-threads.php';
 require_once HCCS_DIR . 'includes/class-hccs-inbound.php';
+require_once HCCS_DIR . 'includes/class-hccs-attachments.php';
 require_once HCCS_DIR . 'includes/class-hccs-rest.php';
 require_once HCCS_DIR . 'includes/class-hccs-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-portal.php';
@@ -34,6 +35,7 @@ add_action('plugins_loaded', static function (): void {
     HCCS_Installer::maybe_upgrade();
     HCCS_REST::init();
     add_action('rest_api_init', array('HCCS_Inbound', 'register_routes'));
+    add_action('rest_api_init', array('HCCS_Attachments', 'register_routes'));
     HCCS_Portal::init();
     add_action('hccs_thread_created', static function ($thread_id): void {
         HCCS_Teams::assign_thread(absint($thread_id));
