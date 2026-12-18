@@ -14,6 +14,8 @@ The native Cloudflare Email Worker is a transport bridge only. For inbound messa
 
 Cloudflare does not parse MIME, inspect inbox configuration, deduplicate Message-IDs, create threads, store message bodies or attachments, or assign agents in this Email Worker path. WordPress performs those operations and remains the system of record.
 
+The former `POST /v1/inbound/email` JSON/D1 ingestion route is retired and returns HTTP 410. It must not be used as an alternate inbound path.
+
 ### Inbound configuration
 
 Set `INBOUND_WORDPRESS_URL` in `wrangler.toml` (or the environment-specific vars) to the site's HTTPS inbound endpoint. The committed values are placeholders and must be replaced before deployment.
