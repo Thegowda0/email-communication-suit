@@ -290,6 +290,9 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertIsString($encrypted);
             $this->assertStringStartsWith('HCCS1', $encrypted);
             $this->assertStringNotContainsString($plain_attachment, $encrypted);
+            $this->assertTrue(HCCS_Attachments::claim_for_scan((int) $attachment['attachment_id'], 'customer'));
+            $this->assertFalse(HCCS_Attachments::claim_for_scan((int) $attachment['attachment_id'], 'customer'), 'A second worker must not claim an active scan lease.');
+            $this->assertTrue(HCCS_Attachments::finish_scan((int) $attachment['attachment_id'], 'customer', 'pending', 'lease_test'));
 
             // A scanner exception must release its lease, retain pending state,
             // and schedule a bounded retry rather than accidentally clearing the file.
@@ -305,7 +308,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 (int) $attachment['attachment_id']
             ), ARRAY_A);
             $this->assertSame('pending', $retry_state['scan_status']);
-            $this->assertSame(1, (int) $retry_state['scan_attempts']);
+            $this->assertSame(2, (int) $retry_state['scan_attempts']);
             $this->assertNull($retry_state['scan_started_at']);
             $this->assertSame('scanner_exception', $retry_state['scan_last_error']);
             $this->assertNotFalse(wp_next_scheduled('hccs_scan_pending_attachments'));
@@ -323,7 +326,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 (int) $attachment['attachment_id']
             ), ARRAY_A);
             $this->assertSame('clean', $clean_state['scan_status']);
-            $this->assertSame(2, (int) $clean_state['scan_attempts']);
+            $this->assertSame(3, (int) $clean_state['scan_attempts']);
             $this->assertNull($clean_state['scan_started_at']);
             $this->assertSame('', $clean_state['scan_last_error']);
 
@@ -350,6 +353,9 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertSame(423, $download_result->get_error_data()['status']);
             wp_clear_scheduled_hook('hccs_scan_pending_attachments');
         } finally {
+            wp_clear_scheduled_hook('hccs_scan_pending_attachments');
+            wp_clear_scheduled_hook('hccs_scan_stale_recovery');
+            remove_all_filters('hccs_scan_attachment');
             $message_id = (int) ($data['message_id'] ?? 0);
             if ($message_id) {
                 $attachment_rows = $wpdb->get_results($wpdb->prepare(
