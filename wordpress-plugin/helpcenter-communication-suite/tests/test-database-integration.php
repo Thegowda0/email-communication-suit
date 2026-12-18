@@ -506,6 +506,104 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_manual_delivery_retry_rolls_back_when_message_state_update_fails(): void {
+        global $wpdb;
+        $now = current_time('mysql', true);
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => 'retry-' . strtolower(wp_generate_password(10, false, false)) . '@example.net',
+            'display_name' => 'Manual retry transaction test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+            'customer_email' => 'retry-customer@example.org',
+            'customer_name' => 'Retry test',
+            'subject' => 'Manual retry atomicity',
+            'inbox_id' => $inbox_id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'last_message_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $thread_id = (int) $wpdb->insert_id;
+        $wpdb->insert($wpdb->prefix . 'hccs_messages', array(
+            'thread_id' => $thread_id,
+            'sender_email' => 'support@example.net',
+            'recipient_email' => 'retry-customer@example.org',
+            'subject' => 'Manual retry atomicity',
+            'text_body' => 'Test body',
+            'direction' => 'outbound',
+            'visibility' => 'customer',
+            'delivery_status' => 'failed',
+            'provider_delivery_status' => 'unknown',
+            'created_at' => $now,
+        ));
+        $message_id = (int) $wpdb->insert_id;
+        $wpdb->insert($wpdb->prefix . 'hccs_outbox', array(
+            'event_key' => 'manual-retry-' . wp_generate_uuid4(),
+            'event_type' => 'email.send',
+            'aggregate_type' => 'message',
+            'aggregate_id' => $message_id,
+            'payload' => wp_json_encode(array('message_id' => $message_id)),
+            'status' => 'failed',
+            'attempts' => 5,
+            'available_at' => $now,
+            'locked_at' => null,
+            'lock_token' => '',
+            'created_at' => $now,
+        ));
+        $outbox_id = (int) $wpdb->insert_id;
+        $retry = new ReflectionMethod(HCCS_Admin::class, 'retry_delivery_record');
+        $retry->setAccessible(true);
+        try {
+            $fail_message_update = static function ($sql) use ($wpdb) {
+                if (stripos($sql, 'UPDATE') === 0 && stripos($sql, $wpdb->prefix . 'hccs_messages') !== false) {
+                    return 'UPDATE hccs_forced_manual_retry_failure SET delivery_status=\'queued\'';
+                }
+                return $sql;
+            };
+            add_filter('query', $fail_message_update, 999);
+            $failed = $retry->invoke(null, $outbox_id);
+            remove_filter('query', $fail_message_update, 999);
+            $this->assertSame('error', $failed);
+            $outbox_state = $wpdb->get_var($wpdb->prepare(
+                "SELECT status FROM {$wpdb->prefix}hccs_outbox WHERE outbox_id=%d",
+                $outbox_id
+            ));
+            $message_state = $wpdb->get_var($wpdb->prepare(
+                "SELECT delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ));
+            $this->assertSame('failed', $outbox_state);
+            $this->assertSame('failed', $message_state);
+
+            $retried = $retry->invoke(null, $outbox_id);
+            $this->assertSame('queued', $retried);
+            $outbox_state = $wpdb->get_row($wpdb->prepare(
+                "SELECT status,attempts,lock_token FROM {$wpdb->prefix}hccs_outbox WHERE outbox_id=%d",
+                $outbox_id
+            ), ARRAY_A);
+            $message_state = $wpdb->get_var($wpdb->prepare(
+                "SELECT delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ));
+            $this->assertSame('pending', $outbox_state['status']);
+            $this->assertSame('0', (string) $outbox_state['attempts']);
+            $this->assertSame('', $outbox_state['lock_token']);
+            $this->assertSame('queued', $message_state);
+        } finally {
+            if (isset($fail_message_update)) { remove_filter('query', $fail_message_update, 999); }
+            $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('outbox_id' => $outbox_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+        }
+    }
+
     public function test_stale_outbox_lease_at_attempt_limit_is_failed_instead_of_retried_forever(): void {
         global $wpdb;
         $now = current_time('mysql', true);
