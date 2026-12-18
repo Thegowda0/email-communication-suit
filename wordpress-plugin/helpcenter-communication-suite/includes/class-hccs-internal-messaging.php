@@ -6,6 +6,45 @@ if (!defined('ABSPATH')) { exit; }
  * Completely separate from customer email threads and HCK tickets.
  */
 final class HCCS_Internal_Messaging {
+    public static function notifications_for_user(int $user_id, int $limit = 12): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $limit = max(1, min(30, $limit));
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT n.notification_id,n.conversation_id,n.message_id,n.created_at,
+                    c.conversation_type,c.title,m.message_body,m.sender_user_id,u.display_name
+             FROM {$p}internal_notifications n
+             INNER JOIN {$p}internal_conversations c ON c.conversation_id=n.conversation_id
+             INNER JOIN {$p}internal_messages m ON m.message_id=n.message_id
+             LEFT JOIN {$wpdb->users} u ON u.ID=n.sender_user_id
+             WHERE n.user_id=%d AND n.is_read=0 AND c.status='active'
+             ORDER BY n.notification_id DESC LIMIT %d",
+            $user_id, $limit
+        ), ARRAY_A) ?: array();
+    }
+
+    private static function notify_participants(int $conversation_id, int $message_id, int $sender_id, string $created_at): bool {
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $recipients = $wpdb->get_col($wpdb->prepare(
+            "SELECT user_id FROM {$p}internal_participants
+             WHERE conversation_id=%d AND status='active' AND user_id<>%d",
+            $conversation_id, $sender_id
+        ));
+        foreach ($recipients as $recipient_id) {
+            $ok = $wpdb->insert($p . 'internal_notifications', array(
+                'user_id'=>(int)$recipient_id,
+                'conversation_id'=>$conversation_id,
+                'message_id'=>$message_id,
+                'sender_user_id'=>$sender_id,
+                'is_read'=>0,
+                'created_at'=>$created_at,
+            ), array('%d','%d','%d','%d','%d','%s'));
+            if ($ok === false) return false;
+        }
+        return true;
+    }
+
     public static function conversations_for_user(int $user_id): array {
         global $wpdb;
         $p = $wpdb->prefix . 'hccs_';
@@ -38,6 +77,7 @@ final class HCCS_Internal_Messaging {
              ORDER BY m.message_id ASC LIMIT 500",
             $user_id, $conversation_id
         ), ARRAY_A) ?: array();
+        $wpdb->update($p . 'internal_notifications', array('is_read'=>1,'read_at'=>current_time('mysql', true)), array('user_id'=>$user_id,'conversation_id'=>$conversation_id,'is_read'=>0), array('%d','%s'), array('%d','%d'));
         if ($messages) {
             $ids = array_map(static function($message) { return (int)$message['message_id']; }, $messages);
             $placeholders = implode(',', array_fill(0, count($ids), '%d'));
@@ -87,6 +127,10 @@ final class HCCS_Internal_Messaging {
             return new WP_Error('hccs_internal_save', __('Your internal message could not be saved.', 'helpcenter-communication-suite'));
         }
         $message_id = (int) $wpdb->insert_id;
+        if (!self::notify_participants($conversation_id, $message_id, $user_id, $now)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_internal_notification_save', __('The message notification could not be recorded.', 'helpcenter-communication-suite'));
+        }
         if (!empty($file) && isset($file['error']) && (int)$file['error'] !== UPLOAD_ERR_NO_FILE) {
             $stored = HCCS_Attachments::store_internal_upload($message_id, $conversation_id, $user_id, $file);
             if (is_wp_error($stored)) { $wpdb->query('ROLLBACK'); return $stored; }
