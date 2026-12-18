@@ -33,4 +33,7 @@ add_action('plugins_loaded', static function (): void {
     HCCS_Installer::maybe_upgrade();
     HCCS_REST::init();
     HCCS_Portal::init();
+    add_action('hccs_thread_created', static function ($thread_id): void {
+        HCCS_Teams::assign_thread(absint($thread_id));
+    }, 20, 1);
 });
