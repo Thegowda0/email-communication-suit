@@ -1819,4 +1819,64 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+
+    public function test_supervisor_group_chat_membership_message_notifications_and_revocation(): void {
+        global $wpdb;
+        add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access' => true));
+        $supervisor_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_one = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $agent_two = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $outsider_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        wp_set_current_user($supervisor_id);
+        $conversation_id = 0;
+        try {
+            $created = HCCS_Internal_Messaging::create_group(
+                $supervisor_id,
+                'Integration Group ' . strtolower(wp_generate_password(6, false, false)),
+                array($agent_one, $agent_two)
+            );
+            $this->assertNotWPError($created);
+            $conversation_id = (int) $created;
+            $this->assertGreaterThan(0, $conversation_id);
+
+            $members = HCCS_Internal_Messaging::group_participants($conversation_id, $agent_one);
+            $member_ids = array_map('intval', wp_list_pluck($members, 'user_id'));
+            $this->assertEqualsCanonicalizing(array($supervisor_id, $agent_one, $agent_two), $member_ids);
+            $this->assertSame(array(), HCCS_Internal_Messaging::group_participants($conversation_id, $outsider_id));
+
+            $message_id = HCCS_Internal_Messaging::send($conversation_id, $supervisor_id, 'Group workflow integration message');
+            $this->assertNotWPError($message_id);
+            $this->assertGreaterThan(0, (int) $message_id);
+
+            $notifications = HCCS_Internal_Messaging::notifications_for_user($agent_one, 30);
+            $matching = array_filter($notifications, static function($row) use ($conversation_id, $message_id) {
+                return (int) $row['conversation_id'] === $conversation_id && (int) $row['message_id'] === (int) $message_id;
+            });
+            $this->assertCount(1, $matching, 'Every active group member except the sender should receive one notification.');
+
+            $this->assertTrue(HCCS_Internal_Messaging::add_group_participant($conversation_id, $outsider_id));
+            $this->assertNotEmpty(HCCS_Internal_Messaging::messages_for_user($conversation_id, $outsider_id));
+
+            $this->assertTrue(HCCS_Internal_Messaging::remove_group_participant($conversation_id, $outsider_id));
+            $revoked = HCCS_Internal_Messaging::messages_for_user($conversation_id, $outsider_id);
+            $this->assertWPError($revoked);
+            $this->assertSame('hccs_internal_forbidden', $revoked->get_error_code());
+
+            $this->assertWPError(HCCS_Internal_Messaging::remove_group_participant($conversation_id, $agent_two));
+            $this->assertTrue(HCCS_Internal_Messaging::is_participant_for_test($conversation_id, $agent_one));
+        } finally {
+            if ($conversation_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_internal_notifications', array('conversation_id' => $conversation_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_internal_messages', array('conversation_id' => $conversation_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_internal_participants', array('conversation_id' => $conversation_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_internal_conversations', array('conversation_id' => $conversation_id), array('%d'));
+            }
+            wp_delete_user($supervisor_id);
+            wp_delete_user($agent_one);
+            wp_delete_user($agent_two);
+            wp_delete_user($outsider_id);
+            wp_set_current_user(0);
+        }
+    }
+
 }
