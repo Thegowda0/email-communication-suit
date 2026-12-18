@@ -35,3 +35,26 @@ Inbound email webhook/MIME parsing, SMTP2GO sending, Cloudflare provisioning, ro
 - Never allow an inbox configured as sender-only to accept inbound messages or customer replies.
 - Verify provider webhook signatures and deduplicate provider Message-IDs before persisting inbound messages.
 - Commit message state before publishing realtime notifications; use the outbox for retries and idempotency.
+
+
+## SMTP2GO sender verification
+
+The WordPress admin menu includes **Communication Suite → Sender Verification**.
+Configure the Cloudflare Worker URL under Integration, then define the service
+bearer token in `wp-config.php` (never in the WordPress options table):
+
+```php
+define('HCCS_SERVICE_API_TOKEN', 'the-same-secret-as-Cloudflare-API_BEARER_TOKEN');
+```
+
+Set the matching Worker secret with Wrangler. The admin page proxies requests
+server-to-server; the token is not exposed to the browser.
+
+Domain verification is preferred. Registering a domain with SMTP2GO does not
+change DNS. Copy the DNS records returned by SMTP2GO and add them manually
+through your DNS provider, then refresh the domain status. If domain verification
+is not possible, request single-sender email verification and complete the
+confirmation sent to that mailbox.
+
+Outbound sending remains disabled until SMTP2GO reports an explicit verified
+state. Do not bypass this state by editing D1 manually.
