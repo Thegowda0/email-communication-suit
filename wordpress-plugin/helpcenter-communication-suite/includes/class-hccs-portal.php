@@ -120,20 +120,83 @@ final class HCCS_Portal {
     }
 
     private static function workspace_page(string $area): void {
-        $is_admin = $area === 'admin';
-        $title = $is_admin ? __('Communication Suite administration', 'helpcenter-communication-suite') : __('Agent workspace', 'helpcenter-communication-suite');
-        self::html_start($title);
-        echo '<header class="hccs-top"><strong>' . esc_html__('Communication Suite', 'helpcenter-communication-suite') . '</strong><span>' . esc_html(wp_get_current_user()->display_name) . '</span><a href="' . esc_url(wp_logout_url(home_url('/communication/' . $area . '/login/'))) . '">' . esc_html__('Sign out', 'helpcenter-communication-suite') . '</a></header>';
-        echo '<main class="hccs-workspace"><h1>' . esc_html($title) . '</h1>';
-        if ($is_admin) {
-            echo '<p>' . esc_html__('This is the isolated management entry point. Inbox configuration, teams, routing, sender verification and service settings will be surfaced here as their dedicated screens are completed.', 'helpcenter-communication-suite') . '</p>';
-            echo '<section class="hccs-panel"><h2>' . esc_html__('Administration workspace', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('Administrative controls are not exposed in the main WordPress dashboard.', 'helpcenter-communication-suite') . '</p></section>';
+        if ($area === 'admin') {
+            self::admin_workspace();
+            return;
+        }
+        self::agent_workspace();
+    }
+
+    private static function admin_workspace(): void {
+        $view = sanitize_key(wp_unslash($_GET['view'] ?? 'overview'));
+        if (!in_array($view, array('overview', 'inboxes'), true)) $view = 'overview';
+        $notice = '';
+        $notice_type = 'success';
+
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_portal_action'])) {
+            if (!current_user_can('hccs_manage_inboxes')) {
+                wp_die(esc_html__('You cannot manage inboxes.', 'helpcenter-communication-suite'), '', array('response' => 403));
+            }
+            if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_inbox')) {
+                wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+            }
+            $result = HCCS_Inboxes::create(wp_unslash($_POST));
+            if (is_wp_error($result)) {
+                $notice = $result->get_error_message();
+                $notice_type = 'error';
+            } else {
+                $notice = __('The inbox has been registered.', 'helpcenter-communication-suite');
+                $view = 'inboxes';
+            }
+        }
+
+        self::html_start(__('Communication Suite administration', 'helpcenter-communication-suite'));
+        self::portal_header('admin');
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/communication/admin/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/communication/admin/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><span>' . esc_html__('Teams, routing and sender settings are next in this workspace.', 'helpcenter-communication-suite') . '</span></nav>';
+        if ($notice !== '') echo '<div class="hccs-notice ' . esc_attr($notice_type) . '">' . esc_html($notice) . '</div>';
+
+        if ($view === 'inboxes') {
+            self::admin_inboxes_screen();
         } else {
-            echo '<p>' . esc_html__('Your agent account is restricted to the agent workspace. Site administration and suite settings are not available to agents.', 'helpcenter-communication-suite') . '</p>';
-            echo '<section class="hccs-panel"><h2>' . esc_html__('My email inbox', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('The assigned-thread inbox and reply interface will be connected in the agent workspace milestone.', 'helpcenter-communication-suite') . '</p></section>';
+            global $wpdb;
+            $table = $wpdb->prefix . 'hccs_inboxes';
+            $inbox_count = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}");
+            $thread_table = $wpdb->prefix . 'hccs_threads';
+            $thread_count = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$thread_table}");
+            echo '<h1>' . esc_html__('Administration overview', 'helpcenter-communication-suite') . '</h1><p class="hccs-muted">' . esc_html__('Manage company inboxes and the email operations workspace separately from the main website administration.', 'helpcenter-communication-suite') . '</p>';
+            echo '<div class="hccs-stats"><section class="hccs-panel"><small>' . esc_html__('Registered inboxes', 'helpcenter-communication-suite') . '</small><strong>' . esc_html((string) $inbox_count) . '</strong></section><section class="hccs-panel"><small>' . esc_html__('Email threads', 'helpcenter-communication-suite') . '</small><strong>' . esc_html((string) $thread_count) . '</strong></section></div>';
+            echo '<section class="hccs-panel"><h2>' . esc_html__('Inbox administration', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('Register the receiving company addresses here. This action does not alter DNS or MX records.', 'helpcenter-communication-suite') . '</p><a class="hccs-button" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/communication/admin/'))) . '">' . esc_html__('Manage email inboxes', 'helpcenter-communication-suite') . '</a></section>';
         }
         echo '</main>';
         self::html_end();
+    }
+
+    private static function admin_inboxes_screen(): void {
+        $rows = HCCS_Inboxes::all();
+        echo '<h1>' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</h1><p class="hccs-muted">' . esc_html__('Register each company address that the team will monitor. Sender-only addresses such as noreply cannot receive customer messages.', 'helpcenter-communication-suite') . '</p>';
+        if (current_user_can('hccs_manage_inboxes')) {
+            echo '<section class="hccs-panel"><h2>' . esc_html__('Add a company inbox', 'helpcenter-communication-suite') . '</h2><form method="post" class="hccs-form">';
+            wp_nonce_field('hccs_portal_inbox', 'hccs_portal_nonce');
+            echo '<input type="hidden" name="hccs_portal_action" value="create_inbox"><label>' . esc_html__('Email address', 'helpcenter-communication-suite') . '<input type="email" name="email_address" placeholder="contact@example.com" required maxlength="254"></label><label>' . esc_html__('Display name', 'helpcenter-communication-suite') . '<input type="text" name="display_name" placeholder="Customer Support" maxlength="120"></label><label>' . esc_html__('Routing mode', 'helpcenter-communication-suite') . '<select name="routing_mode"><option value="team">' . esc_html__('Team-specific', 'helpcenter-communication-suite') . '</option><option value="shared_pool">' . esc_html__('Shared agent pool', 'helpcenter-communication-suite') . '</option><option value="manual">' . esc_html__('Manual assignment', 'helpcenter-communication-suite') . '</option></select></label><div class="hccs-checks"><label><input type="checkbox" name="receiving_enabled" value="1" checked> ' . esc_html__('Receive incoming messages', 'helpcenter-communication-suite') . '</label><label><input type="checkbox" name="sending_enabled" value="1" checked> ' . esc_html__('Allow customer replies', 'helpcenter-communication-suite') . '</label></div><button class="hccs-button" type="submit">' . esc_html__('Add inbox', 'helpcenter-communication-suite') . '</button></form></section>';
+        }
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Registered addresses', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Address', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Receive', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Send', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Routing', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="5">' . esc_html__('No inboxes have been registered.', 'helpcenter-communication-suite') . '</td></tr>';
+        foreach ($rows as $row) {
+            echo '<tr><td><strong>' . esc_html($row['email_address']) . '</strong><small>' . esc_html($row['display_name']) . '</small></td><td>' . (!empty($row['receiving_enabled']) ? 'Yes' : 'No') . '</td><td>' . (!empty($row['sending_enabled']) ? 'Yes' : 'No') . '</td><td>' . esc_html($row['routing_mode']) . '</td><td>' . esc_html($row['status']) . '</td></tr>';
+        }
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Inbox registration is local configuration only; it does not update DNS, MX records or provider routing.', 'helpcenter-communication-suite') . '</p></section>';
+    }
+
+    private static function agent_workspace(): void {
+        self::html_start(__('Agent workspace', 'helpcenter-communication-suite'));
+        self::portal_header('agent');
+        echo '<main class="hccs-workspace"><h1>' . esc_html__('My email workspace', 'helpcenter-communication-suite') . '</h1><p class="hccs-muted">' . esc_html__('Your assigned customer conversations will appear here. Agents cannot access administration or other agents’ private conversations.', 'helpcenter-communication-suite') . '</p><section class="hccs-panel"><h2>' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('The authenticated conversation list, thread history and reply composer are the next agent-workspace milestone. No admin settings are exposed in this area.', 'helpcenter-communication-suite') . '</p></section></main>';
+        self::html_end();
+    }
+
+    private static function portal_header(string $area): void {
+        $title = $area === 'admin' ? __('Administration', 'helpcenter-communication-suite') : __('Agent workspace', 'helpcenter-communication-suite');
+        echo '<header class="hccs-top"><strong>' . esc_html__('Communication Suite', 'helpcenter-communication-suite') . '</strong><span>' . esc_html($title) . ' · ' . esc_html(wp_get_current_user()->display_name) . '</span><a href="' . esc_url(wp_logout_url(home_url('/communication/' . $area . '/login/'))) . '">' . esc_html__('Sign out', 'helpcenter-communication-suite') . '</a></header>';
     }
 
     private static function html_start(string $title): void {
@@ -151,6 +214,9 @@ final class HCCS_Portal {
             .hccs-error{padding:11px;background:#fff1f0;color:#a42620;border-radius:8px}.hccs-top{height:66px;background:#fff;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;gap:22px;padding:0 max(24px,calc((100vw - 1180px)/2))}
             .hccs-top strong{margin-right:auto}.hccs-top a{color:#175cd3;text-decoration:none}.hccs-workspace{max-width:1180px;margin:48px auto;padding:0 24px}
             .hccs-panel{background:#fff;border:1px solid #e1e8f2;border-radius:14px;padding:24px;margin-top:24px;box-shadow:0 8px 28px #19365a0a}
+            .hccs-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 30px}.hccs-nav a{padding:10px 14px;border-radius:9px;text-decoration:none;color:#40516b;background:#fff;border:1px solid #e1e8f2}.hccs-nav a.active{background:#175cd3;color:#fff;border-color:#175cd3}.hccs-nav span{margin-left:auto;color:#718096;font-size:12px}
+            .hccs-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}.hccs-stats .hccs-panel{margin:0}.hccs-stats small,.hccs-stats strong{display:block}.hccs-stats strong{font-size:30px;margin-top:8px}.hccs-muted{color:#68778d;line-height:1.6}.hccs-button{display:inline-flex;align-items:center;justify-content:center;background:#175cd3;color:#fff!important;border:0;border-radius:9px;padding:11px 16px;text-decoration:none;font-weight:650;cursor:pointer}.hccs-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;align-items:end}.hccs-form>label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-form input:not([type=checkbox]),.hccs-form select{height:43px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font:inherit;width:100%;background:#fff}.hccs-checks{grid-column:1/-1;display:flex;gap:18px;flex-wrap:wrap}.hccs-form button{justify-self:start}.hccs-table-wrap{overflow:auto}.hccs-table{width:100%;border-collapse:collapse;min-width:620px}.hccs-table th,.hccs-table td{text-align:left;padding:12px;border-bottom:1px solid #edf1f6}.hccs-table th{font-size:12px;color:#68778d}.hccs-table small{display:block;color:#718096;margin-top:4px}.hccs-notice{padding:12px 15px;border-radius:9px;margin:16px 0;background:#eaf7ef;color:#17623a}.hccs-notice.error{background:#fff0ef;color:#a42620}
+
             @media(max-width:600px){.hccs-auth{padding:25px;margin-top:6vh}.hccs-top{padding:0 16px;gap:12px}.hccs-workspace{margin:28px auto}}
         </style></head><body>';
     }
