@@ -10,14 +10,24 @@ final class HCCS_Threads {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
-        $status = $view === 'closed' ? 'closed' : 'open';
-        return $wpdb->get_results($wpdb->prepare(
-            "SELECT t.*, i.email_address AS inbox_email
-             FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
-             WHERE t.assigned_user_id=%d AND t.status=%s
-             ORDER BY t.last_message_at DESC, t.thread_id DESC LIMIT 200",
-            $user_id, $status
-        ), ARRAY_A) ?: array();
+        if ($view === 'closed') {
+            $sql = $wpdb->prepare(
+                "SELECT t.*, i.email_address AS inbox_email
+                 FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+                 WHERE t.assigned_user_id=%d AND t.status='closed'
+                 ORDER BY t.last_message_at DESC, t.thread_id DESC LIMIT 200",
+                $user_id
+            );
+        } else {
+            $sql = $wpdb->prepare(
+                "SELECT t.*, i.email_address AS inbox_email
+                 FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+                 WHERE t.assigned_user_id=%d AND t.status NOT IN ('closed','archived')
+                 ORDER BY t.last_message_at DESC, t.thread_id DESC LIMIT 200",
+                $user_id
+            );
+        }
+        return $wpdb->get_results($sql, ARRAY_A) ?: array();
     }
 
     public static function get_for_agent(int $thread_id, int $user_id) {
