@@ -179,6 +179,191 @@ final class HCCS_Teams {
         return $row ?: null;
     }
 
+    /**
+     * Set an agent's Communication Suite availability and global open-thread cap.
+     * This does not alter HelpCenter/HCK availability or permissions.
+     */
+    public static function set_agent_presence(int $user_id, string $status, int $max_open_threads = 10) {
+        global $wpdb;
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::is_agent($user)) {
+            return new WP_Error('hccs_agent_invalid', __('Select an existing HelpCenter support agent.', 'helpcenter-communication-suite'));
+        }
+        if (!in_array($status, array('available', 'away', 'unavailable'), true)) {
+            return new WP_Error('hccs_presence_status', __('Select a valid email availability status.', 'helpcenter-communication-suite'));
+        }
+        $max_open_threads = max(1, min(500, $max_open_threads));
+        $table = $wpdb->prefix . 'hccs_agent_presence';
+        $now = current_time('mysql', true);
+        $sql = $wpdb->prepare(
+            "INSERT INTO {$table} (user_id, availability_status, max_open_threads, updated_at)
+             VALUES (%d, %s, %d, %s)
+             ON DUPLICATE KEY UPDATE availability_status=VALUES(availability_status),
+                 max_open_threads=VALUES(max_open_threads), updated_at=VALUES(updated_at)",
+            $user_id, $status, $max_open_threads, $now
+        );
+        if ($wpdb->query($sql) === false) {
+            return new WP_Error('hccs_presence_save', __('Could not save agent availability.', 'helpcenter-communication-suite'));
+        }
+        HCCS_Inboxes::audit('agent.presence_updated', 'agent', $user_id, array('availability_status' => $status, 'max_open_threads' => $max_open_threads));
+        return true;
+    }
+
+    public static function agent_presence(): array {
+        global $wpdb;
+        $agents = self::eligible_agents();
+        $table = $wpdb->prefix . 'hccs_agent_presence';
+        $rows = $wpdb->get_results("SELECT * FROM {$table}", ARRAY_A) ?: array();
+        $by_user = array();
+        foreach ($rows as $row) $by_user[(int) $row['user_id']] = $row;
+        $result = array();
+        foreach ($agents as $agent) {
+            $presence = $by_user[(int) $agent->ID] ?? array(
+                'availability_status' => 'unavailable',
+                'max_open_threads' => 10,
+            );
+            $result[] = array(
+                'user_id' => (int) $agent->ID,
+                'display_name' => $agent->display_name,
+                'user_email' => $agent->user_email,
+                'availability_status' => $presence['availability_status'],
+                'max_open_threads' => (int) $presence['max_open_threads'],
+            );
+        }
+        return $result;
+    }
+
+    /**
+     * Assign a newly persisted email thread according to its inbox route.
+     * Call this only after the thread row has been committed.
+     */
+    public static function assign_thread(int $thread_id) {
+        global $wpdb;
+        $threads = $wpdb->prefix . 'hccs_threads';
+        $routes = $wpdb->prefix . 'hccs_routes';
+        $presence = $wpdb->prefix . 'hccs_agent_presence';
+        $members = $wpdb->prefix . 'hccs_team_members';
+        $now = current_time('mysql', true);
+
+        $wpdb->query('START TRANSACTION');
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$threads} WHERE thread_id=%d FOR UPDATE",
+            $thread_id
+        ), ARRAY_A);
+        if (!$thread) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_missing', __('The email conversation could not be found.', 'helpcenter-communication-suite'));
+        }
+        if (!empty($thread['assigned_user_id'])) {
+            $wpdb->query('COMMIT');
+            return array('assigned' => false, 'reason' => 'already_assigned');
+        }
+        if (in_array($thread['status'], array('closed', 'archived'), true)) {
+            $wpdb->query('COMMIT');
+            return array('assigned' => false, 'reason' => 'not_open');
+        }
+
+        $route = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$routes} WHERE inbox_id=%d AND status='active' ORDER BY route_id DESC LIMIT 1 FOR UPDATE",
+            (int) $thread['inbox_id']
+        ), ARRAY_A);
+        if (!$route) {
+            $wpdb->query('COMMIT');
+            return array('assigned' => false, 'reason' => 'no_route');
+        }
+        $mode = (string) $route['route_mode'];
+        if ($mode === 'manual') {
+            $wpdb->query('COMMIT');
+            return array('assigned' => false, 'reason' => 'manual');
+        }
+        if (!in_array($mode, array('team', 'shared_pool'), true)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_route_invalid', __('The inbox has an invalid routing mode.', 'helpcenter-communication-suite'));
+        }
+
+        if ($mode === 'team') {
+            $team_id = (int) $route['team_id'];
+            if (!$team_id) {
+                $wpdb->query('COMMIT');
+                return array('assigned' => false, 'reason' => 'team_not_configured');
+            }
+            $candidate_sql = $wpdb->prepare(
+                "SELECT tm.user_id, tm.team_id, tm.max_open_threads AS team_limit,
+                        ap.max_open_threads AS global_limit, ap.last_assigned_at,
+                        (SELECT COUNT(*) FROM {$threads} active_t
+                         WHERE active_t.assigned_user_id=tm.user_id
+                           AND active_t.status NOT IN ('closed','archived')) AS open_count
+                 FROM {$members} tm
+                 INNER JOIN {$presence} ap ON ap.user_id=tm.user_id
+                 WHERE tm.team_id=%d AND tm.is_eligible=1
+                   AND ap.availability_status='available'
+                 FOR UPDATE",
+                $team_id
+            );
+        } else {
+            $candidate_sql = "SELECT tm.user_id, MIN(tm.team_id) AS team_id,
+                        MAX(NULLIF(tm.max_open_threads,0)) AS team_limit,
+                        ap.max_open_threads AS global_limit, ap.last_assigned_at,
+                        (SELECT COUNT(*) FROM {$threads} active_t
+                         WHERE active_t.assigned_user_id=tm.user_id
+                           AND active_t.status NOT IN ('closed','archived')) AS open_count
+                 FROM {$members} tm
+                 INNER JOIN {$presence} ap ON ap.user_id=tm.user_id
+                 WHERE tm.is_eligible=1 AND ap.availability_status='available'
+                 GROUP BY tm.user_id, ap.max_open_threads, ap.last_assigned_at
+                 FOR UPDATE";
+        }
+        $candidates = $wpdb->get_results($candidate_sql, ARRAY_A) ?: array();
+        $eligible = array();
+        foreach ($candidates as $candidate) {
+            $limit = !empty($candidate['team_limit']) ? (int) $candidate['team_limit'] : (int) $candidate['global_limit'];
+            if ($limit > 0 && (int) $candidate['open_count'] < $limit) {
+                $candidate['effective_limit'] = $limit;
+                $eligible[] = $candidate;
+            }
+        }
+        if (!$eligible) {
+            $wpdb->query('COMMIT');
+            return array('assigned' => false, 'reason' => 'no_available_capacity');
+        }
+
+        usort($eligible, static function (array $a, array $b): int {
+            $loadA = (int) $a['open_count'] / max(1, (int) $a['effective_limit']);
+            $loadB = (int) $b['open_count'] / max(1, (int) $b['effective_limit']);
+            if ($loadA !== $loadB) return $loadA <=> $loadB;
+            $lastA = $a['last_assigned_at'] ?: '0000-00-00 00:00:00';
+            $lastB = $b['last_assigned_at'] ?: '0000-00-00 00:00:00';
+            if ($lastA !== $lastB) return strcmp($lastA, $lastB);
+            return (int) $a['user_id'] <=> (int) $b['user_id'];
+        });
+        $chosen = $eligible[0];
+        $updated = $wpdb->update(
+            $threads,
+            array('assigned_user_id' => (int) $chosen['user_id'], 'assigned_team_id' => $mode === 'team' ? (int) $chosen['team_id'] : null, 'updated_at' => $now),
+            array('thread_id' => $thread_id, 'assigned_user_id' => null),
+            array('%d','%d','%s'),
+            array('%d','%d')
+        );
+        if ($updated !== 1) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_assignment_race', __('The conversation assignment changed. Retry assignment.', 'helpcenter-communication-suite'));
+        }
+        $presence_updated = $wpdb->update(
+            $presence,
+            array('last_assigned_at' => $now, 'updated_at' => $now),
+            array('user_id' => (int) $chosen['user_id']),
+            array('%s','%s'),
+            array('%d')
+        );
+        if ($presence_updated === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_assignment_save', __('The assignment could not be completed.', 'helpcenter-communication-suite'));
+        }
+        $wpdb->query('COMMIT');
+        HCCS_Inboxes::audit('thread.auto_assigned', 'thread', $thread_id, array('user_id' => (int) $chosen['user_id'], 'team_id' => $mode === 'team' ? (int) $chosen['team_id'] : 0, 'route_mode' => $mode));
+        return array('assigned' => true, 'user_id' => (int) $chosen['user_id'], 'team_id' => $mode === 'team' ? (int) $chosen['team_id'] : 0);
+    }
+
     private static function team_exists(int $team_id): bool {
         global $wpdb;
         return (int) $wpdb->get_var($wpdb->prepare(
