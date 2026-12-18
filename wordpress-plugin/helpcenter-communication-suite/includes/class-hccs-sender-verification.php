@@ -77,6 +77,29 @@ final class HCCS_Sender_Verification {
         return array('sender_type'=>'email','sender_value'=>$email,'status'=>$status,'verified'=>$verified,'provider'=>$record);
     }
 
+    /**
+     * Fail closed unless SMTP2GO has confirmed this exact sender or its domain.
+     * The lookup is deliberately local: delivery workers never make provider
+     * API calls while claiming/sending queued messages.
+     */
+    public static function is_verified_sender(string $email): bool {
+        global $wpdb;
+        $email = strtolower(trim($email));
+        if (!is_email($email) || strlen($email) > 254) return false;
+        $domain = strtolower(substr(strrchr($email, '@') ?: '', 1));
+        if ($domain === '') return false;
+        $table = $wpdb->prefix . 'hccs_sender_verifications';
+        $verified = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$table}
+             WHERE provider_status='verified' AND (
+                (sender_type='email' AND sender_value=%s) OR
+                (sender_type='domain' AND sender_value=%s)
+             )",
+            $email, $domain
+        ));
+        return $verified > 0;
+    }
+
     public static function all(): array {
         global $wpdb; $table=$wpdb->prefix.'hccs_sender_verifications';
         return $wpdb->get_results("SELECT sender_type,sender_value,provider_status,last_checked_at FROM {$table} ORDER BY sender_type,sender_value",ARRAY_A)?:array();
