@@ -9,6 +9,10 @@
 define('ABSPATH', __DIR__ . '/');
 define('DAY_IN_SECONDS', 86400);
 
+function absint($value): int {
+    return abs((int) $value);
+}
+
 $GLOBALS['hccs_test_hooks'] = array();
 function add_action($hook, $callback): void {
     $GLOBALS['hccs_test_hooks'][$hook] = $callback;
