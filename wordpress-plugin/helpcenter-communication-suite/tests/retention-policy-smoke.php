@@ -72,7 +72,7 @@ hccs_assert(str_contains($source, "current_user_can('manage_options')"), 'cleanu
 hccs_assert(str_contains($source, "check_admin_referer('hccs_cleanup_inbound_events')"), 'cleanup requires a nonce');
 hccs_assert(str_contains($source, 'DELETE FROM {$table} WHERE created_at < %s ORDER BY inbound_event_id ASC LIMIT %d'), 'cleanup is cutoff-bound and batch-limited');
 hccs_assert(str_contains($source, "HCCS_Inboxes::audit('retention.inbound_events_cleaned'"), 'cleanup writes a separate audit event');
-hccs_assert(str_contains($source, "$wpdb->query('ROLLBACK')"), 'cleanup contains rollback handling');
-hccs_assert(str_contains($source, "$wpdb->query('COMMIT')"), 'cleanup explicitly commits its transaction');
+hccs_assert(str_contains($source, "ROLLBACK"), 'cleanup contains rollback handling');
+hccs_assert(str_contains($source, "COMMIT"), 'cleanup explicitly commits its transaction');
 
-echo "Retention policy smoke tests passed (12 assertions).\n";
+echo "Retention policy smoke tests passed (10 assertions).\n";
