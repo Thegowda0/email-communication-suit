@@ -114,7 +114,7 @@ final class HCCS_Delivery_Webhook {
             "SELECT delivery_status FROM {$messages} WHERE message_id=%d", $message_id
         ));
         $terminal = array('sent','delivered','bounced','rejected','spam');
-        if ($event === 'processed' && in_array($current, $terminal, true)) { return; }
+        if ($event === 'processed' && in_array($current, $terminal, true)) { return true; }
         return $wpdb->update($messages, array(
             'delivery_status' => $status_map[$event],
             'provider_delivery_status' => $event,
