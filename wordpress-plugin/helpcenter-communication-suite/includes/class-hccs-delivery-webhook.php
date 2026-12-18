@@ -99,9 +99,10 @@ final class HCCS_Delivery_Webhook {
         return $result;
     }
 
-    private static function apply_event_state(int $message_id, string $event): bool {
+    private static function apply_event_state(int $message_id, string $event = ''): bool {
         global $wpdb;
         $messages = $wpdb->prefix . 'hccs_messages';
+        $events = $wpdb->prefix . 'hccs_delivery_events';
         $status_map = array(
             'processed' => 'processing',
             'delivered' => 'delivered',
@@ -109,15 +110,25 @@ final class HCCS_Delivery_Webhook {
             'reject' => 'rejected',
             'spam' => 'spam',
         );
-        if (!isset($status_map[$event])) { return true; }
+        // Provider webhooks can arrive out of order. Derive state from the
+        // newest state-changing provider event, not the last HTTP request.
+        // When SMTP2GO omits its event timestamp, received_at is the fallback.
+        $latest = (string) $wpdb->get_var($wpdb->prepare(
+            "SELECT event_type FROM {$events}
+             WHERE message_id=%d AND event_type IN ('processed','delivered','bounce','reject','spam')
+             ORDER BY COALESCE(event_time, received_at) DESC, delivery_event_id DESC
+             LIMIT 1",
+            $message_id
+        ));
+        if (!isset($status_map[$latest])) { return true; }
         $current = (string) $wpdb->get_var($wpdb->prepare(
             "SELECT delivery_status FROM {$messages} WHERE message_id=%d", $message_id
         ));
         $terminal = array('sent','delivered','bounced','rejected','spam');
-        if ($event === 'processed' && in_array($current, $terminal, true)) { return true; }
+        if ($latest === 'processed' && in_array($current, $terminal, true)) { return true; }
         return $wpdb->update($messages, array(
-            'delivery_status' => $status_map[$event],
-            'provider_delivery_status' => $event,
+            'delivery_status' => $status_map[$latest],
+            'provider_delivery_status' => $latest,
         ), array('message_id' => $message_id), array('%s','%s'), array('%d')) !== false;
     }
 
