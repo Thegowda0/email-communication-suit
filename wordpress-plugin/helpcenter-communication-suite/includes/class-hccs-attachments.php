@@ -15,6 +15,12 @@ final class HCCS_Attachments {
                 'attachment_id' => array('required' => true, 'type' => 'integer', 'minimum' => 1),
             ),
         ));
+        register_rest_route('hccs/v1', '/agent/internal-attachments/(?P<attachment_id>\d+)', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'download_internal'),
+            'permission_callback' => array(__CLASS__, 'can_download_internal'),
+            'args' => array('attachment_id' => array('required'=>true,'type'=>'integer','minimum'=>1)),
+        ));
     }
 
     public static function can_download(WP_REST_Request $request): bool {
@@ -116,6 +122,144 @@ final class HCCS_Attachments {
             array('%s'),
             array('%d')
         ) !== false;
+    }
+
+
+    public static function can_download_internal(WP_REST_Request $request): bool {
+        $user_id = get_current_user_id();
+        if (!$user_id || !HCCS_Authorization::can_access_agent_workspace()) return false;
+        $attachment = self::get_internal_record(absint($request['attachment_id']));
+        if (!$attachment) return false;
+        global $wpdb;
+        return (bool) $wpdb->get_var($wpdb->prepare(
+            "SELECT participant_id FROM {$wpdb->prefix}hccs_internal_participants
+             WHERE conversation_id=%d AND user_id=%d AND status='active' LIMIT 1",
+            (int)$attachment['conversation_id'], $user_id
+        ));
+    }
+
+    public static function download_internal(WP_REST_Request $request) {
+        $attachment = self::get_internal_record(absint($request['attachment_id']));
+        if (!$attachment) return new WP_Error('hccs_internal_attachment_missing', __('The internal attachment was not found.', 'helpcenter-communication-suite'), array('status'=>404));
+        if ($attachment['scan_status'] !== 'clean') {
+            return new WP_Error('hccs_internal_attachment_not_cleared',
+                $attachment['scan_status'] === 'quarantined'
+                    ? __('This internal attachment has been quarantined.', 'helpcenter-communication-suite')
+                    : __('This internal attachment is awaiting security scanning.', 'helpcenter-communication-suite'),
+                array('status'=>423));
+        }
+        $plain = self::decrypt_private_object((string)$attachment['object_key']);
+        if (is_wp_error($plain)) return $plain;
+        $filename = sanitize_file_name((string)$attachment['file_name']);
+        if ($filename === '') $filename = 'attachment.bin';
+        $mime = sanitize_mime_type((string)$attachment['mime_type']);
+        if (!$mime || in_array($mime, array('text/html','image/svg+xml','application/xhtml+xml'), true)) $mime = 'application/octet-stream';
+        nocache_headers();
+        header('Content-Type: '.$mime);
+        header('Content-Length: '.strlen($plain));
+        header('Content-Disposition: attachment; filename="'.str_replace(array('"',"\\","\r","\n"),'',$filename).'"; filename*=UTF-8\'\''.rawurlencode($filename));
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Security-Policy: sandbox');
+        header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+        echo $plain;
+        exit;
+    }
+
+    /**
+     * Store one encrypted internal-message upload. Caller must already have
+     * inserted the message; this method verifies that it belongs to the
+     * participant's conversation before writing any bytes.
+     */
+    public static function store_internal_upload(int $message_id, int $conversation_id, int $user_id, array $file) {
+        if ($message_id < 1 || $conversation_id < 1 || $user_id < 1) return new WP_Error('hccs_internal_attachment_context', __('Invalid internal attachment context.', 'helpcenter-communication-suite'));
+        if (!isset($file['error'],$file['tmp_name'],$file['name'],$file['size']) || (int)$file['error'] !== UPLOAD_ERR_OK) return new WP_Error('hccs_internal_attachment_upload', __('The attachment upload did not complete successfully.', 'helpcenter-communication-suite'));
+        $size = (int)$file['size'];
+        if ($size < 1 || $size > 5 * MB_IN_BYTES) return new WP_Error('hccs_internal_attachment_size', __('Internal attachments must be 5 MB or smaller.', 'helpcenter-communication-suite'));
+        if (!defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') || strlen((string)HCCS_ATTACHMENT_ENCRYPTION_KEY) < 32 || !function_exists('openssl_encrypt')) return new WP_Error('hccs_internal_attachment_crypto', __('Private attachment encryption is not configured.', 'helpcenter-communication-suite'));
+        global $wpdb;
+        $p = $wpdb->prefix.'hccs_';
+        $allowed = array(
+            'application/pdf','image/jpeg','image/png','image/gif','image/webp','text/plain','text/csv',
+            'application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        );
+        $context = $wpdb->get_row($wpdb->prepare(
+            "SELECT m.message_id FROM {$p}internal_messages m
+             INNER JOIN {$p}internal_participants part ON part.conversation_id=m.conversation_id AND part.user_id=%d AND part.status='active'
+             WHERE m.message_id=%d AND m.conversation_id=%d LIMIT 1",
+            $user_id,$message_id,$conversation_id
+        ));
+        if (!$context) return new WP_Error('hccs_internal_attachment_forbidden', __('You cannot attach files to this internal conversation.', 'helpcenter-communication-suite'), array('status'=>403));
+        $tmp = (string)$file['tmp_name'];
+        if (!is_uploaded_file($tmp) || !is_readable($tmp)) return new WP_Error('hccs_internal_attachment_upload', __('The uploaded file could not be verified.', 'helpcenter-communication-suite'));
+        $finfo = function_exists('finfo_open') ? finfo_open(FILEINFO_MIME_TYPE) : false;
+        $mime = $finfo ? (string)finfo_file($finfo,$tmp) : '';
+        if ($finfo) finfo_close($finfo);
+        if (!in_array($mime,$allowed,true)) return new WP_Error('hccs_internal_attachment_type', __('This file type is not allowed for internal messages.', 'helpcenter-communication-suite'));
+        $bytes = file_get_contents($tmp);
+        if (!is_string($bytes) || strlen($bytes) !== $size) return new WP_Error('hccs_internal_attachment_read', __('The uploaded file could not be read completely.', 'helpcenter-communication-suite'));
+        $upload = wp_upload_dir();
+        if (!empty($upload['error'])) return new WP_Error('hccs_internal_attachment_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'));
+        $base = trailingslashit($upload['basedir']).'hccs-private';
+        if (!wp_mkdir_p($base)) return new WP_Error('hccs_internal_attachment_storage', __('Private attachment storage could not be created.', 'helpcenter-communication-suite'));
+        $id = bin2hex(random_bytes(16));
+        $nonce = random_bytes(12);
+        $key = hash('sha256',HCCS_ATTACHMENT_ENCRYPTION_KEY,true);
+        $tag = '';
+        $cipher = openssl_encrypt($bytes,'aes-256-gcm',$key,OPENSSL_RAW_DATA,$nonce,$tag);
+        if (!is_string($cipher) || strlen($tag)!==16) return new WP_Error('hccs_internal_attachment_encrypt', __('The attachment could not be encrypted.', 'helpcenter-communication-suite'));
+        $path = trailingslashit($base).$id.'.enc';
+        $written = file_put_contents($path,'HCCS1'.$nonce.$tag.$cipher,LOCK_EX);
+        if ($written === false) return new WP_Error('hccs_internal_attachment_storage', __('The encrypted attachment could not be saved.', 'helpcenter-communication-suite'));
+        @chmod($path,0600);
+        $filename = sanitize_file_name((string)$file['name']);
+        if ($filename === '') $filename = 'attachment.bin';
+        $ok = $wpdb->insert($p.'internal_attachments',array(
+            'message_id'=>$message_id,'conversation_id'=>$conversation_id,'object_key'=>'local:enc1:'.$id.'.enc',
+            'file_name'=>$filename,'mime_type'=>$mime,'file_size'=>$size,'scan_status'=>'pending','created_at'=>current_time('mysql',true)
+        ),array('%d','%d','%s','%s','%s','%d','%s'));
+        if (!$ok) { @unlink($path); return new WP_Error('hccs_internal_attachment_save', __('Attachment metadata could not be saved.', 'helpcenter-communication-suite')); }
+        $attachment_id=(int)$wpdb->insert_id;
+        do_action('hccs_internal_attachment_received',$attachment_id,$conversation_id,$message_id);
+        return array('attachment_id'=>$attachment_id,'file_name'=>$filename,'mime_type'=>$mime,'file_size'=>$size,'scan_status'=>'pending');
+    }
+
+    public static function read_internal_for_scanner(int $attachment_id) {
+        $attachment=self::get_internal_record($attachment_id);
+        if (!$attachment) return new WP_Error('hccs_internal_attachment_missing', __('Internal attachment not found.', 'helpcenter-communication-suite'));
+        $plain=self::decrypt_private_object((string)$attachment['object_key']);
+        if (is_wp_error($plain)) return $plain;
+        return array('data'=>$plain,'file_name'=>$attachment['file_name'],'mime_type'=>$attachment['mime_type']);
+    }
+
+    public static function set_internal_scan_status(int $attachment_id,string $status): bool {
+        if (!in_array($status,array('pending','clean','quarantined'),true)) return false;
+        global $wpdb;
+        return $wpdb->update($wpdb->prefix.'hccs_internal_attachments',array('scan_status'=>$status),array('attachment_id'=>$attachment_id),array('%s'),array('%d')) !== false;
+    }
+
+    private static function get_internal_record(int $attachment_id): ?array {
+        if ($attachment_id < 1) return null;
+        global $wpdb;
+        $row=$wpdb->get_row($wpdb->prepare(
+            "SELECT attachment_id,conversation_id,object_key,file_name,mime_type,file_size,scan_status
+             FROM {$wpdb->prefix}hccs_internal_attachments WHERE attachment_id=%d LIMIT 1",
+            $attachment_id
+        ),ARRAY_A);
+        return $row ?: null;
+    }
+
+    private static function decrypt_private_object(string $object_key) {
+        if (!preg_match('/^local:enc1:([a-zA-Z0-9]{32})\.enc$/',$object_key,$match)) return new WP_Error('hccs_attachment_key', __('The attachment storage reference is invalid.', 'helpcenter-communication-suite'),array('status'=>500));
+        if (!defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') || strlen((string)HCCS_ATTACHMENT_ENCRYPTION_KEY)<32 || !function_exists('openssl_decrypt')) return new WP_Error('hccs_attachment_crypto', __('Private attachment decryption is not configured.', 'helpcenter-communication-suite'),array('status'=>500));
+        $upload=wp_upload_dir();
+        $base=empty($upload['error'])?realpath(trailingslashit($upload['basedir']).'hccs-private'):false;
+        $path=$base?realpath($base.DIRECTORY_SEPARATOR.$match[1].'.enc'):false;
+        if (!$base || !$path || strpos($path,$base.DIRECTORY_SEPARATOR)!==0 || !is_readable($path)) return new WP_Error('hccs_attachment_file_missing', __('The private attachment file is unavailable.', 'helpcenter-communication-suite'),array('status'=>404));
+        $encrypted=file_get_contents($path);
+        if (!is_string($encrypted)||strlen($encrypted)<33||substr($encrypted,0,5)!=='HCCS1') return new WP_Error('hccs_attachment_decrypt', __('The attachment could not be decrypted.', 'helpcenter-communication-suite'),array('status'=>500));
+        $plain=openssl_decrypt(substr($encrypted,33),'aes-256-gcm',hash('sha256',HCCS_ATTACHMENT_ENCRYPTION_KEY,true),OPENSSL_RAW_DATA,substr($encrypted,5,12),substr($encrypted,17,16));
+        return $plain===false?new WP_Error('hccs_attachment_decrypt', __('The attachment failed its integrity check.', 'helpcenter-communication-suite'),array('status'=>500)):$plain;
     }
 
     private static function get_record(int $attachment_id): ?array {
