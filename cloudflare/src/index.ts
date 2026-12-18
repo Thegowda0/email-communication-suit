@@ -2,8 +2,7 @@ import { isSenderOnly, json, verifyHmac } from "./security";
 import { assignIncomingThread } from "./assignment";
 import { handleCloudflareEmail } from "./email-ingress";
 import { consumeOutbound, createReply, dispatchPendingOutbound } from "./outbound";
-import type { OutboundQueueMessage } from "./types";
-import type { Env, InboundEmailPayload } from "./types";
+import type { Env, InboundEmailPayload, OutboundQueueMessage } from "./types";
 
 const MAX_BODY_BYTES = 1_000_000;
 
@@ -118,5 +117,13 @@ export default {
       return json({ items: rows.results ?? [] });
     }
     return json({ error: "not_found" }, 404);
+  },
+
+  async queue(batch: MessageBatch<OutboundQueueMessage>, env: Env): Promise<void> {
+    await consumeOutbound(batch, env);
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await dispatchPendingOutbound(env);
   },
 };
