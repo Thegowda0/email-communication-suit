@@ -8,7 +8,7 @@ if (!defined('ABSPATH')) { exit; }
 final class HCCS_Teams {
     public static function eligible_agents(): array {
         $users = get_users(array(
-            'fields' => array('ID', 'display_name', 'user_email'),
+            'fields' => 'all',
             'number' => 500,
             'orderby' => 'display_name',
             'order' => 'ASC',
@@ -32,7 +32,8 @@ final class HCCS_Teams {
              GROUP BY t.team_id ORDER BY t.team_name ASC",
             ARRAY_A
         );
-        foreach ($teams ?: array() as &$team) {
+        $teams = $teams ?: array();
+        foreach ($teams as &$team) {
             $team['members'] = self::members((int) $team['team_id']);
         }
         return $teams ?: array();
