@@ -91,6 +91,33 @@ final class HCCS_Scanner {
     }
 
     public static function schedule($attachment_id = 0, $context_id = 0, $message_id = 0): void {
+        $attachment_id = absint($attachment_id);
+        if ($attachment_id > 0) {
+            global $wpdb;
+            $customer = $wpdb->get_row($wpdb->prepare(
+                "SELECT file_name,file_size FROM {$wpdb->prefix}hccs_attachments WHERE attachment_id=%d",
+                $attachment_id
+            ), ARRAY_A);
+            if ($customer) {
+                HCCS_Inboxes::audit('attachment.upload_received', 'attachment', $attachment_id, array(
+                    'file_name' => sanitize_file_name((string)$customer['file_name']),
+                    'file_size' => (int)$customer['file_size'],
+                    'source' => 'customer_email',
+                ));
+            } else {
+                $internal = $wpdb->get_row($wpdb->prepare(
+                    "SELECT file_name,file_size FROM {$wpdb->prefix}hccs_internal_attachments WHERE attachment_id=%d",
+                    $attachment_id
+                ), ARRAY_A);
+                if ($internal) {
+                    HCCS_Inboxes::audit('internal_attachment.upload_received', 'internal_attachment', $attachment_id, array(
+                        'file_name' => sanitize_file_name((string)$internal['file_name']),
+                        'file_size' => (int)$internal['file_size'],
+                        'source' => 'internal_message',
+                    ));
+                }
+            }
+        }
         if (!wp_next_scheduled('hccs_scan_pending_attachments')) {
             wp_schedule_single_event(time() + 5, 'hccs_scan_pending_attachments');
         }
@@ -102,6 +129,12 @@ final class HCCS_Scanner {
             ? HCCS_Attachments::set_scan_status($attachment_id, 'pending')
             : HCCS_Attachments::set_internal_scan_status($attachment_id, 'pending');
         if (!$updated) return false;
+        HCCS_Inboxes::audit(
+            $kind === 'customer' ? 'attachment.rescan_requested' : 'internal_attachment.rescan_requested',
+            $kind === 'customer' ? 'attachment' : 'internal_attachment',
+            $attachment_id,
+            array('requested_by' => get_current_user_id() ?: 0)
+        );
         self::schedule($attachment_id);
         return true;
     }
@@ -134,7 +167,21 @@ final class HCCS_Scanner {
         $data = $kind === 'customer'
             ? HCCS_Attachments::read_for_scanner($id)
             : HCCS_Attachments::read_internal_for_scanner($id);
-        if (is_wp_error($data)) return;
+        if (is_wp_error($data)) {
+            HCCS_Inboxes::audit(
+                $kind === 'customer' ? 'attachment.scan_unavailable' : 'internal_attachment.scan_unavailable',
+                $kind === 'customer' ? 'attachment' : 'internal_attachment',
+                $id,
+                array('reason' => $data->get_error_code())
+            );
+            return;
+        }
+        HCCS_Inboxes::audit(
+            $kind === 'customer' ? 'attachment.scan_started' : 'internal_attachment.scan_started',
+            $kind === 'customer' ? 'attachment' : 'internal_attachment',
+            $id,
+            array('scanner' => self::clamav_configured() ? 'clamav_local' : 'configured_filter')
+        );
         $metadata = array(
             'attachment_id' => $id,
             'kind' => $kind,
