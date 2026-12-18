@@ -1,7 +1,11 @@
 export interface Env {
+  DB: D1Database;
+  OUTBOUND_QUEUE: Queue<OutboundQueueMessage>;
   APP_ENV: string;
   INBOUND_WEBHOOK_SECRET: string;
   INBOUND_WORDPRESS_URL: string;
+  API_BEARER_TOKEN: string;
+  SMTP2GO_API_KEY: string;
 }
 
 export interface InboundEmailPayload {
@@ -17,3 +21,7 @@ export interface InboundEmailPayload {
   receivedAt?: string;
 }
 
+
+export interface OutboundQueueMessage {
+  eventKey: string;
+}
