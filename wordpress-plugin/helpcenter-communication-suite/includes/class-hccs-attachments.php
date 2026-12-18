@@ -91,6 +91,90 @@ final class HCCS_Attachments {
      * Returns decrypted bytes only to trusted server-side scanner integrations.
      * Do not expose this method through a public REST or frontend endpoint.
      */
+    /**
+     * Store one customer-facing outbound reply attachment encrypted at rest.
+     * The caller holds the thread transaction/assignment lock and has inserted
+     * the outbound message row. Delivery remains blocked until scan_status=clean.
+     */
+    public static function store_outbound_upload(int $message_id, int $thread_id, int $user_id, array $file) {
+        if ($message_id < 1 || $thread_id < 1 || $user_id < 1) return new WP_Error('hccs_outbound_attachment_context', __('Invalid outbound attachment context.', 'helpcenter-communication-suite'));
+        if (!isset($file['error'],$file['tmp_name'],$file['name'],$file['size']) || (int)$file['error'] !== UPLOAD_ERR_OK) return new WP_Error('hccs_outbound_attachment_upload', __('The attachment upload did not complete successfully.', 'helpcenter-communication-suite'));
+        $size = (int)$file['size'];
+        if ($size < 1 || $size > 10 * MB_IN_BYTES) return new WP_Error('hccs_outbound_attachment_size', __('Customer reply attachments must be 10 MB or smaller.', 'helpcenter-communication-suite'));
+        if (!defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') || strlen((string)HCCS_ATTACHMENT_ENCRYPTION_KEY) < 32 || !function_exists('openssl_encrypt')) return new WP_Error('hccs_outbound_attachment_crypto', __('Private attachment encryption is not configured.', 'helpcenter-communication-suite'));
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $context = $wpdb->get_row($wpdb->prepare(
+            "SELECT m.message_id FROM {$p}messages m
+             INNER JOIN {$p}threads t ON t.thread_id=m.thread_id
+             WHERE m.message_id=%d AND m.thread_id=%d AND m.direction='outbound' AND m.visibility='customer' AND t.assigned_user_id=%d",
+            $message_id,$thread_id,$user_id
+        ));
+        if (!$context) return new WP_Error('hccs_outbound_attachment_forbidden', __('You cannot attach files to this customer reply.', 'helpcenter-communication-suite'), array('status'=>403));
+        $tmp = (string)$file['tmp_name'];
+        if (!is_uploaded_file($tmp) || !is_readable($tmp)) return new WP_Error('hccs_outbound_attachment_upload', __('The uploaded file could not be verified.', 'helpcenter-communication-suite'));
+        $allowed = array(
+            'pdf'=>array('application/pdf'),
+            'jpg'=>array('image/jpeg'),'jpeg'=>array('image/jpeg'),
+            'png'=>array('image/png'),'gif'=>array('image/gif'),'webp'=>array('image/webp'),
+            'txt'=>array('text/plain'),'csv'=>array('text/csv','text/plain'),
+            'doc'=>array('application/msword'),
+            'docx'=>array('application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/zip'),
+            'xls'=>array('application/vnd.ms-excel'),
+            'xlsx'=>array('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/zip')
+        );
+        $finfo = function_exists('finfo_open') ? finfo_open(FILEINFO_MIME_TYPE) : false;
+        $mime = $finfo ? (string)finfo_file($finfo,$tmp) : '';
+        if ($finfo) finfo_close($finfo);
+        $extension = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
+        if (!isset($allowed[$extension]) || !in_array($mime,$allowed[$extension],true)) return new WP_Error('hccs_outbound_attachment_type', __('This file type is not allowed for customer replies.', 'helpcenter-communication-suite'));
+        if ($extension === 'csv') $mime = 'text/csv';
+        if ($extension === 'docx') $mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        if ($extension === 'xlsx') $mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        $bytes = file_get_contents($tmp);
+        if (!is_string($bytes) || strlen($bytes) !== $size) return new WP_Error('hccs_outbound_attachment_read', __('The uploaded file could not be read completely.', 'helpcenter-communication-suite'));
+        $upload = wp_upload_dir();
+        if (!empty($upload['error'])) return new WP_Error('hccs_outbound_attachment_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'));
+        $base = trailingslashit($upload['basedir']) . 'hccs-private';
+        if (!wp_mkdir_p($base)) return new WP_Error('hccs_outbound_attachment_storage', __('Private attachment storage could not be created.', 'helpcenter-communication-suite'));
+        if (!file_exists(trailingslashit($base).'index.php')) file_put_contents(trailingslashit($base).'index.php', "<?php\\n// Private encrypted HelpCenter attachment storage.\\n");
+        if (!file_exists(trailingslashit($base).'.htaccess')) file_put_contents(trailingslashit($base).'.htaccess', "Deny from all\\nRequire all denied\\n");
+        $id = bin2hex(random_bytes(16));
+        $nonce = random_bytes(12);
+        $tag = '';
+        $cipher = openssl_encrypt($bytes,'aes-256-gcm',hash('sha256',HCCS_ATTACHMENT_ENCRYPTION_KEY,true),OPENSSL_RAW_DATA,$nonce,$tag);
+        if (!is_string($cipher) || strlen($tag)!==16) return new WP_Error('hccs_outbound_attachment_encrypt', __('The attachment could not be encrypted.', 'helpcenter-communication-suite'));
+        $path = trailingslashit($base).$id.'.enc';
+        if (file_put_contents($path,'HCCS1'.$nonce.$tag.$cipher,LOCK_EX) === false) return new WP_Error('hccs_outbound_attachment_storage', __('The encrypted attachment could not be saved.', 'helpcenter-communication-suite'));
+        @chmod($path,0600);
+        $filename = sanitize_file_name((string)$file['name']);
+        if ($filename === '') $filename = 'attachment.bin';
+        $ok = $wpdb->insert($p.'attachments',array(
+            'message_id'=>$message_id,'object_key'=>'local:enc1:'.$id.'.enc',
+            'file_name'=>$filename,'mime_type'=>$mime,'file_size'=>$size,
+            'scan_status'=>'pending','created_at'=>current_time('mysql',true)
+        ),array('%d','%s','%s','%s','%d','%s'));
+        if (!$ok) { @unlink($path); return new WP_Error('hccs_outbound_attachment_save', __('Attachment metadata could not be saved.', 'helpcenter-communication-suite')); }
+        $attachment_id = (int)$wpdb->insert_id;
+        do_action('hccs_attachment_received',$attachment_id,$thread_id,$message_id);
+        return array('attachment_id'=>$attachment_id,'file_name'=>$filename,'mime_type'=>$mime,'file_size'=>$size,'scan_status'=>'pending');
+    }
+
+    public static function delete_outbound_uploads_for_message(int $message_id): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_attachments';
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT attachment_id,object_key FROM {$table} WHERE message_id=%d", $message_id), ARRAY_A);
+        foreach ($rows as $row) {
+            if (preg_match('/^local:enc1:([a-zA-Z0-9]{32})\\.enc$/', (string)$row['object_key'], $match)) {
+                $upload = wp_upload_dir();
+                $base = empty($upload['error']) ? realpath(trailingslashit($upload['basedir']).'hccs-private') : false;
+                $path = $base ? realpath($base.DIRECTORY_SEPARATOR.$match[1].'.enc') : false;
+                if ($base && $path && strpos($path,$base.DIRECTORY_SEPARATOR)===0) @unlink($path);
+            }
+        }
+        $wpdb->delete($table,array('message_id'=>$message_id),array('%d'));
+    }
+
     public static function read_for_scanner(int $attachment_id) {
         $attachment = self::get_record($attachment_id);
         if (!$attachment) return new WP_Error('hccs_attachment_missing', __('Attachment not found.', 'helpcenter-communication-suite'));
