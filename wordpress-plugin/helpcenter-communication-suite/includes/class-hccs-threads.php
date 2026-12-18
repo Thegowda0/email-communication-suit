@@ -164,7 +164,7 @@ final class HCCS_Threads {
 
         $message_id = (int) $wpdb->insert_id;
         if ($has_file) {
-            $attachment = HCCS_Attachments::store_outbound_upload($message_id, $thread_id, $user_id, $file);
+            $attachment = HCCS_Attachments::store_outbound_upload($message_id, $thread_id, $user_id, $file, $is_supervisor);
             if (is_wp_error($attachment)) {
                 $wpdb->query('ROLLBACK');
                 return $attachment;
