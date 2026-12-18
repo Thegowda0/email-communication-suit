@@ -80,6 +80,51 @@ final class HCCS_REST {
                 return is_user_logged_in() && HCCS_Authorization::can_access_agent_workspace();
             },
         ));
+        register_rest_route('hccs/v1', '/admin/teams', array(
+            array(
+                'methods' => WP_REST_Server::READABLE,
+                'callback' => array(__CLASS__, 'admin_teams'),
+                'permission_callback' => array(__CLASS__, 'admin_permission'),
+            ),
+            array(
+                'methods' => WP_REST_Server::CREATABLE,
+                'callback' => array(__CLASS__, 'admin_create_team'),
+                'permission_callback' => array(__CLASS__, 'admin_permission'),
+                'args' => array('team_name' => array('type' => 'string', 'required' => true, 'minLength' => 1, 'maxLength' => 100)),
+            ),
+        ));
+        register_rest_route('hccs/v1', '/admin/teams/(?P<team_id>\\d+)/members', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'admin_save_team_member'),
+            'permission_callback' => array(__CLASS__, 'admin_permission'),
+            'args' => array(
+                'team_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+                'user_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+                'is_manager' => array('type' => 'boolean', 'default' => false),
+                'is_eligible' => array('type' => 'boolean', 'default' => true),
+                'max_open_threads' => array('type' => 'integer', 'minimum' => 0, 'maximum' => 10000, 'default' => 0),
+            ),
+        ));
+        register_rest_route('hccs/v1', '/admin/teams/(?P<team_id>\\d+)/members/(?P<user_id>\\d+)', array(
+            'methods' => WP_REST_Server::DELETABLE,
+            'callback' => array(__CLASS__, 'admin_remove_team_member'),
+            'permission_callback' => array(__CLASS__, 'admin_permission'),
+        ));
+        register_rest_route('hccs/v1', '/admin/agents', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'admin_agents'),
+            'permission_callback' => array(__CLASS__, 'admin_permission'),
+        ));
+        register_rest_route('hccs/v1', '/admin/agents/(?P<user_id>\\d+)/presence', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'admin_save_agent_presence'),
+            'permission_callback' => array(__CLASS__, 'admin_permission'),
+            'args' => array(
+                'user_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+                'availability_status' => array('type' => 'string', 'enum' => array('available', 'away', 'unavailable'), 'required' => true),
+                'max_open_threads' => array('type' => 'integer', 'minimum' => 1, 'maximum' => 500, 'default' => 10),
+            ),
+        ));
         register_rest_route('hccs/v1', '/health', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'health'),
@@ -191,6 +236,61 @@ final class HCCS_REST {
         $user_id = get_current_user_id();
         $ok = HCCS_Teams::touch_agent_presence($user_id);
         return new WP_REST_Response(array('online'=>$ok,'server_time'=>current_time('mysql',true)), $ok ? 200 : 500);
+    }
+
+    public static function admin_permission(): bool {
+        return is_user_logged_in() && HCCS_Authorization::can_manage_suite();
+    }
+
+    public static function admin_teams(): WP_REST_Response {
+        return new WP_REST_Response(array('items' => HCCS_Teams::all()), 200);
+    }
+
+    public static function admin_create_team(WP_REST_Request $request) {
+        $params = $request->get_json_params();
+        $result = HCCS_Teams::create(is_array($params) ? $params : array());
+        if (is_wp_error($result)) return new WP_Error($result->get_error_code(), $result->get_error_message(), array('status' => 400));
+        return new WP_REST_Response(array('team_id' => (int) $result), 201);
+    }
+
+    public static function admin_save_team_member(WP_REST_Request $request) {
+        $team_id = absint($request->get_param('team_id'));
+        $params = $request->get_json_params();
+        if (!is_array($params)) $params = array();
+        $result = HCCS_Teams::save_member(
+            $team_id,
+            absint($params['user_id'] ?? $request->get_param('user_id')),
+            !empty($params['is_manager']),
+            !array_key_exists('is_eligible', $params) || !empty($params['is_eligible']),
+            absint($params['max_open_threads'] ?? 0)
+        );
+        if (is_wp_error($result)) return new WP_Error($result->get_error_code(), $result->get_error_message(), array('status' => 400));
+        return new WP_REST_Response(array('saved' => true, 'members' => HCCS_Teams::members($team_id)), 200);
+    }
+
+    public static function admin_remove_team_member(WP_REST_Request $request) {
+        $team_id = absint($request->get_param('team_id'));
+        $user_id = absint($request->get_param('user_id'));
+        if (!HCCS_Teams::remove_member($team_id, $user_id)) {
+            return new WP_Error('hccs_member_not_found', __('The team member was not found.', 'helpcenter-communication-suite'), array('status' => 404));
+        }
+        return new WP_REST_Response(array('removed' => true), 200);
+    }
+
+    public static function admin_agents(): WP_REST_Response {
+        return new WP_REST_Response(array('items' => HCCS_Teams::agent_presence()), 200);
+    }
+
+    public static function admin_save_agent_presence(WP_REST_Request $request) {
+        $params = $request->get_json_params();
+        if (!is_array($params)) $params = array();
+        $result = HCCS_Teams::set_agent_presence(
+            absint($request->get_param('user_id')),
+            sanitize_key((string) ($params['availability_status'] ?? $request->get_param('availability_status'))),
+            absint($params['max_open_threads'] ?? $request->get_param('max_open_threads'))
+        );
+        if (is_wp_error($result)) return new WP_Error($result->get_error_code(), $result->get_error_message(), array('status' => 400));
+        return new WP_REST_Response(array('saved' => true), 200);
     }
 
     public static function health(): WP_REST_Response {
