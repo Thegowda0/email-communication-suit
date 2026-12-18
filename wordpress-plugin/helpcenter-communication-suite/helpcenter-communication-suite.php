@@ -39,6 +39,14 @@ register_activation_hook(__FILE__, static function (): void {
 });
 register_deactivation_hook(__FILE__, array('HCCS_Installer', 'deactivate'));
 
+add_filter('cron_schedules', static function (array $schedules): array {
+    $schedules['hccs_five_minutes'] = array(
+        'interval' => 300,
+        'display' => __('Every five minutes (Communication Suite)', 'helpcenter-communication-suite'),
+    );
+    return $schedules;
+});
+
 add_action('plugins_loaded', static function (): void {
     HCCS_Installer::maybe_upgrade();
     HCCS_REST::init();
@@ -56,4 +64,10 @@ add_action('plugins_loaded', static function (): void {
     HCCS_Retention_Admin::init();
     HCCS_Health_Admin::init();
     HCCS_Inbound_Log_Admin::init();
+    if (!wp_next_scheduled('hccs_retry_unassigned_threads')) {
+        wp_schedule_event(time() + 300, 'hccs_five_minutes', 'hccs_retry_unassigned_threads');
+    }
+    add_action('hccs_retry_unassigned_threads', static function (): void {
+        HCCS_Teams::retry_unassigned_threads(50);
+    });
 });
