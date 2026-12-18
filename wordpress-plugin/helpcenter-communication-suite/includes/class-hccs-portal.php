@@ -53,7 +53,7 @@ final class HCCS_Portal {
         }
         if (!HCCS_Authorization::can_manage_suite()) {
             if (HCCS_Authorization::can_access_agent_workspace()) {
-                wp_safe_redirect(home_url('/communication/agent/'));
+                wp_safe_redirect(home_url('/workspace/'));
                 exit;
             }
         }
@@ -68,8 +68,8 @@ final class HCCS_Portal {
 
     public static function login_redirect(string $redirect_to, string $requested, $user): string {
         if ($user instanceof WP_User) {
-            if (HCCS_Authorization::can_manage_suite($user)) return home_url('/communication/admin/');
-            if (HCCS_Authorization::can_access_agent_workspace($user)) return home_url('/communication/agent/');
+            if (HCCS_Authorization::can_manage_suite($user)) return home_url('/control/');
+            if (HCCS_Authorization::can_access_agent_workspace($user)) return home_url('/workspace/');
         }
         return $redirect_to;
     }
@@ -85,7 +85,7 @@ final class HCCS_Portal {
 
         $area = $route === 'admin' ? 'admin' : 'agent';
         $authorized = $area === 'admin' ? HCCS_Authorization::can_manage_suite() : HCCS_Authorization::can_access_agent_workspace();
-        $login = home_url('/communication/' . $area . '/login/');
+        $login = home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/login/');
         if (!is_user_logged_in()) {
             wp_safe_redirect($login);
             exit;
@@ -102,7 +102,7 @@ final class HCCS_Portal {
         $title = $area === 'admin' ? __('Administrator sign in', 'helpcenter-communication-suite') : __('Agent sign in', 'helpcenter-communication-suite');
         $error = '';
         if (is_user_logged_in() && $authorized) {
-            wp_safe_redirect(home_url('/communication/' . $area . '/'));
+            wp_safe_redirect(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/'));
             exit;
         }
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_login_nonce']) && wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_login_nonce'])), 'hccs_' . $area . '_login')) {
@@ -118,7 +118,7 @@ final class HCCS_Portal {
                 wp_logout();
                 $error = __('This account is not authorized for this sign-in area.', 'helpcenter-communication-suite');
             } else {
-                wp_safe_redirect(home_url('/communication/' . $area . '/'));
+                wp_safe_redirect(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/'));
                 exit;
             }
         }
@@ -212,7 +212,7 @@ final class HCCS_Portal {
 
         self::html_start(__('Communication Suite administration', 'helpcenter-communication-suite'));
         self::portal_header('admin');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/communication/admin/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/communication/admin/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/communication/admin/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a></nav>';
         if ($notice !== '') echo '<div class="hccs-notice ' . esc_attr($notice_type) . '">' . esc_html($notice) . '</div>';
 
         if ($view === 'inboxes') {
@@ -227,7 +227,7 @@ final class HCCS_Portal {
             $thread_count = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$thread_table}");
             echo '<h1>' . esc_html__('Administration overview', 'helpcenter-communication-suite') . '</h1><p class="hccs-muted">' . esc_html__('Manage company inboxes and the email operations workspace separately from the main website administration.', 'helpcenter-communication-suite') . '</p>';
             echo '<div class="hccs-stats"><section class="hccs-panel"><small>' . esc_html__('Registered inboxes', 'helpcenter-communication-suite') . '</small><strong>' . esc_html((string) $inbox_count) . '</strong></section><section class="hccs-panel"><small>' . esc_html__('Email threads', 'helpcenter-communication-suite') . '</small><strong>' . esc_html((string) $thread_count) . '</strong></section></div>';
-            echo '<section class="hccs-panel"><h2>' . esc_html__('Inbox administration', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('Register the receiving company addresses here. This action does not alter DNS or MX records.', 'helpcenter-communication-suite') . '</p><a class="hccs-button" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/communication/admin/'))) . '">' . esc_html__('Manage email inboxes', 'helpcenter-communication-suite') . '</a></section>';
+            echo '<section class="hccs-panel"><h2>' . esc_html__('Inbox administration', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('Register the receiving company addresses here. This action does not alter DNS or MX records.', 'helpcenter-communication-suite') . '</p><a class="hccs-button" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Manage email inboxes', 'helpcenter-communication-suite') . '</a></section>';
         }
         echo '</main>';
         self::html_end();
@@ -360,7 +360,7 @@ final class HCCS_Portal {
                 );
                 if (is_wp_error($saved)) $presence_error = $saved->get_error_message();
                 else {
-                    wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'presence' => 'saved'), home_url('/communication/agent/')));
+                    wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'presence' => 'saved'), home_url('/workspace/')));
                     exit;
                 }
             }
@@ -390,7 +390,7 @@ final class HCCS_Portal {
                     if (is_wp_error($result)) {
                         $thread_error = $result->get_error_message();
                     } else {
-                        wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'reply' => 'queued'), home_url('/communication/agent/')));
+                        wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'reply' => 'queued'), home_url('/workspace/')));
                         exit;
                     }
                 }
@@ -399,7 +399,7 @@ final class HCCS_Portal {
 
         self::html_start(__('Agent workspace', 'helpcenter-communication-suite'));
         self::portal_header('agent');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($tab === 'assigned' ? 'active' : '') . '" href="' . esc_url(home_url('/communication/agent/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a class="' . ($tab === 'closed' ? 'active' : '') . '" href="' . esc_url(add_query_arg('tab', 'closed', home_url('/communication/agent/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab', 'internal', home_url('/communication/agent/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($tab === 'assigned' ? 'active' : '') . '" href="' . esc_url(home_url('/workspace/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a class="' . ($tab === 'closed' ? 'active' : '') . '" href="' . esc_url(add_query_arg('tab', 'closed', home_url('/workspace/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab', 'internal', home_url('/workspace/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
         if (isset($_GET['presence']) && sanitize_key(wp_unslash($_GET['presence'])) === 'saved') echo '<div class="hccs-notice">' . esc_html__('Your email availability has been updated.', 'helpcenter-communication-suite') . '</div>';
         if ($presence_error !== '') echo '<div class="hccs-notice error">' . esc_html($presence_error) . '</div>';
         echo '<section class="hccs-panel hccs-presence-panel"><form method="post" class="hccs-form"><input type="hidden" name="hccs_agent_presence" value="1">';
@@ -410,7 +410,7 @@ final class HCCS_Portal {
         if (!$rows) echo '<p class="hccs-muted">' . esc_html__('No conversations are currently listed in this view.', 'helpcenter-communication-suite') . '</p>';
         foreach ($rows as $row) {
             $id = absint($row['thread_id']);
-            $url = add_query_arg(array('tab' => $tab, 'thread' => $id), home_url('/communication/agent/'));
+            $url = add_query_arg(array('tab' => $tab, 'thread' => $id), home_url('/workspace/'));
             $customer = $row['customer_name'] ?: $row['customer_email'];
             echo '<a class="hccs-thread-row" href="' . esc_url($url) . '"><strong>' . esc_html($customer) . '</strong><span>' . esc_html($row['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</span><small>#' . esc_html((string) $id) . ' · ' . esc_html($row['priority']) . ' · ' . esc_html($row['status']) . '</small></a>';
         }
@@ -418,7 +418,7 @@ final class HCCS_Portal {
         if ($thread_error !== '') {
             echo '<div class="hccs-notice error">' . esc_html($thread_error) . '</div>';
         } elseif ($thread) {
-            echo '<a class="hccs-back" href="' . esc_url($tab === 'closed' ? add_query_arg('tab', 'closed', home_url('/communication/agent/')) : home_url('/communication/agent/')) . '">← ' . esc_html__('Back to conversations', 'helpcenter-communication-suite') . '</a><h2>' . esc_html($thread['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</h2><p class="hccs-muted">' . esc_html($thread['customer_name'] ?: $thread['customer_email']) . ' · #' . esc_html((string) $thread_id) . ' · ' . esc_html($thread['inbox_email']) . '</p><div class="hccs-message-list">';
+            echo '<a class="hccs-back" href="' . esc_url($tab === 'closed' ? add_query_arg('tab', 'closed', home_url('/workspace/')) : home_url('/workspace/')) . '">← ' . esc_html__('Back to conversations', 'helpcenter-communication-suite') . '</a><h2>' . esc_html($thread['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</h2><p class="hccs-muted">' . esc_html($thread['customer_name'] ?: $thread['customer_email']) . ' · #' . esc_html((string) $thread_id) . ' · ' . esc_html($thread['inbox_email']) . '</p><div class="hccs-message-list">';
             foreach ($thread_messages as $message) {
                 echo '<article class="hccs-message"><small>' . esc_html($message['sender_email']) . ' · ' . esc_html($message['created_at']) . '</small><div>' . nl2br(esc_html($message['text_body'] ?? '')) . '</div>';
                 if (!empty($message['attachments'])) {
@@ -469,14 +469,14 @@ final class HCCS_Portal {
                     $result = HCCS_Internal_Messaging::send($conversation_id, $user_id, (string) wp_unslash($_POST['message_body'] ?? ''), isset($_FILES['internal_attachment']) ? $_FILES['internal_attachment'] : array());
                     if (is_wp_error($result)) $error = $result->get_error_message();
                     else {
-                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>$conversation_id,'sent'=>'1'), home_url('/communication/agent/')));
+                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>$conversation_id,'sent'=>'1'), home_url('/workspace/')));
                         exit;
                     }
                 } elseif ($action === 'direct') {
                     $result = HCCS_Internal_Messaging::create_direct($user_id, absint($_POST['other_user_id'] ?? 0));
                     if (is_wp_error($result)) $error = $result->get_error_message();
                     else {
-                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>(int)$result), home_url('/communication/agent/')));
+                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>(int)$result), home_url('/workspace/')));
                         exit;
                     }
                 } elseif ($action === 'group') {
@@ -484,19 +484,19 @@ final class HCCS_Portal {
                     $result = HCCS_Internal_Messaging::create_group($user_id, sanitize_text_field(wp_unslash($_POST['group_title'] ?? '')), $ids);
                     if (is_wp_error($result)) $error = $result->get_error_message();
                     else {
-                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>(int)$result), home_url('/communication/agent/')));
+                        wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>(int)$result), home_url('/workspace/')));
                         exit;
                     }
                 } elseif ($action === 'group_add') {
                     $conversation_id = absint($_POST['conversation_id'] ?? 0);
                     $result = HCCS_Internal_Messaging::add_group_participant($conversation_id, absint($_POST['member_user_id'] ?? 0));
                     if (is_wp_error($result)) $error = $result->get_error_message();
-                    else { wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>$conversation_id,'members_updated'=>'1'), home_url('/communication/agent/'))); exit; }
+                    else { wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>$conversation_id,'members_updated'=>'1'), home_url('/workspace/'))); exit; }
                 } elseif ($action === 'group_remove') {
                     $conversation_id = absint($_POST['conversation_id'] ?? 0);
                     $result = HCCS_Internal_Messaging::remove_group_participant($conversation_id, absint($_POST['member_user_id'] ?? 0));
                     if (is_wp_error($result)) $error = $result->get_error_message();
-                    else { wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>$conversation_id,'members_updated'=>'1'), home_url('/communication/agent/'))); exit; }
+                    else { wp_safe_redirect(add_query_arg(array('tab'=>'internal','conversation'=>$conversation_id,'members_updated'=>'1'), home_url('/workspace/'))); exit; }
                 } else {
                     $error = __('Unknown internal chat action.', 'helpcenter-communication-suite');
                 }
@@ -517,7 +517,7 @@ final class HCCS_Portal {
         $notifications = HCCS_Internal_Messaging::notifications_for_user($user_id, 12);
         self::html_start(__('Internal team chat', 'helpcenter-communication-suite'));
         self::portal_header('agent');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a href="' . esc_url(home_url('/communication/agent/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab','closed',home_url('/communication/agent/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a class="active" href="' . esc_url(add_query_arg('tab','internal',home_url('/communication/agent/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a href="' . esc_url(home_url('/workspace/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab','closed',home_url('/workspace/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a class="active" href="' . esc_url(add_query_arg('tab','internal',home_url('/workspace/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
         if ($error !== '') echo '<div class="hccs-notice error">' . esc_html($error) . '</div>';
         if (isset($_GET['sent'])) echo '<div class="hccs-notice">' . esc_html__('Internal message sent.', 'helpcenter-communication-suite') . '</div>';
         if (isset($_GET['members_updated'])) echo '<div class="hccs-notice">' . esc_html__('Group membership updated.', 'helpcenter-communication-suite') . '</div>';
@@ -527,7 +527,7 @@ final class HCCS_Portal {
         foreach ($notifications as $notification) {
             $target_id = (int)$notification['conversation_id'];
             $label = $notification['conversation_type'] === 'group' ? $notification['title'] : self::direct_conversation_title($target_id, $user_id);
-            $target_url = add_query_arg(array('tab'=>'internal','conversation'=>$target_id), home_url('/communication/agent/'));
+            $target_url = add_query_arg(array('tab'=>'internal','conversation'=>$target_id), home_url('/workspace/'));
             $preview = wp_trim_words((string)$notification['message_body'], 14);
             echo '<li><a href="' . esc_url($target_url) . '"><strong>' . esc_html($label) . '</strong><span>' . esc_html($notification['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ': ' . esc_html($preview) . '</span><small>' . esc_html($notification['created_at']) . '</small></a></li>';
         }
@@ -541,7 +541,7 @@ final class HCCS_Portal {
         foreach ($conversations as $conversation) {
             $id = (int) $conversation['conversation_id'];
             $label = $conversation['conversation_type'] === 'group' ? $conversation['title'] : self::direct_conversation_title($id, $user_id);
-            $url = add_query_arg(array('tab'=>'internal','conversation'=>$id), home_url('/communication/agent/'));
+            $url = add_query_arg(array('tab'=>'internal','conversation'=>$id), home_url('/workspace/'));
             $unread = (int) ($conversation['unread_count'] ?? 0);
             echo '<a class="hccs-internal-row ' . ($id === $conversation_id ? 'active' : '') . '" href="' . esc_url($url) . '"><strong>' . esc_html($label) . ($unread ? ' <em class="hccs-unread">' . esc_html((string)$unread) . '</em>' : '') . '</strong><span>' . esc_html(wp_trim_words((string) $conversation['last_message'], 12)) . '</span><small>' . esc_html($conversation['last_message_at'] ?: $conversation['updated_at']) . '</small></a>';
         }
@@ -658,9 +658,9 @@ HCCSNOTICES;
         $title = $area === 'admin' ? __('Administration', 'helpcenter-communication-suite') : __('Agent workspace', 'helpcenter-communication-suite');
         echo '<header class="hccs-top"><strong>' . esc_html__('Communication Suite', 'helpcenter-communication-suite') . '</strong><span>' . esc_html($title) . ' · ' . esc_html(wp_get_current_user()->display_name) . '</span>';
         if ($area === 'agent') {
-            echo '<span id="hccs-live-presence" class="hccs-live-presence" aria-live="polite"><i></i>' . esc_html__('Connecting…', 'helpcenter-communication-suite') . '</span><a class="hccs-header-alerts" href="' . esc_url(add_query_arg('tab','internal',home_url('/communication/agent/'))) . '">' . esc_html__('Internal alerts', 'helpcenter-communication-suite') . ' <b id="hccs-header-unread">0</b></a><button type="button" id="hccs-header-enable-alerts" class="hccs-link-button">' . esc_html__('Enable desktop alerts', 'helpcenter-communication-suite') . '</button>';
+            echo '<span id="hccs-live-presence" class="hccs-live-presence" aria-live="polite"><i></i>' . esc_html__('Connecting…', 'helpcenter-communication-suite') . '</span><a class="hccs-header-alerts" href="' . esc_url(add_query_arg('tab','internal',home_url('/workspace/'))) . '">' . esc_html__('Internal alerts', 'helpcenter-communication-suite') . ' <b id="hccs-header-unread">0</b></a><button type="button" id="hccs-header-enable-alerts" class="hccs-link-button">' . esc_html__('Enable desktop alerts', 'helpcenter-communication-suite') . '</button>';
         }
-        echo '<a href="' . esc_url(wp_logout_url(home_url('/communication/' . $area . '/login/'))) . '">' . esc_html__('Sign out', 'helpcenter-communication-suite') . '</a></header>';
+        echo '<a href="' . esc_url(wp_logout_url(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/login/'))) . '">' . esc_html__('Sign out', 'helpcenter-communication-suite') . '</a></header>';
         if ($area === 'agent') {
             $config = array('presenceEndpoint'=>rest_url('hccs/v1/agent/presence-heartbeat'),'updatesEndpoint'=>rest_url('hccs/v1/agent/internal-updates'),'preferencesEndpoint'=>rest_url('hccs/v1/agent/notification-preferences'),'nonce'=>wp_create_nonce('wp_rest'));
             echo '<script type="application/json" id="hccs-presence-config">' . wp_json_encode($config) . '</script>';
