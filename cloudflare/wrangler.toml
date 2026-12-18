@@ -13,8 +13,26 @@ enabled = true
 enabled = true
 head_sampling_rate = 1
 
-# Bindings are intentionally configured per environment. Provision resources
-# before replacing the staging placeholders or deploying.
+[triggers]
+crons = ["* * * * *"]
+
+[[queues.producers]]
+binding = "OUTBOUND_QUEUE"
+queue = "hccs-email-outbound-dev"
+
+[[queues.consumers]]
+queue = "hccs-email-outbound-dev"
+max_batch_size = 1
+max_batch_timeout = 0
+max_retries = 5
+dead_letter_queue = "hccs-email-outbound-dlq-dev"
+
+[[r2_buckets]]
+binding = "RAW_EMAILS"
+bucket_name = "hccs-raw-email-dev"
+
+# Dedicated staging resources. Wrangler creates queue/DLQ resources on deploy;
+# D1 and R2 names/IDs must be provisioned and verified before deployment.
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "hccs-communication-staging"
@@ -25,6 +43,20 @@ migrations_dir = "migrations"
 binding = "RAW_EMAILS"
 bucket_name = "hccs-raw-email-staging"
 preview_bucket_name = "hccs-raw-email-staging-preview"
+
+[[env.staging.queues.producers]]
+binding = "OUTBOUND_QUEUE"
+queue = "hccs-email-outbound-staging"
+
+[[env.staging.queues.consumers]]
+queue = "hccs-email-outbound-staging"
+max_batch_size = 1
+max_batch_timeout = 0
+max_retries = 5
+dead_letter_queue = "hccs-email-outbound-staging-dlq"
+
+[env.staging.triggers]
+crons = ["* * * * *"]
 
 [env.staging.vars]
 APP_ENV = "staging"
