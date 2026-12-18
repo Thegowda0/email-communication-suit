@@ -1,6 +1,5 @@
 import { json } from "./security";
 import { handleCloudflareEmail } from "./email-ingress";
-import { consumeOutbound, dispatchPendingOutbound } from "./outbound";
 import { addSenderDomain, refreshSenderDomain, requestSingleSenderVerification, refreshSingleSenderVerification } from "./sender-verification";
 import type { Env, OutboundQueueMessage } from "./types";
 
@@ -82,11 +81,4 @@ export default {
     return json({ error: "not_found" }, 404);
   },
 
-  async queue(batch: MessageBatch<OutboundQueueMessage>, env: Env): Promise<void> {
-    await consumeOutbound(batch, env);
-  },
-
-  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    await dispatchPendingOutbound(env);
-  },
 };
