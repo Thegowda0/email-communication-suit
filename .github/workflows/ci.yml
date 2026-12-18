@@ -9,16 +9,38 @@ on:
 jobs:
   wordpress-plugin:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wordpress_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
+          tools: phpunit:9.6
       - name: Lint plugin PHP files
         run: find wordpress-plugin/helpcenter-communication-suite -name "*.php" -print0 | xargs -0 -n1 php -l
       - name: Run retention policy smoke tests
         run: php wordpress-plugin/helpcenter-communication-suite/tests/retention-policy-smoke.php
+      - name: Install WordPress test suite
+        run: |
+          curl -sSL https://raw.githubusercontent.com/wp-cli/scaffold-command/master/templates/tests/install-wp-tests.sh -o /tmp/install-wp-tests.sh
+          bash /tmp/install-wp-tests.sh wordpress_test root root 127.0.0.1:3306 latest
+      - name: Run WordPress database integration tests
+        env:
+          WP_TESTS_DIR: /tmp/wordpress-tests-lib
+        run: phpunit -c wordpress-plugin/helpcenter-communication-suite/phpunit.xml.dist
 
   cloudflare:
     runs-on: ubuntu-latest
