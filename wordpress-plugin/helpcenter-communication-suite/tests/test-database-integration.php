@@ -437,6 +437,99 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_delayed_processed_webhook_does_not_downgrade_delivery_state(): void {
+        global $wpdb;
+        $now = current_time('mysql', true);
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => 'webhook-' . strtolower(wp_generate_password(10, false, false)) . '@example.net',
+            'display_name' => 'Webhook precedence test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+            'customer_email' => 'customer@example.org',
+            'customer_name' => 'Webhook test',
+            'subject' => 'Delivery precedence',
+            'inbox_id' => $inbox_id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'last_message_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $thread_id = (int) $wpdb->insert_id;
+        $wpdb->insert($wpdb->prefix . 'hccs_messages', array(
+            'thread_id' => $thread_id,
+            'provider_email_id' => 'smtp2go-test-' . wp_generate_uuid4(),
+            'sender_email' => 'support@example.net',
+            'recipient_email' => 'customer@example.org',
+            'subject' => 'Delivery precedence',
+            'text_body' => 'Test message',
+            'direction' => 'outbound',
+            'visibility' => 'customer',
+            'delivery_status' => 'sent',
+            'provider_delivery_status' => 'unknown',
+            'created_at' => $now,
+        ));
+        $message_id = (int) $wpdb->insert_id;
+        $provider_email_id = (string) $wpdb->get_var($wpdb->prepare(
+            "SELECT provider_email_id FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+            $message_id
+        ));
+        try {
+            $processed = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $processed->set_body(wp_json_encode(array(
+                'event' => 'processed',
+                'id' => 'evt-processed-' . wp_generate_uuid4(),
+                'email_id' => $provider_email_id,
+                'rcpt' => 'customer@example.org',
+                'message' => 'Processed event',
+            )));
+            $response = HCCS_Delivery_Webhook::receive($processed);
+            $this->assertSame(200, $response->get_status());
+            $state = $wpdb->get_row($wpdb->prepare(
+                "SELECT delivery_status,provider_delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ), ARRAY_A);
+            $this->assertSame('sent', $state['delivery_status']);
+            $this->assertSame('unknown', $state['provider_delivery_status']);
+
+            $delivered = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $delivered->set_body(wp_json_encode(array(
+                'event' => 'delivered',
+                'id' => 'evt-delivered-' . wp_generate_uuid4(),
+                'email_id' => $provider_email_id,
+                'rcpt' => 'customer@example.org',
+                'message' => 'Delivered event',
+            )));
+            HCCS_Delivery_Webhook::receive($delivered);
+
+            $late_processed = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $late_processed->set_body(wp_json_encode(array(
+                'event' => 'processed',
+                'id' => 'evt-late-processed-' . wp_generate_uuid4(),
+                'email_id' => $provider_email_id,
+                'rcpt' => 'customer@example.org',
+                'message' => 'Delayed processed event',
+            )));
+            HCCS_Delivery_Webhook::receive($late_processed);
+            $final = $wpdb->get_row($wpdb->prepare(
+                "SELECT delivery_status,provider_delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ), ARRAY_A);
+            $this->assertSame('delivered', $final['delivery_status']);
+            $this->assertSame('delivered', $final['provider_delivery_status']);
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_delivery_events', array('message_id' => $message_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+        }
+    }
+
     public function test_assignment_returns_no_route_for_unrouted_thread(): void {
         global $wpdb;
         $now = current_time('mysql', true);
