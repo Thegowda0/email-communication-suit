@@ -54,6 +54,9 @@ add_action('plugins_loaded', static function (): void {
     add_action('hccs_reconcile_delivery_events', static function (): void {
         HCCS_Delivery_Webhook::reconcile_unmatched(100);
     });
+    if (!wp_next_scheduled('hccs_reconcile_delivery_events')) {
+        wp_schedule_event(time() + 300, 'hccs_five_minutes', 'hccs_reconcile_delivery_events');
+    }
     HCCS_Outbound::init();
     HCCS_Scanner::init();
     add_action('rest_api_init', array('HCCS_Inbound', 'register_routes'));
