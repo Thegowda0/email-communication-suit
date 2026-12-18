@@ -1,4 +1,4 @@
-import { json, safeEqual } from "./security";
+import { json } from "./security";
 import { getAgentThread, listAgentThreads } from "./agent-threads";
 import { handleCloudflareEmail } from "./email-ingress";
 import { consumeOutbound, createReply, dispatchPendingOutbound } from "./outbound";
