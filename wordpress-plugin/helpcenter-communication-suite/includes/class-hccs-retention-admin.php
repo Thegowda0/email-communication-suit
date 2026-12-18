@@ -100,8 +100,13 @@ final class HCCS_Retention_Admin {
         // The cleanup and its audit evidence must commit together. HCCS_Inboxes
         // writes to the same WordPress database connection.
         $audit_row = $wpdb->get_row($wpdb->prepare(
-            "SELECT audit_id, event_type FROM {$wpdb->prefix}hccs_audit WHERE audit_id > %d ORDER BY audit_id DESC LIMIT 1",
-            $before_audit_id
+            "SELECT audit_id, event_type FROM {$wpdb->prefix}hccs_audit
+             WHERE audit_id > %d AND event_type = %s AND object_type = %s AND object_id = 0 AND details_json = %s
+             ORDER BY audit_id DESC LIMIT 1",
+            $before_audit_id,
+            'retention.inbound_events_cleaned',
+            'inbound_events',
+            wp_json_encode($details)
         ), ARRAY_A);
         if (!$audit_row || $audit_row['event_type'] !== 'retention.inbound_events_cleaned') {
             $wpdb->query('ROLLBACK');
