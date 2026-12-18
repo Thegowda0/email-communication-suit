@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '4';
+    public const DB_VERSION = '5';
 
     public static function activate(): void {
         self::install_schema();
@@ -191,6 +191,43 @@ final class HCCS_Installer {
             PRIMARY KEY  (audit_id),
             KEY object_lookup (object_type,object_id),
             KEY actor_created (actor_user_id,created_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+
+        $sql[] = "CREATE TABLE {$p}internal_conversations (
+            conversation_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            conversation_type varchar(16) NOT NULL DEFAULT 'direct',
+            title varchar(120) NOT NULL DEFAULT '',
+            created_by bigint(20) unsigned NOT NULL,
+            status varchar(20) NOT NULL DEFAULT 'active',
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (conversation_id),
+            KEY status_updated (status,updated_at),
+            KEY created_by (created_by)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_participants (
+            participant_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            conversation_id bigint(20) unsigned NOT NULL,
+            user_id bigint(20) unsigned NOT NULL,
+            role varchar(16) NOT NULL DEFAULT 'member',
+            status varchar(16) NOT NULL DEFAULT 'active',
+            joined_at datetime NOT NULL,
+            PRIMARY KEY  (participant_id),
+            UNIQUE KEY conversation_user (conversation_id,user_id),
+            KEY user_status (user_id,status)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_messages (
+            message_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            conversation_id bigint(20) unsigned NOT NULL,
+            sender_user_id bigint(20) unsigned NOT NULL,
+            message_body text NOT NULL,
+            created_at datetime NOT NULL,
+            PRIMARY KEY  (message_id),
+            KEY conversation_message (conversation_id,message_id),
+            KEY sender_created (sender_user_id,created_at)
         ) {$charset} ENGINE=InnoDB;";
 
         foreach ($sql as $statement) { dbDelta($statement); }
