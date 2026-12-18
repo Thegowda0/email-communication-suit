@@ -20,11 +20,11 @@ function isObject(value: unknown): value is ProviderObject {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function normalizeDomain(value: string): string {
+export function normalizeDomain(value: string): string {
   return value.trim().toLowerCase().replace(/\.$/, "");
 }
 
-function validDomain(value: string): boolean {
+export function validDomain(value: string): boolean {
   return value.length <= 253 &&
     value.includes(".") &&
     value.split(".").every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part));
@@ -85,7 +85,7 @@ function listRecords(data: ProviderObject | undefined): ProviderObject[] {
   return [];
 }
 
-function recordVerified(record: ProviderObject): boolean | null {
+export function recordVerified(record: ProviderObject): boolean | null {
   if (typeof record.verified === "boolean") return record.verified;
   if (typeof record.is_verified === "boolean") return record.is_verified;
   if (typeof record.status === "string") {
