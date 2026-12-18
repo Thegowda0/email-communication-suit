@@ -32,12 +32,8 @@ final class HCCS_Portal {
         if (!is_user_logged_in() || wp_doing_ajax() || (defined('DOING_CRON') && DOING_CRON)) {
             return;
         }
-        if (!current_user_can('manage_options')) {
-            if (current_user_can('hccs_manage_suite')) {
-                wp_safe_redirect(home_url('/communication/admin/'));
-                exit;
-            }
-            if (current_user_can('hccs_use_agent_workspace')) {
+        if (!HCCS_Authorization::can_manage_suite()) {
+            if (HCCS_Authorization::can_access_agent_workspace()) {
                 wp_safe_redirect(home_url('/communication/agent/'));
                 exit;
             }
@@ -45,7 +41,7 @@ final class HCCS_Portal {
     }
 
     public static function admin_bar(bool $show): bool {
-        if (!current_user_can('manage_options') && (current_user_can('hccs_use_agent_workspace') || current_user_can('hccs_manage_suite'))) {
+        if (!HCCS_Authorization::can_manage_suite() && HCCS_Authorization::can_access_agent_workspace()) {
             return false;
         }
         return $show;
@@ -53,8 +49,8 @@ final class HCCS_Portal {
 
     public static function login_redirect(string $redirect_to, string $requested, $user): string {
         if ($user instanceof WP_User) {
-            if (user_can($user, 'hccs_manage_suite')) return home_url('/communication/admin/');
-            if (user_can($user, 'hccs_use_agent_workspace')) return home_url('/communication/agent/');
+            if (HCCS_Authorization::can_manage_suite($user)) return home_url('/communication/admin/');
+            if (HCCS_Authorization::can_access_agent_workspace($user)) return home_url('/communication/agent/');
         }
         return $redirect_to;
     }
@@ -69,13 +65,13 @@ final class HCCS_Portal {
         }
 
         $area = $route === 'admin' ? 'admin' : 'agent';
-        $cap = $area === 'admin' ? 'hccs_manage_suite' : 'hccs_use_agent_workspace';
+        $authorized = $area === 'admin' ? HCCS_Authorization::can_manage_suite() : HCCS_Authorization::can_access_agent_workspace();
         $login = home_url('/communication/' . $area . '/login/');
         if (!is_user_logged_in()) {
             wp_safe_redirect($login);
             exit;
         }
-        if (!current_user_can($cap)) {
+        if (!$authorized) {
             wp_die(esc_html__('You do not have permission to access this Communication Suite workspace.', 'helpcenter-communication-suite'), esc_html__('Access denied', 'helpcenter-communication-suite'), array('response' => 403));
         }
         self::workspace_page($area);
@@ -83,10 +79,10 @@ final class HCCS_Portal {
     }
 
     private static function login_page(string $area): void {
-        $cap = $area === 'admin' ? 'hccs_manage_suite' : 'hccs_use_agent_workspace';
+        $authorized = $area === 'admin' ? HCCS_Authorization::can_manage_suite() : HCCS_Authorization::can_access_agent_workspace();
         $title = $area === 'admin' ? __('Administrator sign in', 'helpcenter-communication-suite') : __('Agent sign in', 'helpcenter-communication-suite');
         $error = '';
-        if (is_user_logged_in() && current_user_can($cap)) {
+        if (is_user_logged_in() && $authorized) {
             wp_safe_redirect(home_url('/communication/' . $area . '/'));
             exit;
         }
@@ -99,7 +95,7 @@ final class HCCS_Portal {
             $user = wp_signon($credentials, is_ssl());
             if (is_wp_error($user)) {
                 $error = __('The username or password is incorrect.', 'helpcenter-communication-suite');
-            } elseif (!user_can($user, $cap)) {
+            } elseif (!($area === 'admin' ? HCCS_Authorization::can_manage_suite($user) : HCCS_Authorization::can_access_agent_workspace($user))) {
                 wp_logout();
                 $error = __('This account is not authorized for this sign-in area.', 'helpcenter-communication-suite');
             } else {
@@ -134,7 +130,7 @@ final class HCCS_Portal {
         $notice_type = 'success';
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_portal_action'])) {
-            if (!current_user_can('hccs_manage_inboxes')) {
+            if (!HCCS_Authorization::can_manage_suite()) {
                 wp_die(esc_html__('You cannot manage inboxes.', 'helpcenter-communication-suite'), '', array('response' => 403));
             }
             if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_inbox')) {
@@ -174,7 +170,7 @@ final class HCCS_Portal {
     private static function admin_inboxes_screen(): void {
         $rows = HCCS_Inboxes::all();
         echo '<h1>' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</h1><p class="hccs-muted">' . esc_html__('Register each company address that the team will monitor. Sender-only addresses such as noreply cannot receive customer messages.', 'helpcenter-communication-suite') . '</p>';
-        if (current_user_can('hccs_manage_inboxes')) {
+        if (HCCS_Authorization::can_manage_suite()) {
             echo '<section class="hccs-panel"><h2>' . esc_html__('Add a company inbox', 'helpcenter-communication-suite') . '</h2><form method="post" class="hccs-form">';
             wp_nonce_field('hccs_portal_inbox', 'hccs_portal_nonce');
             echo '<input type="hidden" name="hccs_portal_action" value="create_inbox"><label>' . esc_html__('Email address', 'helpcenter-communication-suite') . '<input type="email" name="email_address" placeholder="contact@example.com" required maxlength="254"></label><label>' . esc_html__('Display name', 'helpcenter-communication-suite') . '<input type="text" name="display_name" placeholder="Customer Support" maxlength="120"></label><label>' . esc_html__('Routing mode', 'helpcenter-communication-suite') . '<select name="routing_mode"><option value="team">' . esc_html__('Team-specific', 'helpcenter-communication-suite') . '</option><option value="shared_pool">' . esc_html__('Shared agent pool', 'helpcenter-communication-suite') . '</option><option value="manual">' . esc_html__('Manual assignment', 'helpcenter-communication-suite') . '</option></select></label><div class="hccs-checks"><label><input type="checkbox" name="receiving_enabled" value="1" checked> ' . esc_html__('Receive incoming messages', 'helpcenter-communication-suite') . '</label><label><input type="checkbox" name="sending_enabled" value="1" checked> ' . esc_html__('Allow customer replies', 'helpcenter-communication-suite') . '</label></div><button class="hccs-button" type="submit">' . esc_html__('Add inbox', 'helpcenter-communication-suite') . '</button></form></section>';
