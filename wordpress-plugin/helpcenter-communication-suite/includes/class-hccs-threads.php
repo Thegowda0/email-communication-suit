@@ -77,23 +77,45 @@ final class HCCS_Threads {
         if ($body === '') {
             return new WP_Error('hccs_empty_reply', __('Enter a reply before sending.', 'helpcenter-communication-suite'), array('status' => 400));
         }
-        if (!HCCS_Authorization::can_reply_to_conversation($thread_id, $user_id)) {
-            return new WP_Error('hccs_reply_forbidden', __('Your HCK account does not have permission to reply to this conversation.', 'helpcenter-communication-suite'), array('status' => 403));
+
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
+            return new WP_Error('hccs_reply_forbidden', __('Your account cannot access the Communication Suite agent workspace.', 'helpcenter-communication-suite'), array('status' => 403));
         }
-        $detail = self::get_for_agent($thread_id, $user_id);
-        if (is_wp_error($detail)) return $detail;
-        $thread = $detail['thread'];
-        if ($thread['status'] === 'closed' || empty($thread['sending_enabled']) || $thread['reply_policy'] !== 'allowed') {
-            return new WP_Error('hccs_reply_disabled', __('Replies are not permitted for this conversation.', 'helpcenter-communication-suite'), array('status' => 403));
+        $is_supervisor = HCCS_Authorization::is_supervisor($user);
+        if (!$is_supervisor && !user_can($user, 'hck_reply_tickets')) {
+            return new WP_Error('hccs_reply_forbidden', __('Your HCK account does not have permission to reply to conversations.', 'helpcenter-communication-suite'), array('status' => 403));
         }
 
         $now = current_time('mysql', true);
+        $threads_table = $wpdb->prefix . 'hccs_threads';
+        $inboxes_table = $wpdb->prefix . 'hccs_inboxes';
         $message_table = $wpdb->prefix . 'hccs_messages';
         $outbox_table = $wpdb->prefix . 'hccs_outbox';
+
+        // Lock the thread before checking assignment. This prevents an agent
+        // from replying if the conversation is reassigned during the request.
+        $wpdb->query('START TRANSACTION');
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT t.*, i.email_address AS inbox_email, i.sending_enabled, i.reply_policy
+             FROM {$threads_table} t
+             INNER JOIN {$inboxes_table} i ON i.inbox_id=t.inbox_id
+             WHERE t.thread_id=%d FOR UPDATE",
+            $thread_id
+        ), ARRAY_A);
+
+        if (!$thread || (!$is_supervisor && (int) $thread['assigned_user_id'] !== $user_id)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_reply_forbidden', __('This conversation is no longer assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if ($thread['status'] === 'closed' || empty($thread['sending_enabled']) || $thread['reply_policy'] !== 'allowed') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_reply_disabled', __('Replies are not permitted for this conversation.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+
         $subject = (string) $thread['subject'];
         if ($subject !== '' && stripos($subject, 're:') !== 0) $subject = 'Re: ' . $subject;
 
-        $wpdb->query('START TRANSACTION');
         $inserted = $wpdb->insert($message_table, array(
             'thread_id' => $thread_id,
             'provider_message_id' => null,
@@ -114,6 +136,7 @@ final class HCCS_Threads {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_reply_save_failed', __('The reply could not be saved. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
         }
+
         $message_id = (int) $wpdb->insert_id;
         $event_key = 'email-message-' . $message_id;
         $payload = wp_json_encode(array('message_id' => $message_id, 'thread_id' => $thread_id));
@@ -133,7 +156,12 @@ final class HCCS_Threads {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_outbox_save_failed', __('The reply was not queued. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
         }
-        $wpdb->update($wpdb->prefix . 'hccs_threads', array('last_message_at' => $now, 'updated_at' => $now), array('thread_id' => $thread_id), array('%s','%s'), array('%d'));
+
+        $updated = $wpdb->update($threads_table, array('last_message_at' => $now, 'updated_at' => $now), array('thread_id' => $thread_id), array('%s','%s'), array('%d'));
+        if ($updated === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_update_failed', __('The reply was saved but its conversation could not be updated. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
         $wpdb->query('COMMIT');
         HCCS_Inboxes::audit('message.reply_queued', 'message', $message_id, array('thread_id' => $thread_id));
         return array('message_id' => $message_id, 'delivery_status' => 'queued');
