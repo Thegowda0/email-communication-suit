@@ -56,6 +56,7 @@ final class HCCS_Health_Admin {
         $outbox = $p . 'outbox';
         $messages = $p . 'messages';
         $attachments = $p . 'attachments';
+        $internal_attachments = $p . 'internal_attachments';
         $delivery_events = $p . 'delivery_events';
 
         $next_outbox = wp_next_scheduled('hccs_process_outbox');
@@ -66,6 +67,8 @@ final class HCCS_Health_Admin {
         $outbox_stale = self::count_where($outbox, "status='processing' AND locked_at IS NOT NULL AND locked_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE");
         $scan_pending = self::count_where($attachments, "scan_status='pending'");
         $scan_quarantined = self::count_where($attachments, "scan_status='quarantined'");
+        $internal_scan_pending = self::count_where($internal_attachments, "scan_status='pending'");
+        $internal_scan_quarantined = self::count_where($internal_attachments, "scan_status='quarantined'");
         $inbound_count = self::count_where($messages, "direction='inbound'");
         $inbound_last = self::table_exists($messages)
             ? (string) $wpdb->get_var("SELECT MAX(created_at) FROM {$messages} WHERE direction='inbound'")
@@ -97,8 +100,10 @@ final class HCCS_Health_Admin {
 
         self::item(__('SMTP2GO webhook authentication', 'helpcenter-communication-suite'), $delivery_token ? 'good' : 'warning', $delivery_token ? sprintf(__('Webhook token is configured. Latest persisted provider event: %s.', 'helpcenter-communication-suite'), $webhook_last !== '' ? $webhook_last . ' UTC' : __('none received', 'helpcenter-communication-suite')) : __('HCCS_SMTP2GO_WEBHOOK_TOKEN is missing or too short.', 'helpcenter-communication-suite'));
         self::item(__('Attachment scanner', 'helpcenter-communication-suite'), !$scanner_available ? 'bad' : ($clamav_configured ? 'good' : 'warning'), !$scanner_available ? __('No hccs_scan_attachment filter is registered. Attachments remain pending and sending stays fail-closed.', 'helpcenter-communication-suite') : ($clamav_configured ? __('A scan filter and local ClamAV socket configuration are present. Daemon connectivity is not tested.', 'helpcenter-communication-suite') : __('A scan filter is registered, but the built-in ClamAV socket is not configured. Confirm which integration supplies the scanner.', 'helpcenter-communication-suite')));
-        $scan_state = ($scan_pending === null || $scan_quarantined === null) ? 'warning' : (($scan_pending > 0 || $scan_quarantined > 0) ? 'warning' : 'good');
-        self::item(__('Attachment scan backlog', 'helpcenter-communication-suite'), $scan_state, sprintf(__('Pending: %1$s · Quarantined: %2$s · Next scan batch: %3$s.', 'helpcenter-communication-suite'), $scan_pending === null ? 'table unavailable' : number_format_i18n($scan_pending), $scan_quarantined === null ? 'table unavailable' : number_format_i18n($scan_quarantined), $next_scan ? gmdate('Y-m-d H:i:s', $next_scan) . ' UTC' : __('not scheduled', 'helpcenter-communication-suite')));
+        $scan_counts_missing = $scan_pending === null || $scan_quarantined === null || $internal_scan_pending === null || $internal_scan_quarantined === null;
+        $scan_has_backlog = ($scan_pending ?? 0) > 0 || ($scan_quarantined ?? 0) > 0 || ($internal_scan_pending ?? 0) > 0 || ($internal_scan_quarantined ?? 0) > 0;
+        $scan_state = $scan_counts_missing ? 'warning' : ($scan_has_backlog ? 'warning' : 'good');
+        self::item(__('Attachment scan backlog', 'helpcenter-communication-suite'), $scan_state, sprintf(__('Customer files — pending: %1$s, quarantined: %2$s. Internal files — pending: %3$s, quarantined: %4$s. Next scan batch: %5$s.', 'helpcenter-communication-suite'), $scan_pending === null ? 'table unavailable' : number_format_i18n($scan_pending), $scan_quarantined === null ? 'table unavailable' : number_format_i18n($scan_quarantined), $internal_scan_pending === null ? 'table unavailable' : number_format_i18n($internal_scan_pending), $internal_scan_quarantined === null ? 'table unavailable' : number_format_i18n($internal_scan_quarantined), $next_scan ? gmdate('Y-m-d H:i:s', $next_scan) . ' UTC' : __('not scheduled', 'helpcenter-communication-suite')));
         self::item(__('Provider delivery-event activity', 'helpcenter-communication-suite'), 'info', $webhook_last !== '' ? sprintf(__('Latest event received: %s UTC.', 'helpcenter-communication-suite'), $webhook_last) : __('No provider delivery events have been recorded yet.', 'helpcenter-communication-suite'));
 
         echo '</tbody></table><h2>' . esc_html__('Interpretation', 'helpcenter-communication-suite') . '</h2><ul>';
