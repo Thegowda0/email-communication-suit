@@ -27,7 +27,8 @@
 - [x] SMTP2GO sender-domain registration and status refresh endpoints.
 - [x] Single-sender email verification request and status refresh fallback.
 - [x] Sender verification is fail-closed; sending is enabled only after explicit provider confirmation.
-- [ ] WordPress admin UI for sender verification and DNS record review.
+- [x] WordPress admin sender verification page with server-side Cloudflare API proxy.
+- [x] Document token setup via wp-config.php without storing secrets in WordPress options.
 - [x] Locked From address from the original receiving inbox.
 - [ ] Delivery/bounce/complaint status webhooks and reconciliation.
 - [ ] Admin CRUD for teams, agents, pools and routes.
