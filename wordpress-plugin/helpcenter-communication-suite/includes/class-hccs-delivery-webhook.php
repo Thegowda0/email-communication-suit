@@ -109,7 +109,7 @@ final class HCCS_Delivery_Webhook {
                     "SELECT delivery_status FROM {$messages} WHERE message_id=%d",
                     $message_id
                 ));
-                $terminal_statuses = array('delivered','bounced','rejected','spam');
+                $terminal_statuses = array('sent','delivered','bounced','rejected','spam');
                 // SMTP2GO may retry webhook delivery; a delayed "processed"
                 // event must not roll back a final delivery outcome.
                 if ($event !== 'processed' || !in_array($current_status, $terminal_statuses, true)) {
