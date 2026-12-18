@@ -43,6 +43,9 @@ add_action('plugins_loaded', static function (): void {
     HCCS_Installer::maybe_upgrade();
     HCCS_REST::init();
     HCCS_Admin::init();
+    add_action('hccs_reconcile_delivery_events', static function (): void {
+        HCCS_Delivery_Webhook::reconcile_unmatched(100);
+    });
     HCCS_Outbound::init();
     HCCS_Scanner::init();
     add_action('rest_api_init', array('HCCS_Inbound', 'register_routes'));
