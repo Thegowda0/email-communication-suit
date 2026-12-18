@@ -653,4 +653,57 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
         $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
     }
+
+    public function test_wordpress_agent_thread_rest_routes_use_session_identity_and_assignment_scope(): void {
+        global $wpdb;
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        wp_set_current_user($admin_id);
+        $address = 'rest-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'display_name' => 'Agent REST integration test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $now = current_time('mysql', true);
+        $thread_table = $wpdb->prefix . 'hccs_threads';
+        $wpdb->insert($thread_table, array(
+            'customer_email' => 'customer@example.org',
+            'customer_name' => 'REST Test Customer',
+            'subject' => 'REST thread access test',
+            'inbox_id' => $inbox_id,
+            'assigned_user_id' => null,
+            'status' => 'open',
+            'priority' => 'normal',
+            'last_message_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $thread_id = (int) $wpdb->insert_id;
+
+        try {
+            HCCS_REST::register_routes();
+
+            $list_request = new WP_REST_Request('GET', '/hccs/v1/agent/threads');
+            $list_request->set_param('view', 'assigned');
+            $list_response = rest_get_server()->dispatch($list_request);
+            $this->assertSame(200, $list_response->get_status());
+            $items = $list_response->get_data()['items'];
+            $this->assertContains($thread_id, array_map('intval', wp_list_pluck($items, 'thread_id')));
+
+            $detail_request = new WP_REST_Request('GET', '/hccs/v1/agent/threads/' . $thread_id);
+            $detail_response = rest_get_server()->dispatch($detail_request);
+            $this->assertSame(200, $detail_response->get_status());
+            $this->assertSame($thread_id, (int) $detail_response->get_data()['thread']['thread_id']);
+            $this->assertSame(array(), $detail_response->get_data()['messages']);
+        } finally {
+            $wpdb->delete($thread_table, array('thread_id' => $thread_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            wp_delete_user($admin_id);
+            wp_set_current_user(0);
+        }
+    }
 }
