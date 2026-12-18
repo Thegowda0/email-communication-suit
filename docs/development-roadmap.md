@@ -20,10 +20,13 @@
 - [ ] Queue-based post-ingress processing, retries, and orphan-object cleanup.
 
 ## Phase 3 — Outbound email and routing
-- [ ] SMTP2GO API adapter with verified sender identity for each configured inbox.
-- [ ] Locked From address from the original receiving inbox.
-- [ ] RFC Message-ID, In-Reply-To and References generation.
-- [ ] Delivery/bounce/complaint status tracking and retry policy.
+- [x] SMTP2GO API adapter with provider response validation and secret-only API key.
+- [x] Authenticated reply endpoint with assigned-agent authorization, idempotency key and original-inbox sender locking.
+- [x] D1 outbox + Cloudflare Queue delivery consumer, retry handling and scheduled pending-event dispatcher.
+- [x] RFC Message-ID, In-Reply-To and References header generation.
+- [ ] SMTP2GO sender verification workflow for each configured inbox.
+- [x] Locked From address from the original receiving inbox.
+- [ ] Delivery/bounce/complaint status webhooks and reconciliation.
 - [ ] Admin CRUD for teams, agents, pools and routes.
 - [ ] Availability, workload and fair round-robin assignment tests.
 
