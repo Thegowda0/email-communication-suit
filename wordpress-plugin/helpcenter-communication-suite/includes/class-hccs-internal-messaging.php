@@ -56,7 +56,7 @@ final class HCCS_Internal_Messaging {
         $limit = max(1, min(30, $limit));
         return $wpdb->get_results($wpdb->prepare(
             "SELECT n.notification_id,n.conversation_id,n.message_id,n.created_at,
-                    c.conversation_type,c.title,m.message_body,m.sender_user_id,u.display_name
+                    c.conversation_type,c.title,CASE WHEN c.conversation_type='group' THEN c.title ELSE (SELECT u2.display_name FROM {$p}internal_participants p2 INNER JOIN {$wpdb->users} u2 ON u2.ID=p2.user_id WHERE p2.conversation_id=c.conversation_id AND p2.user_id<>n.user_id AND p2.status='active' LIMIT 1) END AS conversation_label,m.message_body,m.sender_user_id,u.display_name
              FROM {$p}internal_notifications n
              INNER JOIN {$p}internal_conversations c ON c.conversation_id=n.conversation_id
              INNER JOIN {$p}internal_messages m ON m.message_id=n.message_id
