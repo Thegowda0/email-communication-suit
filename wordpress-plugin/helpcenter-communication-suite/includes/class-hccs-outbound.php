@@ -134,6 +134,18 @@ final class HCCS_Outbound {
             $headers[] = array('header' => 'References', 'value' => self::clean_header((string) $row['references_header']));
         }
 
+        // Persist a stable RFC Message-ID before transport so a fast customer
+        // reply can be threaded even if it arrives before the API call returns.
+        if (empty($row['provider_message_id'])) {
+            $saved_id = $wpdb->update($wpdb->prefix . 'hccs_messages', array(
+                'provider_message_id' => $rfc_message_id,
+            ), array('message_id' => $message_id, 'provider_message_id' => null), array('%s'), array('%d','%s'));
+            if ($saved_id === false) {
+                self::fail_event($event, __('Could not persist the outbound Message-ID.', 'helpcenter-communication-suite'), false);
+                return;
+            }
+        }
+
         $sender_name = trim((string) $row['inbox_name']);
         $sender = $sender_name !== '' ? $sender_name . ' <' . $row['inbox_email'] . '>' : $row['inbox_email'];
         $response = wp_remote_post(self::API_URL, array(
