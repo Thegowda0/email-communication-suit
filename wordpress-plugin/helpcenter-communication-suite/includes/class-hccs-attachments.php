@@ -201,14 +201,53 @@ final class HCCS_Attachments {
      * Scanner integrations may call this method after inspecting the encrypted
      * object through a trusted server-side integration. Unknown states fail closed.
      */
+    /**
+     * Atomically claim a pending attachment for one scanner worker. A worker
+     * that dies leaves a lease which another worker may reclaim after 10 min.
+     */
+    public static function claim_for_scan(int $attachment_id, string $kind): bool {
+        if ($attachment_id < 1 || !in_array($kind, array('customer', 'internal'), true)) return false;
+        global $wpdb;
+        $table = $kind === 'customer' ? $wpdb->prefix . 'hccs_attachments' : $wpdb->prefix . 'hccs_internal_attachments';
+        $now = current_time('mysql', true);
+        $stale = gmdate('Y-m-d H:i:s', time() - 600);
+        $result = $wpdb->query($wpdb->prepare(
+            "UPDATE {$table}
+             SET scan_status='scanning', scan_started_at=%s, scan_attempts=scan_attempts+1, scan_last_error=''
+             WHERE attachment_id=%d
+               AND (scan_status='pending' OR (scan_status='scanning' AND scan_started_at IS NOT NULL AND scan_started_at < %s))",
+            $now, $attachment_id, $stale
+        ));
+        return $result === 1;
+    }
+
+    /**
+     * Finish a claimed scan. Pending is retained for recoverable scanner errors;
+     * only clean can pass the download/outbound safety gate.
+     */
+    public static function finish_scan(int $attachment_id, string $kind, string $status, string $error = ''): bool {
+        if ($attachment_id < 1 || !in_array($kind, array('customer', 'internal'), true)
+            || !in_array($status, array('pending', 'clean', 'quarantined'), true)) return false;
+        global $wpdb;
+        $table = $kind === 'customer' ? $wpdb->prefix . 'hccs_attachments' : $wpdb->prefix . 'hccs_internal_attachments';
+        $updated = $wpdb->update(
+            $table,
+            array('scan_status' => $status, 'scan_started_at' => null, 'scan_last_error' => sanitize_key($error)),
+            array('attachment_id' => $attachment_id, 'scan_status' => 'scanning'),
+            array('%s', '%s', '%s'),
+            array('%d', '%s')
+        );
+        return $updated === 1;
+    }
+
     public static function set_scan_status(int $attachment_id, string $status): bool {
         if (!in_array($status, array('pending', 'clean', 'quarantined'), true)) return false;
         global $wpdb;
         return $wpdb->update(
             $wpdb->prefix . 'hccs_attachments',
-            array('scan_status' => $status),
+            array('scan_status' => $status, 'scan_started_at' => null, 'scan_last_error' => ''),
             array('attachment_id' => $attachment_id),
-            array('%s'),
+            array('%s', '%s', '%s'),
             array('%d')
         ) !== false;
     }
@@ -340,7 +379,13 @@ final class HCCS_Attachments {
     public static function set_internal_scan_status(int $attachment_id,string $status): bool {
         if (!in_array($status,array('pending','clean','quarantined'),true)) return false;
         global $wpdb;
-        return $wpdb->update($wpdb->prefix.'hccs_internal_attachments',array('scan_status'=>$status),array('attachment_id'=>$attachment_id),array('%s'),array('%d')) !== false;
+        return $wpdb->update(
+            $wpdb->prefix.'hccs_internal_attachments',
+            array('scan_status'=>$status,'scan_started_at'=>null,'scan_last_error'=>''),
+            array('attachment_id'=>$attachment_id),
+            array('%s','%s','%s'),
+            array('%d')
+        ) !== false;
     }
 
     private static function get_internal_record(int $attachment_id): ?array {
