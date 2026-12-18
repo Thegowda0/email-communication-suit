@@ -12,12 +12,14 @@ final class HCCS_Internal_Messaging {
         return $wpdb->get_results($wpdb->prepare(
             "SELECT c.conversation_id,c.conversation_type,c.title,c.updated_at,
                     (SELECT m.message_body FROM {$p}internal_messages m WHERE m.conversation_id=c.conversation_id ORDER BY m.message_id DESC LIMIT 1) AS last_message,
-                    (SELECT m.created_at FROM {$p}internal_messages m WHERE m.conversation_id=c.conversation_id ORDER BY m.message_id DESC LIMIT 1) AS last_message_at
+                    (SELECT m.created_at FROM {$p}internal_messages m WHERE m.conversation_id=c.conversation_id ORDER BY m.message_id DESC LIMIT 1) AS last_message_at,
+                    (SELECT COUNT(*) FROM {$p}internal_messages unread
+                     WHERE unread.conversation_id=c.conversation_id AND unread.message_id>mine.last_read_message_id AND unread.sender_user_id<>%d) AS unread_count
              FROM {$p}internal_conversations c
              INNER JOIN {$p}internal_participants mine ON mine.conversation_id=c.conversation_id AND mine.user_id=%d AND mine.status='active'
              WHERE c.status='active'
              ORDER BY COALESCE(last_message_at,c.updated_at) DESC,c.conversation_id DESC LIMIT 100",
-            $user_id
+            $user_id, $user_id
         ), ARRAY_A) ?: array();
     }
 
@@ -27,7 +29,7 @@ final class HCCS_Internal_Messaging {
         }
         global $wpdb;
         $p = $wpdb->prefix . 'hccs_';
-        return $wpdb->get_results($wpdb->prepare(
+        $messages = $wpdb->get_results($wpdb->prepare(
             "SELECT m.message_id,m.sender_user_id,m.message_body,m.created_at,u.display_name
              FROM {$p}internal_messages m
              INNER JOIN {$p}internal_participants part ON part.conversation_id=m.conversation_id AND part.user_id=%d AND part.status='active'
@@ -36,6 +38,11 @@ final class HCCS_Internal_Messaging {
              ORDER BY m.message_id ASC LIMIT 500",
             $user_id, $conversation_id
         ), ARRAY_A) ?: array();
+        if ($messages) {
+            $last_id = (int) end($messages)['message_id'];
+            $wpdb->update($p . 'internal_participants', array('last_read_message_id' => $last_id), array('conversation_id' => $conversation_id, 'user_id' => $user_id), array('%d'), array('%d','%d'));
+        }
+        return $messages;
     }
 
     public static function send(int $conversation_id, int $user_id, string $body) {
