@@ -1862,8 +1862,11 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertWPError($revoked);
             $this->assertSame('hccs_internal_forbidden', $revoked->get_error_code());
 
-            $this->assertWPError(HCCS_Internal_Messaging::remove_group_participant($conversation_id, $agent_two));
-            $this->assertTrue(HCCS_Internal_Messaging::is_participant_for_test($conversation_id, $agent_one));
+            $owner_removal = HCCS_Internal_Messaging::remove_group_participant($conversation_id, $supervisor_id);
+            $this->assertWPError($owner_removal);
+            $remaining = HCCS_Internal_Messaging::group_participants($conversation_id, $agent_one);
+            $remaining_ids = array_map('intval', wp_list_pluck($remaining, 'user_id'));
+            $this->assertContains($agent_one, $remaining_ids);
         } finally {
             if ($conversation_id) {
                 $wpdb->delete($wpdb->prefix . 'hccs_internal_notifications', array('conversation_id' => $conversation_id), array('%d'));
