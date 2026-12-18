@@ -14,6 +14,80 @@ final class HCCS_Scanner {
         add_action('hccs_attachment_received', array(__CLASS__, 'schedule'), 10, 3);
         add_action('hccs_internal_attachment_received', array(__CLASS__, 'schedule'), 10, 3);
         add_action('hccs_scan_pending_attachments', array(__CLASS__, 'process_batch'));
+        if (self::clamav_configured()) {
+            add_filter('hccs_scan_attachment', array(__CLASS__, 'clamav_scan'), 5, 3);
+        }
+    }
+
+    public static function clamav_configured(): bool {
+        if (!defined('HCCS_CLAMAV_SOCKET') || !is_string(HCCS_CLAMAV_SOCKET)) return false;
+        $socket = HCCS_CLAMAV_SOCKET;
+        return $socket !== '' && (
+            strpos($socket, '/run/clamav/') === 0 ||
+            strpos($socket, '/var/run/clamav/') === 0
+        ) && function_exists('stream_socket_client');
+    }
+
+    /**
+     * ClamAV daemon INSTREAM adapter. Files are sent over a local Unix socket;
+     * no customer attachment is sent to a remote scanning provider.
+     */
+    public static function clamav_scan($status, string $bytes, array $metadata) {
+        if (!self::clamav_configured()) return 'pending';
+        $timeout = defined('HCCS_CLAMAV_TIMEOUT') ? absint(HCCS_CLAMAV_TIMEOUT) : 15;
+        $timeout = max(3, min(60, $timeout));
+        $errno = 0;
+        $errstr = '';
+        $socket = @stream_socket_client(
+            'unix://' . HCCS_CLAMAV_SOCKET,
+            $errno,
+            $errstr,
+            $timeout,
+            STREAM_CLIENT_CONNECT
+        );
+        if (!is_resource($socket)) return 'pending';
+        stream_set_timeout($socket, $timeout);
+        stream_set_blocking($socket, true);
+        $command = "zINSTREAM\0";
+        if (!self::write_all($socket, $command)) {
+            fclose($socket);
+            return 'pending';
+        }
+        $length = strlen($bytes);
+        $offset = 0;
+        $chunk_size = 1024 * 1024;
+        while ($offset < $length) {
+            $chunk = substr($bytes, $offset, $chunk_size);
+            $frame = pack('N', strlen($chunk)) . $chunk;
+            if (!self::write_all($socket, $frame)) {
+                fclose($socket);
+                return 'pending';
+            }
+            $offset += strlen($chunk);
+        }
+        if (!self::write_all($socket, pack('N', 0))) {
+            fclose($socket);
+            return 'pending';
+        }
+        $response = fgets($socket, 4096);
+        $meta = stream_get_meta_data($socket);
+        fclose($socket);
+        if (!is_string($response) || !empty($meta['timed_out'])) return 'pending';
+        $response = trim($response);
+        if (preg_match('/^stream: OK$/i', $response)) return 'clean';
+        if (preg_match('/^stream: .* FOUND$/i', $response)) return 'quarantined';
+        return 'pending';
+    }
+
+    private static function write_all($socket, string $data): bool {
+        $length = strlen($data);
+        $written = 0;
+        while ($written < $length) {
+            $count = @fwrite($socket, substr($data, $written));
+            if (!is_int($count) || $count < 1) return false;
+            $written += $count;
+        }
+        return true;
     }
 
     public static function schedule($attachment_id = 0, $context_id = 0, $message_id = 0): void {
