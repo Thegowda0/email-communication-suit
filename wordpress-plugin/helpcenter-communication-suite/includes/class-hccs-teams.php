@@ -209,6 +209,15 @@ final class HCCS_Teams {
         return true;
     }
 
+    public static function get_agent_presence(int $user_id): array {
+        global $wpdb;
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT availability_status, max_open_threads FROM {$wpdb->prefix}hccs_agent_presence WHERE user_id=%d",
+            $user_id
+        ), ARRAY_A);
+        return $row ?: array('availability_status' => 'unavailable', 'max_open_threads' => 10);
+    }
+
     public static function agent_presence(): array {
         global $wpdb;
         $agents = self::eligible_agents();
