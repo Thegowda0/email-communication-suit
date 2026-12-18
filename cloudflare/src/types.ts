@@ -1,5 +1,6 @@
 export interface Env {
   DB: D1Database;
+  RAW_EMAILS: R2Bucket;
   APP_ENV: string;
   API_BEARER_TOKEN: string;
   INBOUND_WEBHOOK_SECRET: string;
