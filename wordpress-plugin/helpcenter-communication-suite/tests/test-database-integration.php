@@ -649,10 +649,11 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             'aggregate_type' => 'test',
             'aggregate_id' => 1,
             'payload' => wp_json_encode(array()),
-            'status' => 'pending',
+            'status' => 'processing',
             'attempts' => 0,
             'available_at' => $now,
-            'locked_at' => null,
+            'locked_at' => gmdate('Y-m-d H:i:s', time() - 1200),
+            'lock_token' => str_repeat('a', 64),
             'created_at' => $now,
         ));
         $outbox_id = (int) $wpdb->insert_id;
