@@ -767,4 +767,48 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             wp_set_current_user(0);
         }
     }
+
+    public function test_inbox_creation_persists_validated_route_atomically(): void {
+        global $wpdb;
+        $team_id = HCCS_Teams::create(array('team_name' => 'Inbox Routing ' . wp_generate_password(6, false, false)));
+        $this->assertNotWPError($team_id);
+        $address = 'routed-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'display_name' => 'Routed inbox test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'team',
+            'team_id' => (int) $team_id,
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        try {
+            $route = HCCS_Teams::route_for_inbox($inbox_id);
+            $this->assertIsArray($route);
+            $this->assertSame('team', $route['route_mode']);
+            $this->assertSame((int) $team_id, (int) $route['team_id']);
+            $this->assertSame('team', $inbox['routing_mode']);
+
+            $invalid_address = 'invalid-route-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+            $invalid = HCCS_Inboxes::create(array(
+                'email_address' => $invalid_address,
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'team',
+                'team_id' => 99999999,
+            ));
+            $this->assertWPError($invalid);
+            $this->assertNull(HCCS_Teams::route_for_inbox(99999999));
+            $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_inboxes WHERE email_address=%s",
+                $invalid_address
+            )));
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+        }
+    }
+
 }
