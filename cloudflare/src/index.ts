@@ -2,6 +2,7 @@ import { isSenderOnly, json, safeEqual, verifyHmac } from "./security";
 import { assignIncomingThread } from "./assignment";
 import { handleCloudflareEmail } from "./email-ingress";
 import { consumeOutbound, createReply, dispatchPendingOutbound } from "./outbound";
+import { addSenderDomain, refreshSenderDomain, requestSingleSenderVerification, refreshSingleSenderVerification } from "./sender-verification";
 import type { Env, InboundEmailPayload, OutboundQueueMessage } from "./types";
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -111,6 +112,18 @@ export default {
     const replyThreadId = replyParts.length === 5 && replyParts[1] === "v1" && replyParts[2] === "threads" && replyParts[4] === "reply" && Number.isSafeInteger(replyId) && String(replyId) === replyParts[3] ? replyId : null;
     if (request.method === "POST" && replyThreadId !== null) {
       return createReply(request, env, replyThreadId);
+    }
+    if (request.method === "POST" && url.pathname === "/v1/admin/senders/domain") {
+      return addSenderDomain(request, env);
+    }
+    if (request.method === "GET" && url.pathname === "/v1/admin/senders/domain") {
+      return refreshSenderDomain(request, env);
+    }
+    if (request.method === "POST" && url.pathname === "/v1/admin/senders/email") {
+      return requestSingleSenderVerification(request, env);
+    }
+    if (request.method === "GET" && url.pathname === "/v1/admin/senders/email") {
+      return refreshSingleSenderVerification(request, env);
     }
     if (request.method === "GET" && url.pathname === "/v1/admin/inboxes") {
       const auth = request.headers.get("authorization") ?? "";
