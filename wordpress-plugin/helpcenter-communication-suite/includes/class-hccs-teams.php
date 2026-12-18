@@ -111,13 +111,65 @@ final class HCCS_Teams {
         return (bool) $deleted;
     }
 
-    public static function save_inbox_route(int $inbox_id, string $mode, int $team_id = 0) {
+    public static function create_pool(array $input) {
+        global $wpdb;
+        $name = sanitize_text_field((string) ($input['pool_name'] ?? $input['name'] ?? ''));
+        if ($name === '' || (function_exists('mb_strlen') ? mb_strlen($name) : strlen($name)) > 100) return new WP_Error('hccs_pool_name', __('Enter a pool name of up to 100 characters.', 'helpcenter-communication-suite'));
+        $key = sanitize_key((string) ($input['pool_key'] ?? ''));
+        if ($key === '') $key = sanitize_title($name);
+        $key = substr($key, 0, 90);
+        if ($key === '') return new WP_Error('hccs_pool_key', __('This pool name cannot be used.', 'helpcenter-communication-suite'));
+        $now = current_time('mysql', true);
+        $ok = $wpdb->insert($wpdb->prefix . 'hccs_pools', array('pool_key'=>$key,'pool_name'=>$name,'status'=>'active','created_by'=>get_current_user_id(),'created_at'=>$now,'updated_at'=>$now), array('%s','%s','%s','%d','%s','%s'));
+        if (!$ok) return new WP_Error('hccs_pool_exists', __('Could not create the pool. Its key may already exist.', 'helpcenter-communication-suite'));
+        $id = (int) $wpdb->insert_id;
+        HCCS_Inboxes::audit('pool.created', 'pool', $id, array('pool_key'=>$key,'pool_name'=>$name));
+        return $id;
+    }
+
+    public static function all_pools(): array {
+        global $wpdb;
+        return $wpdb->get_results("SELECT p.*,COUNT(pm.user_id) AS member_count FROM {$wpdb->prefix}hccs_pools p LEFT JOIN {$wpdb->prefix}hccs_pool_members pm ON pm.pool_id=p.pool_id GROUP BY p.pool_id ORDER BY p.pool_name ASC", ARRAY_A) ?: array();
+    }
+
+    public static function save_pool_member(string $pool_key, int $user_id, bool $eligible = true) {
+        global $wpdb;
+        $pool = self::get_active_pool($pool_key);
+        if (!$pool) return new WP_Error('hccs_pool_missing', __('Select an active pool.', 'helpcenter-communication-suite'));
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::is_agent($user)) return new WP_Error('hccs_agent_invalid', __('Select an existing HelpCenter support agent.', 'helpcenter-communication-suite'));
+        $ok = $wpdb->replace($wpdb->prefix . 'hccs_pool_members', array('pool_id'=>(int)$pool['pool_id'],'user_id'=>$user_id,'is_eligible'=>$eligible?1:0,'created_at'=>current_time('mysql',true)), array('%d','%d','%d','%s'));
+        if (!$ok) return new WP_Error('hccs_pool_member_save', __('Could not save this pool membership.', 'helpcenter-communication-suite'));
+        HCCS_Inboxes::audit('pool.member_saved', 'pool', (int)$pool['pool_id'], array('user_id'=>$user_id,'is_eligible'=>$eligible));
+        return true;
+    }
+
+    public static function remove_pool_member(string $pool_key, int $user_id): bool {
+        global $wpdb;
+        $pool = self::get_active_pool($pool_key);
+        if (!$pool) return false;
+        $deleted = $wpdb->delete($wpdb->prefix . 'hccs_pool_members', array('pool_id'=>(int)$pool['pool_id'],'user_id'=>$user_id), array('%d','%d'));
+        if ($deleted) HCCS_Inboxes::audit('pool.member_removed', 'pool', (int)$pool['pool_id'], array('user_id'=>$user_id));
+        return (bool)$deleted;
+    }
+
+    public static function is_active_pool(string $pool_key): bool { return self::get_active_pool($pool_key) !== null; }
+
+    private static function get_active_pool(string $pool_key): ?array {
+        global $wpdb;
+        $key = sanitize_key($pool_key);
+        if ($key === '') return null;
+        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->prefix}hccs_pools WHERE pool_key=%s AND status='active' LIMIT 1", $key), ARRAY_A);
+        return $row ?: null;
+    }
+
+    public static function save_inbox_route(int $inbox_id, string $mode, int $team_id = 0, string $pool_key = '') {
         global $wpdb;
         $inbox = HCCS_Inboxes::get($inbox_id);
         if (!$inbox) {
             return new WP_Error('hccs_inbox_missing', __('The selected inbox does not exist.', 'helpcenter-communication-suite'));
         }
-        if (!in_array($mode, array('team', 'shared_pool', 'manual'), true)) {
+        if (!in_array($mode, array('team', 'pool', 'shared_pool', 'manual'), true)) {
             return new WP_Error('hccs_route_mode', __('Select a valid routing mode.', 'helpcenter-communication-suite'));
         }
         if ($mode === 'team') {
@@ -127,6 +179,8 @@ final class HCCS_Teams {
         } else {
             $team_id = 0;
         }
+        if ($mode === 'pool' && !self::is_active_pool($pool_key)) return new WP_Error('hccs_route_pool', __('Select an active named pool for pool routing.', 'helpcenter-communication-suite'));
+        if ($mode !== 'pool') $pool_key = '';
 
         $table = $wpdb->prefix . 'hccs_routes';
         $now = current_time('mysql', true);
@@ -136,7 +190,7 @@ final class HCCS_Teams {
             'inbox_id' => $inbox_id,
             'route_mode' => $mode,
             'team_id' => $team_id ?: null,
-            'pool_key' => null,
+            'pool_key' => $pool_key !== '' ? $pool_key : null,
             'assignment_strategy' => 'round_robin',
             'status' => 'active',
             'created_at' => $now,
@@ -154,7 +208,7 @@ final class HCCS_Teams {
             return new WP_Error('hccs_route_save', __('Could not save the inbox routing rule.', 'helpcenter-communication-suite'));
         }
         $wpdb->query('COMMIT');
-        HCCS_Inboxes::audit('inbox.route_saved', 'inbox', $inbox_id, array('route_mode' => $mode, 'team_id' => $team_id));
+        HCCS_Inboxes::audit('inbox.route_saved', 'inbox', $inbox_id, array('route_mode' => $mode, 'team_id' => $team_id, 'pool_key' => $pool_key));
         return true;
     }
 
@@ -315,7 +369,7 @@ final class HCCS_Teams {
             $wpdb->query('COMMIT');
             return array('assigned' => false, 'reason' => 'manual');
         }
-        if (!in_array($mode, array('team', 'shared_pool'), true)) {
+        if (!in_array($mode, array('team', 'pool', 'shared_pool'), true)) {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_route_invalid', __('The inbox has an invalid routing mode.', 'helpcenter-communication-suite'));
         }
@@ -338,6 +392,21 @@ final class HCCS_Teams {
                    AND ap.availability_status='available'
 ",
                 $team_id
+            );
+        } elseif ($mode === 'pool') {
+            $pool = self::get_active_pool((string) ($route['pool_key'] ?? ''));
+            if (!$pool) {
+                $wpdb->query('COMMIT');
+                return array('assigned' => false, 'reason' => 'pool_not_configured');
+            }
+            $pool_members = $wpdb->prefix . 'hccs_pool_members';
+            $candidate_sql = $wpdb->prepare(
+                "SELECT pm.user_id, NULL AS team_id, 0 AS team_limit,
+                        ap.max_open_threads AS global_limit, ap.last_assigned_at,
+                        (SELECT COUNT(*) FROM {$threads} active_t WHERE active_t.assigned_user_id=pm.user_id AND active_t.status NOT IN ('closed','archived')) AS open_count
+                 FROM {$pool_members} pm INNER JOIN {$presence} ap ON ap.user_id=pm.user_id
+                 WHERE pm.pool_id=%d AND pm.is_eligible=1 AND ap.availability_status='available'",
+                (int) $pool['pool_id']
             );
         } else {
             $candidate_sql = "SELECT tm.user_id, MIN(tm.team_id) AS team_id,
@@ -435,7 +504,7 @@ final class HCCS_Teams {
              INNER JOIN {$routes} r ON r.inbox_id=t.inbox_id AND r.status='active'
              WHERE t.assigned_user_id IS NULL
                AND t.status NOT IN ('closed','archived')
-               AND r.route_mode IN ('team','shared_pool')
+               AND r.route_mode IN ('team','pool','shared_pool')
              ORDER BY t.last_message_at ASC, t.thread_id ASC
              LIMIT %d",
             $limit
