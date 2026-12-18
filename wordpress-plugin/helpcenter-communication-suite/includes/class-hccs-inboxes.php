@@ -97,6 +97,7 @@ final class HCCS_Inboxes {
             if (!is_string($canonical) || $secret === '') return;
             $hash = hash_hmac('sha256', $canonical, $secret);
             $wpdb->update($table, array('previous_hash' => $previous, 'event_hash' => $hash), array('audit_id' => $audit_id), array('%s','%s'), array('%d'));
+            update_option('hccs_audit_chain_head', array('audit_id' => $audit_id, 'event_hash' => $hash), false);
         } finally {
             $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock_name));
         }
