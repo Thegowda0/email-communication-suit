@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '10';
+    public const DB_VERSION = '11';
 
     public static function activate(): void {
         self::install_schema();
@@ -209,6 +209,8 @@ final class HCCS_Installer {
             object_id bigint(20) unsigned NOT NULL,
             details_json longtext NULL,
             created_at datetime NOT NULL,
+            previous_hash char(64) NULL,
+            event_hash char(64) NULL,
             PRIMARY KEY  (audit_id),
             KEY object_lookup (object_type,object_id),
             KEY actor_created (actor_user_id,created_at)
