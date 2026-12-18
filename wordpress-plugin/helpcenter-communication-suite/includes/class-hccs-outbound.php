@@ -187,12 +187,19 @@ final class HCCS_Outbound {
         }
 
         $now = current_time('mysql', true);
-        $wpdb->update($wpdb->prefix . 'hccs_messages', array(
+        $message_table = $wpdb->prefix . 'hccs_messages';
+        $wpdb->update($message_table, array(
             'provider_message_id' => $rfc_message_id,
             'provider_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
-            'delivery_status' => 'sent',
-            'provider_delivery_status' => 'processed',
-        ), array('message_id' => $message_id), array('%s','%s','%s','%s'), array('%d'));
+        ), array('message_id' => $message_id), array('%s','%s'), array('%d'));
+        // A webhook can arrive before the send API response. Never overwrite a
+        // final provider event with the older "processed" acceptance state.
+        $wpdb->query($wpdb->prepare(
+            "UPDATE {$message_table}
+             SET delivery_status='sent', provider_delivery_status='processed'
+             WHERE message_id=%d AND delivery_status='queued' AND provider_delivery_status='unknown'",
+            $message_id
+        ));
         $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
             'status' => 'sent',
             'locked_at' => null,
