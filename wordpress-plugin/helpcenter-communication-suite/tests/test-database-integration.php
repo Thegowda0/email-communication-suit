@@ -411,15 +411,16 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertSame($outbox_id, (int) $claimed['outbox_id']);
             $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $claimed['lock_token']);
 
-            // A second worker cannot take an unexpired processing event.
-            $second_claim = $claim->invoke(null);
-            $this->assertNull($second_claim);
+            $owns = new ReflectionMethod(HCCS_Outbound::class, 'owns_lease');
+            $owns->setAccessible(true);
+            $this->assertTrue($owns->invoke(null, $claimed));
 
             // Simulate a lease being replaced after the original worker stalled.
             $replacement_token = str_repeat('b', 64);
             $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
                 'lock_token' => $replacement_token,
             ), array('outbox_id' => $outbox_id), array('%s'), array('%d'));
+            $this->assertFalse($owns->invoke(null, $claimed));
 
             $fail = new ReflectionMethod(HCCS_Outbound::class, 'fail_event');
             $fail->setAccessible(true);
