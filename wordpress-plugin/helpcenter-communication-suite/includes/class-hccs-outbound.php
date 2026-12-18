@@ -1,0 +1,220 @@
+<?php
+if (!defined('ABSPATH')) { exit; }
+
+/**
+ * WordPress-owned outbound delivery queue. SMTP2GO is only the transport.
+ * Configure HCCS_SMTP2GO_API_KEY in wp-config.php; never expose it to browsers.
+ */
+final class HCCS_Outbound {
+    private const CRON_HOOK = 'hccs_process_outbox';
+    private const API_URL = 'https://api.smtp2go.com/v3/email/send';
+    private const MAX_ATTEMPTS = 8;
+
+    public static function init(): void {
+        add_filter('cron_schedules', array(__CLASS__, 'cron_schedules'));
+        add_action(self::CRON_HOOK, array(__CLASS__, 'process_batch'));
+        if (!wp_next_scheduled(self::CRON_HOOK)) {
+            wp_schedule_event(time() + 30, 'hccs_every_minute', self::CRON_HOOK);
+        }
+    }
+
+    public static function cron_schedules(array $schedules): array {
+        $schedules['hccs_every_minute'] = array(
+            'interval' => 60,
+            'display' => __('Every minute (Communication Suite)', 'helpcenter-communication-suite'),
+        );
+        return $schedules;
+    }
+
+    public static function process_batch(): void {
+        for ($i = 0; $i < 10; $i++) {
+            $event = self::claim_next();
+            if (!$event) {
+                break;
+            }
+            self::deliver($event);
+        }
+    }
+
+    private static function claim_next(): ?array {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_outbox';
+        $now = current_time('mysql', true);
+        $stale = gmdate('Y-m-d H:i:s', time() - 600);
+
+        if ($wpdb->query('START TRANSACTION') === false) {
+            return null;
+        }
+        $event = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$table}
+             WHERE (status='pending' AND available_at <= %s)
+                OR (status='processing' AND locked_at IS NOT NULL AND locked_at < %s)
+             ORDER BY outbox_id ASC LIMIT 1 FOR UPDATE",
+            $now,
+            $stale
+        ), ARRAY_A);
+        if (!$event) {
+            $wpdb->query('COMMIT');
+            return null;
+        }
+        $attempts = (int) $event['attempts'] + 1;
+        $updated = $wpdb->update($table, array(
+            'status' => 'processing',
+            'attempts' => $attempts,
+            'locked_at' => $now,
+        ), array('outbox_id' => (int) $event['outbox_id']), array('%s','%d','%s'), array('%d'));
+        if ($updated !== 1) {
+            $wpdb->query('ROLLBACK');
+            return null;
+        }
+        $wpdb->query('COMMIT');
+        $event['attempts'] = $attempts;
+        return $event;
+    }
+
+    private static function deliver(array $event): void {
+        global $wpdb;
+        if (($event['event_type'] ?? '') !== 'email.send' || ($event['aggregate_type'] ?? '') !== 'message') {
+            self::fail_event($event, __('Unsupported outbox event type.', 'helpcenter-communication-suite'), true);
+            return;
+        }
+        $payload = json_decode((string) $event['payload'], true);
+        $message_id = absint($payload['message_id'] ?? $event['aggregate_id']);
+        if (!$message_id) {
+            self::fail_event($event, __('Outbox payload has no message ID.', 'helpcenter-communication-suite'), true);
+            return;
+        }
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT m.*, t.thread_id, t.customer_email, i.email_address AS inbox_email, i.display_name AS inbox_name,
+                    i.sending_enabled, i.status AS inbox_status
+             FROM {$wpdb->prefix}hccs_messages m
+             INNER JOIN {$wpdb->prefix}hccs_threads t ON t.thread_id=m.thread_id
+             INNER JOIN {$wpdb->prefix}hccs_inboxes i ON i.inbox_id=t.inbox_id
+             WHERE m.message_id=%d",
+            $message_id
+        ), ARRAY_A);
+        if (!$row || $row['direction'] !== 'outbound' || $row['visibility'] !== 'customer') {
+            self::fail_event($event, __('The queued message is missing or is not a customer-facing outbound message.', 'helpcenter-communication-suite'), true);
+            return;
+        }
+        if (empty($row['sending_enabled']) || $row['inbox_status'] !== 'active') {
+            self::fail_event($event, __('The sending inbox is disabled or inactive.', 'helpcenter-communication-suite'), true);
+            return;
+        }
+        if (!defined('HCCS_SMTP2GO_API_KEY') || !is_string(HCCS_SMTP2GO_API_KEY) || trim(HCCS_SMTP2GO_API_KEY) === '') {
+            self::fail_event($event, __('SMTP2GO is not configured. Define HCCS_SMTP2GO_API_KEY in wp-config.php.', 'helpcenter-communication-suite'), true);
+            return;
+        }
+        if (!is_email($row['inbox_email']) || !is_email($row['recipient_email'])) {
+            self::fail_event($event, __('The sender or recipient email address is invalid.', 'helpcenter-communication-suite'), true);
+            return;
+        }
+
+        $subject = sanitize_text_field((string) $row['subject']);
+        $body = (string) $row['text_body'];
+        if ($subject === '' || trim($body) === '') {
+            self::fail_event($event, __('The queued email has no subject or message body.', 'helpcenter-communication-suite'), true);
+            return;
+        }
+
+        $domain = substr(strrchr($row['inbox_email'], '@') ?: '@localhost.invalid', 1);
+        $rfc_message_id = (string) ($row['provider_message_id'] ?? '');
+        if ($rfc_message_id === '') {
+            $rfc_message_id = '<hccs-' . $message_id . '.' . wp_generate_password(12, false, false) . '@' . sanitize_text_field($domain) . '>';
+        }
+        $headers = array(
+            array('header' => 'Message-ID', 'value' => $rfc_message_id),
+        );
+        if (!empty($row['in_reply_to'])) {
+            $headers[] = array('header' => 'In-Reply-To', 'value' => self::clean_header((string) $row['in_reply_to']));
+        }
+        if (!empty($row['references_header'])) {
+            $headers[] = array('header' => 'References', 'value' => self::clean_header((string) $row['references_header']));
+        }
+
+        $sender_name = trim((string) $row['inbox_name']);
+        $sender = $sender_name !== '' ? $sender_name . ' <' . $row['inbox_email'] . '>' : $row['inbox_email'];
+        $response = wp_remote_post(self::API_URL, array(
+            'timeout' => 25,
+            'redirection' => 0,
+            'headers' => array(
+                'Content-Type' => 'application/json',
+                'Accept' => 'application/json',
+                'X-Smtp2go-Api-Key' => trim(HCCS_SMTP2GO_API_KEY),
+            ),
+            'body' => wp_json_encode(array(
+                'sender' => $sender,
+                'to' => array($row['recipient_email']),
+                'subject' => $subject,
+                'text_body' => $body,
+                'html_body' => nl2br(esc_html($body), false),
+                'custom_headers' => $headers,
+                'fastaccept' => true,
+            )),
+        ));
+
+        if (is_wp_error($response)) {
+            self::fail_event($event, $response->get_error_message(), false);
+            return;
+        }
+        $http_code = (int) wp_remote_retrieve_response_code($response);
+        $data = json_decode((string) wp_remote_retrieve_body($response), true);
+        $delivery = is_array($data) ? ($data['data'] ?? array()) : array();
+        $failed = !is_array($delivery) || !empty($delivery['failed']) || empty($delivery['succeeded']) || $http_code < 200 || $http_code >= 300;
+        if ($failed) {
+            $reason = 'SMTP2GO rejected the message (HTTP ' . $http_code . ').';
+            if (!empty($delivery['failures']) && is_array($delivery['failures'])) {
+                $reason .= ' ' . implode('; ', array_map('sanitize_text_field', $delivery['failures']));
+            } elseif (!empty($delivery['error'])) {
+                $reason .= ' ' . sanitize_text_field((string) $delivery['error']);
+            }
+            self::fail_event($event, $reason, $http_code >= 400 && $http_code < 500 && $http_code !== 429);
+            return;
+        }
+
+        $now = current_time('mysql', true);
+        $wpdb->update($wpdb->prefix . 'hccs_messages', array(
+            'provider_message_id' => $rfc_message_id,
+            'delivery_status' => 'sent',
+        ), array('message_id' => $message_id), array('%s','%s'), array('%d'));
+        $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
+            'status' => 'sent',
+            'locked_at' => null,
+        ), array('outbox_id' => (int) $event['outbox_id']), array('%s','%s'), array('%d'));
+        HCCS_Inboxes::audit('message.delivery_accepted', 'message', $message_id, array(
+            'smtp2go_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
+            'transport' => 'smtp2go',
+            'accepted_at' => $now,
+        ));
+    }
+
+    private static function fail_event(array $event, string $reason, bool $permanent): void {
+        global $wpdb;
+        $attempts = (int) ($event['attempts'] ?? 1);
+        $terminal = $permanent || $attempts >= self::MAX_ATTEMPTS;
+        $delay = min(3600, 60 * (2 ** min(6, max(0, $attempts - 1))));
+        $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
+            'status' => $terminal ? 'failed' : 'pending',
+            'available_at' => gmdate('Y-m-d H:i:s', time() + $delay),
+            'locked_at' => null,
+        ), array('outbox_id' => (int) $event['outbox_id']), array('%s','%s','%s'), array('%d'));
+        $payload = json_decode((string) ($event['payload'] ?? ''), true);
+        $message_id = absint($payload['message_id'] ?? $event['aggregate_id']);
+        if ($message_id) {
+            global $wpdb;
+            $wpdb->update($wpdb->prefix . 'hccs_messages', array(
+                'delivery_status' => $terminal ? 'failed' : 'queued',
+            ), array('message_id' => $message_id), array('%s'), array('%d'));
+            HCCS_Inboxes::audit($terminal ? 'message.delivery_failed' : 'message.delivery_retry', 'message', $message_id, array(
+                'attempt' => $attempts,
+                'reason' => sanitize_text_field($reason),
+                'retry' => !$terminal,
+            ));
+        }
+    }
+
+    private static function clean_header(string $value): string {
+        $value = preg_replace('/[\r\n]+/', ' ', $value);
+        return trim(substr((string) $value, 0, 900));
+    }
+}
