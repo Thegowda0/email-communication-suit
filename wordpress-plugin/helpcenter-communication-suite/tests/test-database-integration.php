@@ -736,4 +736,34 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             wp_set_current_user(0);
         }
     }
+
+    public function test_admin_team_rest_api_uses_wordpress_persistence(): void {
+        global $wpdb;
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        wp_set_current_user($admin_id);
+        $team_id = 0;
+        try {
+            do_action('rest_api_init', rest_get_server());
+            $create = new WP_REST_Request('POST', '/hccs/v1/admin/teams');
+            $create->set_header('content-type', 'application/json');
+            $create->set_body(wp_json_encode(array('team_name' => 'Support QA Team')));
+            $created = rest_get_server()->dispatch($create);
+            $this->assertSame(201, $created->get_status());
+            $team_id = (int) $created->get_data()['team_id'];
+            $this->assertGreaterThan(0, $team_id);
+
+            $list = new WP_REST_Request('GET', '/hccs/v1/admin/teams');
+            $listed = rest_get_server()->dispatch($list);
+            $this->assertSame(200, $listed->get_status());
+            $ids = array_map('intval', wp_list_pluck($listed->get_data()['items'], 'team_id'));
+            $this->assertContains($team_id, $ids);
+        } finally {
+            if ($team_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_team_members', array('team_id' => $team_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            }
+            wp_delete_user($admin_id);
+            wp_set_current_user(0);
+        }
+    }
 }
