@@ -6,6 +6,12 @@ workers_dev = true
 [vars]
 APP_ENV = "development"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "hccs-communication-dev"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
 [observability]
 enabled = true
 
@@ -15,6 +21,12 @@ head_sampling_rate = 1
 
 # Dedicated staging resources. Wrangler creates queue/DLQ resources on deploy;
 # D1 and R2 names/IDs must be provisioned and verified before deployment.
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "hccs-communication-staging"
+database_id = "REPLACE_AFTER_PROVISIONING"
+migrations_dir = "migrations"
+
 [env.staging.vars]
 APP_ENV = "staging"
 
