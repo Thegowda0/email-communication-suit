@@ -1545,6 +1545,65 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_admin_named_pool_rest_api_manages_members_and_eligibility(): void {
+        global $wpdb;
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_id = self::factory()->user->create();
+        $agent = get_user_by('id', $agent_id);
+        $agent->add_role('hc_support_agent');
+        $pool_key = 'rest-pool-' . strtolower(wp_generate_password(7, false, false));
+        $pool_id = 0;
+        wp_set_current_user($admin_id);
+        try {
+            do_action('rest_api_init', rest_get_server());
+            $create = new WP_REST_Request('POST', '/hccs/v1/admin/pools');
+            $create->set_header('content-type', 'application/json');
+            $create->set_body(wp_json_encode(array('pool_name'=>'REST QA Pool','pool_key'=>$pool_key)));
+            $created = rest_get_server()->dispatch($create);
+            $this->assertSame(201, $created->get_status());
+            $pool_id = (int) $created->get_data()['pool_id'];
+            $this->assertGreaterThan(0, $pool_id);
+
+            $member = new WP_REST_Request('POST', '/hccs/v1/admin/pools/' . $pool_key . '/members');
+            $member->set_header('content-type', 'application/json');
+            $member->set_body(wp_json_encode(array('user_id'=>$agent_id,'is_eligible'=>true)));
+            $saved = rest_get_server()->dispatch($member);
+            $this->assertSame(200, $saved->get_status());
+
+            $list = new WP_REST_Request('GET', '/hccs/v1/admin/pools');
+            $listed = rest_get_server()->dispatch($list);
+            $this->assertSame(200, $listed->get_status());
+            $pools = array_values(array_filter($listed->get_data()['items'], static function($pool) use ($pool_key) {
+                return $pool['pool_key'] === $pool_key;
+            }));
+            $this->assertCount(1, $pools);
+            $this->assertSame(1, (int) $pools[0]['member_count']);
+            $this->assertSame($agent_id, (int) $pools[0]['members'][0]['user_id']);
+            $this->assertSame(1, (int) $pools[0]['members'][0]['is_eligible']);
+
+            $member->set_body(wp_json_encode(array('user_id'=>$agent_id,'is_eligible'=>false)));
+            $updated = rest_get_server()->dispatch($member);
+            $this->assertSame(200, $updated->get_status());
+            $this->assertSame(false, $updated->get_data()['eligible']);
+
+            $delete = new WP_REST_Request('DELETE', '/hccs/v1/admin/pools/' . $pool_key . '/members/' . $agent_id);
+            $removed = rest_get_server()->dispatch($delete);
+            $this->assertSame(200, $removed->get_status());
+            $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_pool_members WHERE pool_id=%d AND user_id=%d",
+                $pool_id, $agent_id
+            )));
+        } finally {
+            if ($pool_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_pool_members', array('pool_id'=>$pool_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_pools', array('pool_id'=>$pool_id), array('%d'));
+            }
+            wp_delete_user($agent_id);
+            wp_delete_user($admin_id);
+            wp_set_current_user(0);
+        }
+    }
+
     public function test_inbox_creation_persists_validated_route_atomically(): void {
         global $wpdb;
         $team_id = HCCS_Teams::create(array('team_name' => 'Inbox Routing ' . wp_generate_password(6, false, false)));
