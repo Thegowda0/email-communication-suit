@@ -46,7 +46,7 @@ final class HCCS_Admin {
         foreach (array(__('Email inboxes', 'helpcenter-communication-suite') => $inboxes, __('Email threads', 'helpcenter-communication-suite') => $threads, __('Teams', 'helpcenter-communication-suite') => $teams) as $label => $count) {
             echo '<div class="card" style="min-width:180px;padding:16px"><h2 style="margin:0 0 10px">' . esc_html($label) . '</h2><strong style="font-size:28px">' . esc_html((string) $count) . '</strong></div>';
         }
-        echo '</div><div class="notice notice-info" style="margin-top:18px"><p>' . esc_html__('Foundation phase: inbox registration and protected REST endpoints are available. Cloudflare provisioning and inbound/outbound email are not yet connected.', 'helpcenter-communication-suite') . '</p></div></div>';
+        echo '</div><div class="notice notice-info" style="margin-top:18px"><p>' . esc_html__('The WordPress outbox worker now sends queued customer replies through SMTP2GO when HCCS_SMTP2GO_API_KEY is configured. Provider acceptance is not final delivery confirmation; live sender verification and end-to-end testing are still required. Cloudflare inbound transport is not yet connected.', 'helpcenter-communication-suite') . '</p></div></div>';
     }
 
     public static function create_inbox(): void {
