@@ -57,13 +57,48 @@ final class HCCS_Inboxes {
 
     public static function audit(string $event, string $type, int $id, array $details = array()): void {
         global $wpdb;
-        $wpdb->insert($wpdb->prefix . 'hccs_audit', array(
+        $table = $wpdb->prefix . 'hccs_audit';
+        $row = array(
             'actor_user_id' => get_current_user_id() ?: null,
             'event_type' => strtolower((string) preg_replace('/[^a-zA-Z0-9_.-]/', '', $event)),
             'object_type' => sanitize_key($type),
             'object_id' => $id,
             'details_json' => wp_json_encode($details),
             'created_at' => current_time('mysql', true),
-        ));
+        );
+
+        // Serialize writers so concurrent requests cannot fork the hash chain.
+        $lock_name = 'hccs_audit_' . substr(md5($wpdb->prefix), 0, 24);
+        $locked = (int) $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, 5)', $lock_name)) === 1;
+        if (!$locked) {
+            // Preserve the event even if the DB advisory lock is unavailable.
+            // The integrity verifier will flag this unchained record.
+            $wpdb->insert($table, $row);
+            return;
+        }
+
+        try {
+            $previous = (string) $wpdb->get_var("SELECT event_hash FROM {$table} WHERE event_hash IS NOT NULL ORDER BY audit_id DESC LIMIT 1");
+            if ($previous === '') $previous = str_repeat('0', 64);
+            if ($wpdb->insert($table, $row) === false) return;
+            $audit_id = (int) $wpdb->insert_id;
+            $payload = array(
+                'audit_id' => $audit_id,
+                'actor_user_id' => $row['actor_user_id'] === null ? null : (int) $row['actor_user_id'],
+                'event_type' => $row['event_type'],
+                'object_type' => $row['object_type'],
+                'object_id' => (int) $row['object_id'],
+                'details_json' => $row['details_json'],
+                'created_at' => $row['created_at'],
+                'previous_hash' => $previous,
+            );
+            $canonical = wp_json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $secret = function_exists('wp_salt') ? wp_salt('auth') : '';
+            if (!is_string($canonical) || $secret === '') return;
+            $hash = hash_hmac('sha256', $canonical, $secret);
+            $wpdb->update($table, array('previous_hash' => $previous, 'event_hash' => $hash), array('audit_id' => $audit_id), array('%s','%s'), array('%d'));
+        } finally {
+            $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock_name));
+        }
     }
 }
