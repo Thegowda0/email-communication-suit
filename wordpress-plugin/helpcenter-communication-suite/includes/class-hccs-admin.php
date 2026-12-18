@@ -304,54 +304,56 @@ final class HCCS_Admin {
     public static function retry_delivery(): void {
         if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
         check_admin_referer('hccs_retry_delivery');
-        global $wpdb;
-        $outbox_id = absint($_POST['outbox_id'] ?? 0);
-        $table = $wpdb->prefix . 'hccs_outbox';
-        $message_table = $wpdb->prefix . 'hccs_messages';
-        $result = 'error';
-        if ($outbox_id && $wpdb->query('START TRANSACTION') !== false) {
-            $event = $wpdb->get_row($wpdb->prepare(
-                "SELECT * FROM {$table} WHERE outbox_id=%d FOR UPDATE",
-                $outbox_id
-            ), ARRAY_A);
-            if ($event && $event['status'] === 'failed' && $event['event_type'] === 'email.send' && $event['aggregate_type'] === 'message') {
-                $payload = json_decode((string) $event['payload'], true);
-                $message_id = absint($payload['message_id'] ?? $event['aggregate_id']);
-                $message = $wpdb->get_row($wpdb->prepare(
-                    "SELECT message_id,delivery_status,direction,visibility FROM {$message_table} WHERE message_id=%d FOR UPDATE",
-                    $message_id
-                ), ARRAY_A);
-                if ($message && $message['direction'] === 'outbound' && $message['visibility'] === 'customer' && $message['delivery_status'] === 'failed') {
-                    $outbox_updated = $wpdb->update($table, array(
-                        'status' => 'pending',
-                        'attempts' => 0,
-                        'available_at' => current_time('mysql', true),
-                        'locked_at' => null,
-                        'lock_token' => '',
-                    ), array('outbox_id' => $outbox_id, 'status' => 'failed'), array('%s','%d','%s','%s','%s'), array('%d','%s'));
-                    $message_updated = $outbox_updated === 1 ? $wpdb->update($message_table, array(
-                        'delivery_status' => 'queued',
-                    ), array('message_id' => $message_id, 'delivery_status' => 'failed'), array('%s'), array('%d','%s')) : false;
-                    if ($outbox_updated === 1 && $message_updated === 1 && $wpdb->query('COMMIT') !== false) {
-                        HCCS_Inboxes::audit('message.delivery_manual_retry', 'message', $message_id, array(
-                            'outbox_id' => $outbox_id,
-                            'previous_attempts' => (int) $event['attempts'],
-                        ));
-                        $result = 'queued';
-                    } else {
-                        $wpdb->query('ROLLBACK');
-                    }
-                } else {
-                    $wpdb->query('ROLLBACK');
-                    $result = 'invalid';
-                }
-            } else {
-                $wpdb->query('ROLLBACK');
-                $result = 'invalid';
-            }
-        }
+        $result = self::retry_delivery_record(absint($_POST['outbox_id'] ?? 0));
         wp_safe_redirect(add_query_arg(array('page' => 'hccs-delivery', 'hccs_result' => $result), admin_url('admin.php')));
         exit;
+    }
+
+    /** Transactional retry primitive, kept separate for integration testing. */
+    private static function retry_delivery_record(int $outbox_id): string {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_outbox';
+        $message_table = $wpdb->prefix . 'hccs_messages';
+        if (!$outbox_id || $wpdb->query('START TRANSACTION') === false) {
+            return 'error';
+        }
+        $event = $wpdb->get_row($wpdb->prepare(
+            "SELECT * FROM {$table} WHERE outbox_id=%d FOR UPDATE",
+            $outbox_id
+        ), ARRAY_A);
+        if (!$event || $event['status'] !== 'failed' || $event['event_type'] !== 'email.send' || $event['aggregate_type'] !== 'message') {
+            $wpdb->query('ROLLBACK');
+            return 'invalid';
+        }
+        $payload = json_decode((string) $event['payload'], true);
+        $message_id = absint($payload['message_id'] ?? $event['aggregate_id']);
+        $message = $wpdb->get_row($wpdb->prepare(
+            "SELECT message_id,delivery_status,direction,visibility FROM {$message_table} WHERE message_id=%d FOR UPDATE",
+            $message_id
+        ), ARRAY_A);
+        if (!$message || $message['direction'] !== 'outbound' || $message['visibility'] !== 'customer' || $message['delivery_status'] !== 'failed') {
+            $wpdb->query('ROLLBACK');
+            return 'invalid';
+        }
+        $outbox_updated = $wpdb->update($table, array(
+            'status' => 'pending',
+            'attempts' => 0,
+            'available_at' => current_time('mysql', true),
+            'locked_at' => null,
+            'lock_token' => '',
+        ), array('outbox_id' => $outbox_id, 'status' => 'failed'), array('%s','%d','%s','%s','%s'), array('%d','%s'));
+        $message_updated = $outbox_updated === 1 ? $wpdb->update($message_table, array(
+            'delivery_status' => 'queued',
+        ), array('message_id' => $message_id, 'delivery_status' => 'failed'), array('%s'), array('%d','%s')) : false;
+        if ($outbox_updated !== 1 || $message_updated !== 1 || $wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return 'error';
+        }
+        HCCS_Inboxes::audit('message.delivery_manual_retry', 'message', $message_id, array(
+            'outbox_id' => $outbox_id,
+            'previous_attempts' => (int) $event['attempts'],
+        ));
+        return 'queued';
     }
 
     public static function delivery_queue(): void {
