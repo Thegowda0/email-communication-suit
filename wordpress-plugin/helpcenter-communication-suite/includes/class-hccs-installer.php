@@ -57,7 +57,7 @@ final class HCCS_Installer {
             PRIMARY KEY  (inbox_id),
             UNIQUE KEY email_address (email_address),
             KEY status (status)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}teams (
             team_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -69,7 +69,7 @@ final class HCCS_Installer {
             updated_at datetime NOT NULL,
             PRIMARY KEY  (team_id),
             UNIQUE KEY team_slug (team_slug)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}team_members (
             team_id bigint(20) unsigned NOT NULL,
@@ -80,7 +80,7 @@ final class HCCS_Installer {
             created_at datetime NOT NULL,
             PRIMARY KEY  (team_id,user_id),
             KEY user_id (user_id)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}agent_presence (
             user_id bigint(20) unsigned NOT NULL,
@@ -90,7 +90,7 @@ final class HCCS_Installer {
             updated_at datetime NOT NULL,
             PRIMARY KEY  (user_id),
             KEY availability_status (availability_status)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}routes (
             route_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -105,7 +105,7 @@ final class HCCS_Installer {
             PRIMARY KEY  (route_id),
             KEY inbox_status (inbox_id,status),
             KEY pool_key (pool_key)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}threads (
             thread_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -126,7 +126,7 @@ final class HCCS_Installer {
             KEY assigned_status (assigned_user_id,status),
             KEY inbox_status (inbox_id,status),
             KEY customer_email (customer_email)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}messages (
             message_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -148,7 +148,7 @@ final class HCCS_Installer {
             UNIQUE KEY provider_message_id (provider_message_id),
             KEY thread_created (thread_id,created_at),
             KEY actor_user_id (actor_user_id)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}attachments (
             attachment_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -161,7 +161,7 @@ final class HCCS_Installer {
             created_at datetime NOT NULL,
             PRIMARY KEY  (attachment_id),
             KEY message_id (message_id)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}outbox (
             outbox_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -178,7 +178,7 @@ final class HCCS_Installer {
             PRIMARY KEY  (outbox_id),
             UNIQUE KEY event_key (event_key),
             KEY status_available (status,available_at)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}audit (
             audit_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -191,7 +191,7 @@ final class HCCS_Installer {
             PRIMARY KEY  (audit_id),
             KEY object_lookup (object_type,object_id),
             KEY actor_created (actor_user_id,created_at)
-        ) {$charset};";
+        ) {$charset} ENGINE=InnoDB;";
 
         foreach ($sql as $statement) { dbDelta($statement); }
     }
