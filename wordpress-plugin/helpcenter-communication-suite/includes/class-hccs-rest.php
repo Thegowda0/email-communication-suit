@@ -130,6 +130,16 @@ final class HCCS_REST {
             'callback' => array(__CLASS__, 'health'),
             'permission_callback' => '__return_true',
         ));
+        register_rest_route('hccs/v1', '/admin/inboxes/(?P<inbox_id>\\d+)/route', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'save_inbox_route'),
+            'permission_callback' => static function (): bool { return HCCS_Authorization::can_manage_suite(); },
+            'args' => array(
+                'inbox_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+                'routing_mode' => array('type' => 'string', 'required' => true, 'enum' => array('team', 'shared_pool', 'manual')),
+                'team_id' => array('type' => 'integer', 'minimum' => 0, 'default' => 0),
+            ),
+        ));
         register_rest_route('hccs/v1', '/admin/inboxes', array(
             array(
                 'methods' => WP_REST_Server::READABLE,
@@ -299,6 +309,22 @@ final class HCCS_REST {
             'service' => 'helpcenter-communication-suite',
             'version' => HCCS_VERSION,
             'status' => 'wordpress_plugin_ready',
+        ), 200);
+    }
+
+    public static function save_inbox_route(WP_REST_Request $request) {
+        $result = HCCS_Teams::save_inbox_route(
+            absint($request->get_param('inbox_id')),
+            sanitize_key((string) $request->get_param('routing_mode')),
+            absint($request->get_param('team_id'))
+        );
+        if (is_wp_error($result)) {
+            return new WP_Error($result->get_error_code(), $result->get_error_message(), array('status' => 400));
+        }
+        return new WP_REST_Response(array(
+            'saved' => true,
+            'inbox_id' => absint($request->get_param('inbox_id')),
+            'route' => HCCS_Teams::route_for_inbox(absint($request->get_param('inbox_id'))),
         ), 200);
     }
 
