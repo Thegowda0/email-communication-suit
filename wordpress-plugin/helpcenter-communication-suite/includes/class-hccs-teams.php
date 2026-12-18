@@ -226,10 +226,11 @@ final class HCCS_Teams {
     public static function routes(): array {
         global $wpdb;
         return $wpdb->get_results(
-            "SELECT r.*, i.email_address, t.team_name
+            "SELECT r.*, i.email_address, t.team_name, p.pool_name
              FROM {$wpdb->prefix}hccs_routes r
              INNER JOIN {$wpdb->prefix}hccs_inboxes i ON i.inbox_id=r.inbox_id
              LEFT JOIN {$wpdb->prefix}hccs_teams t ON t.team_id=r.team_id
+             LEFT JOIN {$wpdb->prefix}hccs_pools p ON p.pool_key=r.pool_key
              WHERE r.status='active' ORDER BY i.email_address ASC",
             ARRAY_A
         ) ?: array();
