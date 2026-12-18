@@ -20,6 +20,7 @@ require_once HCCS_DIR . 'includes/class-hccs-teams.php';
 require_once HCCS_DIR . 'includes/class-hccs-threads.php';
 require_once HCCS_DIR . 'includes/class-hccs-inbound.php';
 require_once HCCS_DIR . 'includes/class-hccs-attachments.php';
+require_once HCCS_DIR . 'includes/class-hccs-internal-messaging.php';
 require_once HCCS_DIR . 'includes/class-hccs-rest.php';
 require_once HCCS_DIR . 'includes/class-hccs-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-portal.php';
