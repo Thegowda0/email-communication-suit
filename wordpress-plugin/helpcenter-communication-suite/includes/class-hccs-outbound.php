@@ -237,7 +237,9 @@ final class HCCS_Outbound {
 
         $now = current_time('mysql', true);
         $message_table = $wpdb->prefix . 'hccs_messages';
-        // Fence finalization: a stale worker cannot overwrite a newer claim.
+        // Finalize queue and message state atomically. A stale worker cannot
+        // overwrite a newer claim, and a DB failure cannot split their status.
+        if ($wpdb->query('START TRANSACTION') === false) return;
         $finalized = $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
             'status' => 'sent',
             'locked_at' => null,
@@ -247,19 +249,27 @@ final class HCCS_Outbound {
             'status' => 'processing',
             'lock_token' => (string) ($event['lock_token'] ?? ''),
         ), array('%s','%s','%s'), array('%d','%s','%s'));
-        if ($finalized !== 1) return;
-        $wpdb->update($message_table, array(
-            'provider_message_id' => $rfc_message_id,
-            'provider_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
-        ), array('message_id' => $message_id), array('%s','%s'), array('%d'));
+        if ($finalized !== 1) {
+            $wpdb->query('ROLLBACK');
+            return;
+        }
         // A webhook can arrive before the send API response. Never overwrite a
         // final provider event with the older "processed" acceptance state.
-        $wpdb->query($wpdb->prepare(
+        $message_updated = $wpdb->query($wpdb->prepare(
             "UPDATE {$message_table}
-             SET delivery_status='sent', provider_delivery_status='processed'
-             WHERE message_id=%d AND delivery_status='queued' AND provider_delivery_status='unknown'",
+             SET provider_message_id=%s,
+                 provider_email_id=%s,
+                 delivery_status=IF(delivery_status='queued' AND provider_delivery_status='unknown','sent',delivery_status),
+                 provider_delivery_status=IF(delivery_status='queued' AND provider_delivery_status='unknown','processed',provider_delivery_status)
+             WHERE message_id=%d",
+            $rfc_message_id,
+            sanitize_text_field((string) ($delivery['email_id'] ?? '')),
             $message_id
         ));
+        if ($message_updated === false || $wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return;
+        }
         HCCS_Inboxes::audit('message.delivery_accepted', 'message', $message_id, array(
             'smtp2go_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
             'transport' => 'smtp2go',
@@ -295,20 +305,33 @@ final class HCCS_Outbound {
         $attempts = (int) ($event['attempts'] ?? 1);
         $terminal = $permanent || $attempts >= self::MAX_ATTEMPTS;
         $delay = min(3600, 60 * (2 ** min(6, max(0, $attempts - 1))));
+        if ($wpdb->query('START TRANSACTION') === false) return;
         $updated = $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
             'status' => $terminal ? 'failed' : 'pending',
             'available_at' => gmdate('Y-m-d H:i:s', time() + $delay),
             'locked_at' => null,
             'lock_token' => '',
         ), array('outbox_id' => (int) $event['outbox_id'], 'status' => 'processing', 'lock_token' => (string)($event['lock_token'] ?? '')), array('%s','%s','%s','%s'), array('%d','%s','%s'));
-        if ($updated !== 1) return;
+        if ($updated !== 1) {
+            $wpdb->query('ROLLBACK');
+            return;
+        }
         $payload = json_decode((string) ($event['payload'] ?? ''), true);
         $message_id = absint($payload['message_id'] ?? $event['aggregate_id']);
         if ($message_id) {
-            global $wpdb;
-            $wpdb->update($wpdb->prefix . 'hccs_messages', array(
+            $message_updated = $wpdb->update($wpdb->prefix . 'hccs_messages', array(
                 'delivery_status' => $terminal ? 'failed' : 'queued',
             ), array('message_id' => $message_id), array('%s'), array('%d'));
+            if ($message_updated === false) {
+                $wpdb->query('ROLLBACK');
+                return;
+            }
+        }
+        if ($wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return;
+        }
+        if ($message_id) {
             HCCS_Inboxes::audit($terminal ? 'message.delivery_failed' : 'message.delivery_retry', 'message', $message_id, array(
                 'attempt' => $attempts,
                 'reason' => sanitize_text_field($reason),
