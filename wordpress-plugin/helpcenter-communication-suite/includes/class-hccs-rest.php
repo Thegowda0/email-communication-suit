@@ -146,6 +146,7 @@ final class HCCS_REST {
                     'receiving_enabled' => array('type' => 'boolean', 'default' => true),
                     'sending_enabled' => array('type' => 'boolean', 'default' => true),
                     'routing_mode' => array('type' => 'string', 'enum' => array('team','shared_pool','manual'), 'default' => 'team'),
+                    'team_id' => array('type' => 'integer', 'minimum' => 0, 'default' => 0),
                 ),
             ),
         ));
