@@ -3,8 +3,8 @@ if (!defined('ABSPATH')) { exit; }
 
 /**
  * Dedicated front-end entry points for the Communication Suite.
- * Authentication uses WordPress credentials, but authorization is based only
- * on Communication Suite capabilities; agent accounts never inherit site-admin rights.
+ * Authentication uses the existing WordPress account. Authorization reuses
+ * HelpCenter/HCK agent and supervisor identity without creating new suite roles.
  */
 final class HCCS_Portal {
     public static function init(): void {
@@ -104,7 +104,7 @@ final class HCCS_Portal {
             }
         }
         self::html_start($title);
-        echo '<main class="hccs-auth"><h1>' . esc_html($title) . '</h1><p>' . esc_html__('Use your Communication Suite account credentials.', 'helpcenter-communication-suite') . '</p>';
+        echo '<main class="hccs-auth"><h1>' . esc_html($title) . '</h1><p>' . esc_html__('Sign in with your existing HelpCenter agent or administrator account.', 'helpcenter-communication-suite') . '</p>';
         if ($error !== '') echo '<div class="hccs-error" role="alert">' . esc_html($error) . '</div>';
         echo '<form method="post" autocomplete="on">';
         wp_nonce_field('hccs_' . $area . '_login', 'hccs_login_nonce');
