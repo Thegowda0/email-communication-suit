@@ -58,6 +58,10 @@ describe("raw MIME parsing", () => {
     const parsed = await PostalMime.parse(new TextEncoder().encode(raw));
     expect(parsed.attachments).toHaveLength(1);
     expect(parsed.attachments[0].filename).toBe("details.txt");
-    expect(new TextDecoder().decode(parsed.attachments[0].content)).toBe("Hello from attachment");
+    const attachmentContent = parsed.attachments[0].content;
+    const decoded = typeof attachmentContent === "string"
+      ? attachmentContent
+      : new TextDecoder().decode(attachmentContent);
+    expect(decoded).toBe("Hello from attachment");
   });
 });
