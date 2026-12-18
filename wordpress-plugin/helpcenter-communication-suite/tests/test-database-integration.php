@@ -1431,6 +1431,35 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_named_pool_membership_and_inbox_routing_are_wordpress_native(): void {
+        global $wpdb;
+        $role = get_role('hc_support_agent');
+        if (!$role) add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access'=>true,'hck_reply_tickets'=>true));
+        else { $role->add_cap('hc_agent_portal_access'); $role->add_cap('hck_reply_tickets'); }
+        $agent_id = self::factory()->user->create(array('role'=>'hc_support_agent'));
+        wp_set_current_user($agent_id);
+        $pool_key = 'qa-pool-' . strtolower(wp_generate_password(8,false,false));
+        $pool_id = 0; $inbox_id = 0;
+        try {
+            $pool_id = HCCS_Teams::create_pool(array('pool_name'=>'QA Shared Pool','pool_key'=>$pool_key));
+            $this->assertNotWPError($pool_id);
+            $this->assertTrue(HCCS_Teams::save_pool_member($pool_key,$agent_id,true));
+            $pools = array_values(array_filter(HCCS_Teams::all_pools(), static function($p) use($pool_key){return $p['pool_key']===$pool_key;}));
+            $this->assertCount(1,$pools);
+            $this->assertSame(1,(int)$pools[0]['member_count']);
+            $inbox = HCCS_Inboxes::create(array('email_address'=>'pool-'.$pool_key.'@example.net','display_name'=>'Named pool test','receiving_enabled'=>true,'sending_enabled'=>true,'routing_mode'=>'pool','pool_key'=>$pool_key));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int)$inbox['inbox_id'];
+            $route = HCCS_Teams::route_for_inbox($inbox_id);
+            $this->assertSame('pool',$route['route_mode']);
+            $this->assertSame($pool_key,$route['pool_key']);
+        } finally {
+            if ($inbox_id) { $wpdb->delete($wpdb->prefix.'hccs_routes',array('inbox_id'=>$inbox_id),array('%d')); $wpdb->delete($wpdb->prefix.'hccs_inboxes',array('inbox_id'=>$inbox_id),array('%d')); }
+            if ($pool_id) { $wpdb->delete($wpdb->prefix.'hccs_pool_members',array('pool_id'=>$pool_id),array('%d')); $wpdb->delete($wpdb->prefix.'hccs_pools',array('pool_id'=>$pool_id),array('%d')); }
+            wp_delete_user($agent_id); wp_set_current_user(0);
+        }
+    }
+
     public function test_agent_presence_rest_endpoint_updates_only_current_user(): void {
         add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access' => true));
         $admin_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
