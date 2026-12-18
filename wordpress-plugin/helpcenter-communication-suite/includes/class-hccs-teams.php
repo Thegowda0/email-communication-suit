@@ -419,6 +419,42 @@ final class HCCS_Teams {
         return array('assigned' => true, 'user_id' => (int) $chosen['user_id'], 'team_id' => $mode === 'team' ? (int) $chosen['team_id'] : 0);
     }
 
+    /**
+     * Retry assignment for a bounded batch of open, unassigned routed conversations.
+     * This recovers from temporary agent unavailability or transient assignment errors
+     * without requiring another customer email to arrive.
+     */
+    public static function retry_unassigned_threads(int $limit = 50): array {
+        global $wpdb;
+        $limit = max(1, min(200, $limit));
+        $threads = $wpdb->prefix . 'hccs_threads';
+        $routes = $wpdb->prefix . 'hccs_routes';
+        $ids = $wpdb->get_col($wpdb->prepare(
+            "SELECT t.thread_id
+             FROM {$threads} t
+             INNER JOIN {$routes} r ON r.inbox_id=t.inbox_id AND r.status='active'
+             WHERE t.assigned_user_id IS NULL
+               AND t.status NOT IN ('closed','archived')
+               AND r.route_mode IN ('team','shared_pool')
+             ORDER BY t.last_message_at ASC, t.thread_id ASC
+             LIMIT %d",
+            $limit
+        )) ?: array();
+
+        $result = array('examined' => count($ids), 'assigned' => 0, 'unassigned' => 0, 'failed' => 0);
+        foreach ($ids as $thread_id) {
+            $assignment = self::assign_thread((int) $thread_id);
+            if (is_wp_error($assignment)) {
+                $result['failed']++;
+            } elseif (!empty($assignment['assigned'])) {
+                $result['assigned']++;
+            } else {
+                $result['unassigned']++;
+            }
+        }
+        return $result;
+    }
+
     public static function is_active_team(int $team_id): bool {
         return $team_id > 0 && self::team_exists($team_id);
     }
