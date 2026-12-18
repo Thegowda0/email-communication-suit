@@ -152,6 +152,86 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_inbound_reply_uses_message_references_to_reuse_customer_thread(): void {
+        global $wpdb;
+        $address = 'thread-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $first_provider_id = '<' . wp_generate_uuid4() . '@example.net>';
+        $reply_provider_id = '<' . wp_generate_uuid4() . '@example.net>';
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'display_name' => 'Inbound threading integration test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+
+        $first_raw = "From: Test Customer <customer@example.org>\\r\\n"
+            . "To: {$address}\\r\\n"
+            . "Message-ID: {$first_provider_id}\\r\\n"
+            . "Subject: Order support question\\r\\n"
+            . "MIME-Version: 1.0\\r\\n"
+            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
+            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
+            . "I need help with my order.";
+        $first_request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+        $first_request->set_body(wp_json_encode(array('raw_mime' => base64_encode($first_raw))));
+
+        $reply_raw = "From: Test Customer <customer@example.org>\\r\\n"
+            . "To: {$address}\\r\\n"
+            . "Message-ID: {$reply_provider_id}\\r\\n"
+            . "In-Reply-To: {$first_provider_id}\\r\\n"
+            . "References: {$first_provider_id}\\r\\n"
+            . "Subject: Re: Order support question\\r\\n"
+            . "MIME-Version: 1.0\\r\\n"
+            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
+            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
+            . "Here is the order number.";
+        $reply_request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+        $reply_request->set_body(wp_json_encode(array('raw_mime' => base64_encode($reply_raw))));
+
+        try {
+            $first = HCCS_Inbound::receive($first_request);
+            $this->assertInstanceOf(WP_REST_Response::class, $first);
+            $this->assertSame(201, $first->get_status());
+            $first_data = $first->get_data();
+            $this->assertTrue($first_data['new_thread']);
+
+            $reply = HCCS_Inbound::receive($reply_request);
+            $this->assertInstanceOf(WP_REST_Response::class, $reply);
+            $this->assertSame(201, $reply->get_status());
+            $reply_data = $reply->get_data();
+            $this->assertFalse($reply_data['duplicate']);
+            $this->assertFalse($reply_data['new_thread']);
+            $this->assertSame($first_data['thread_id'], $reply_data['thread_id']);
+
+            $this->assertSame(2, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE thread_id=%d AND direction='inbound'",
+                (int) $first_data['thread_id']
+            )));
+        } finally {
+            $provider_ids = array($first_provider_id, $reply_provider_id);
+            $placeholders = implode(',', array_fill(0, count($provider_ids), '%s'));
+            $message_ids = $wpdb->get_col($wpdb->prepare(
+                "SELECT message_id FROM {$wpdb->prefix}hccs_messages WHERE provider_message_id IN ({$placeholders})",
+                ...$provider_ids
+            ));
+            if ($message_ids) {
+                $ids = implode(',', array_map('absint', $message_ids));
+                $thread_ids = $wpdb->get_col("SELECT DISTINCT thread_id FROM {$wpdb->prefix}hccs_messages WHERE message_id IN ({$ids})");
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('provider_message_id' => $first_provider_id), array('%s'));
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('provider_message_id' => $reply_provider_id), array('%s'));
+                foreach ($thread_ids as $thread_id) {
+                    $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => (int) $thread_id), array('%d'));
+                }
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_inbound_events', array('provider_message_id' => $first_provider_id), array('%s'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inbound_events', array('provider_message_id' => $reply_provider_id), array('%s'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+        }
+    }
+
     public function test_assignment_returns_no_route_for_unrouted_thread(): void {
         global $wpdb;
         $now = current_time('mysql', true);
