@@ -28,6 +28,7 @@ require_once HCCS_DIR . 'includes/class-hccs-rest.php';
 require_once HCCS_DIR . 'includes/class-hccs-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-audit-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-retention-admin.php';
+require_once HCCS_DIR . 'includes/class-hccs-health-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-portal.php';
 
 register_activation_hook(__FILE__, static function (): void {
@@ -48,6 +49,7 @@ add_action('plugins_loaded', static function (): void {
     HCCS_Portal::init();
     HCCS_Audit_Admin::init();
     HCCS_Retention_Admin::init();
+    HCCS_Health_Admin::init();
     add_action('hccs_thread_created', static function ($thread_id): void {
         HCCS_Teams::assign_thread(absint($thread_id));
     }, 20, 1);
