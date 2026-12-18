@@ -45,7 +45,7 @@ final class HCCS_Internal_Messaging {
         return $messages;
     }
 
-    public static function send(int $conversation_id, int $user_id, string $body) {
+    public static function send(int $conversation_id, int $user_id, string $body, array $file = array()) {
         $body = trim(sanitize_textarea_field($body));
         if ($body === '' || strlen($body) > 20000) {
             return new WP_Error('hccs_internal_message_invalid', __('Enter a message of up to 20,000 characters.', 'helpcenter-communication-suite'));
