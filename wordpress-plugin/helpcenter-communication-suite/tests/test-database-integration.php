@@ -705,4 +705,35 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             wp_set_current_user(0);
         }
     }
+
+    public function test_agent_presence_rest_endpoint_updates_only_current_user(): void {
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $other_id = self::factory()->user->create(array('role' => 'administrator'));
+        wp_set_current_user($admin_id);
+        try {
+            do_action('rest_api_init', rest_get_server());
+            $get = new WP_REST_Request('GET', '/hccs/v1/agent/presence');
+            $response = rest_get_server()->dispatch($get);
+            $this->assertSame(200, $response->get_status());
+            $this->assertSame('unavailable', $response->get_data()['availability_status']);
+
+            $save = new WP_REST_Request('POST', '/hccs/v1/agent/presence');
+            $save->set_header('content-type', 'application/json');
+            $save->set_body(wp_json_encode(array(
+                'availability_status' => 'available',
+                'max_open_threads' => 7,
+            )));
+            $saved = rest_get_server()->dispatch($save);
+            $this->assertSame(200, $saved->get_status());
+            $this->assertSame('available', $saved->get_data()['availability_status']);
+            $this->assertSame(7, (int) $saved->get_data()['max_open_threads']);
+            $this->assertSame('unavailable', HCCS_Teams::get_agent_presence($other_id)['availability_status']);
+        } finally {
+            global $wpdb;
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $admin_id), array('%d'));
+            wp_delete_user($admin_id);
+            wp_delete_user($other_id);
+            wp_set_current_user(0);
+        }
+    }
 }
