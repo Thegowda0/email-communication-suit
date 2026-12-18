@@ -463,18 +463,16 @@ HCCSJS;
         if (isset($_GET['sent'])) echo '<div class="hccs-notice">' . esc_html__('Internal message sent.', 'helpcenter-communication-suite') . '</div>';
         if (isset($_GET['members_updated'])) echo '<div class="hccs-notice">' . esc_html__('Group membership updated.', 'helpcenter-communication-suite') . '</div>';
         echo '<section id="hccs-internal-notifications" class="hccs-panel hccs-internal-notifications"><h2>' . esc_html__('Unread internal notifications', 'helpcenter-communication-suite') . ' <span id="hccs-unread-total" class="hccs-unread-total">' . esc_html((string)count($notifications)) . '</span> <button type="button" id="hccs-enable-desktop-notifications" class="hccs-link-button">' . esc_html__('Enable desktop alerts', 'helpcenter-communication-suite') . '</button></h2>';
-        if (!$notifications) echo '<p class="hccs-muted">' . esc_html__('You are all caught up.', 'helpcenter-communication-suite') . '</p>';
-        else {
-            echo '<ul>';
-            foreach ($notifications as $notification) {
-                $target_id = (int)$notification['conversation_id'];
-                $label = $notification['conversation_type'] === 'group' ? $notification['title'] : self::direct_conversation_title($target_id, $user_id);
-                $target_url = add_query_arg(array('tab'=>'internal','conversation'=>$target_id), home_url('/communication/agent/'));
-                $preview = wp_trim_words((string)$notification['message_body'], 14);
-                echo '<li><a href="' . esc_url($target_url) . '"><strong>' . esc_html($label) . '</strong><span>' . esc_html($notification['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ': ' . esc_html($preview) . '</span><small>' . esc_html($notification['created_at']) . '</small></a></li>';
-            }
-            echo '</ul>';
+        if (!$notifications) echo '<p class="hccs-muted" id="hccs-notification-empty">' . esc_html__('You are all caught up.', 'helpcenter-communication-suite') . '</p>';
+        echo '<ul id="hccs-notification-list">';
+        foreach ($notifications as $notification) {
+            $target_id = (int)$notification['conversation_id'];
+            $label = $notification['conversation_type'] === 'group' ? $notification['title'] : self::direct_conversation_title($target_id, $user_id);
+            $target_url = add_query_arg(array('tab'=>'internal','conversation'=>$target_id), home_url('/communication/agent/'));
+            $preview = wp_trim_words((string)$notification['message_body'], 14);
+            echo '<li><a href="' . esc_url($target_url) . '"><strong>' . esc_html($label) . '</strong><span>' . esc_html($notification['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ': ' . esc_html($preview) . '</span><small>' . esc_html($notification['created_at']) . '</small></a></li>';
         }
+        echo '</ul>';
         echo '</section>';
         echo '<div class="hccs-internal-layout"><aside class="hccs-panel"><h2>' . esc_html__('Team conversations', 'helpcenter-communication-suite') . '</h2>';
         if (!$conversations) echo '<p class="hccs-muted">' . esc_html__('No internal conversations yet. Start a direct message below.', 'helpcenter-communication-suite') . '</p>';
