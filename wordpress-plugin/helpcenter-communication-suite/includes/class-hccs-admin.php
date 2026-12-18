@@ -6,6 +6,7 @@ final class HCCS_Admin {
         add_action('admin_menu', array(__CLASS__, 'menu'));
         add_action('admin_post_hccs_create_inbox', array(__CLASS__, 'create_inbox'));
         add_action('admin_post_hccs_sender_action', array(__CLASS__, 'sender_action'));
+        add_action('admin_post_hccs_team_action', array(__CLASS__, 'team_action'));
         add_action('admin_init', array(__CLASS__, 'register_settings'));
     }
 
@@ -24,6 +25,7 @@ final class HCCS_Admin {
         add_menu_page(__('Communication Suite', 'helpcenter-communication-suite'), __('Communication Suite', 'helpcenter-communication-suite'), 'hccs_manage', 'hccs-home', array(__CLASS__, 'dashboard'), 'dashicons-email-alt2', 57);
         add_submenu_page('hccs-home', __('Overview', 'helpcenter-communication-suite'), __('Overview', 'helpcenter-communication-suite'), 'hccs_manage', 'hccs-home', array(__CLASS__, 'dashboard'));
         add_submenu_page('hccs-home', __('Email Accounts', 'helpcenter-communication-suite'), __('Email Accounts', 'helpcenter-communication-suite'), 'hccs_manage_inboxes', 'hccs-inboxes', array(__CLASS__, 'inboxes'));
+        add_submenu_page('hccs-home', __('Teams & Agents', 'helpcenter-communication-suite'), __('Teams & Agents', 'helpcenter-communication-suite'), 'manage_options', 'hccs-teams', array(__CLASS__, 'teams_agents'));
         add_submenu_page('hccs-home', __('Sender Verification', 'helpcenter-communication-suite'), __('Sender Verification', 'helpcenter-communication-suite'), 'manage_options', 'hccs-senders', array(__CLASS__, 'sender_verification'));
         add_submenu_page('hccs-home', __('Integration', 'helpcenter-communication-suite'), __('Integration', 'helpcenter-communication-suite'), 'manage_options', 'hccs-integration', array(__CLASS__, 'integration'));
     }
@@ -171,6 +173,112 @@ final class HCCS_Admin {
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin:14px 0"><input type="hidden" name="action" value="hccs_sender_action"><input type="hidden" name="sender_action" value="' . esc_attr($action) . '">';
         wp_nonce_field('hccs_sender_action');
         echo '<label style="display:block;margin-bottom:6px">' . esc_html($label) . '</label><input class="regular-text" style="width:100%;max-width:360px" required type="text" name="sender_value" placeholder="' . esc_attr($placeholder) . '"><p><button class="button button-primary" type="submit">' . esc_html($button) . '</button></p></form>';
+    }
+
+    public static function team_action(): void {
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        check_admin_referer('hccs_team_action');
+        $action = sanitize_key(wp_unslash($_POST['team_action'] ?? ''));
+        $result = new WP_Error('hccs_invalid_team_action', __('Invalid team administration action.', 'helpcenter-communication-suite'));
+        if ($action === 'create_team') {
+            $name = sanitize_text_field(wp_unslash($_POST['team_name'] ?? ''));
+            $result = self::sender_api_request('POST', '/v1/admin/teams', array('name' => $name));
+        } elseif ($action === 'add_team_member') {
+            $team_id = absint($_POST['team_id'] ?? 0);
+            $agent_id = sanitize_text_field(wp_unslash($_POST['agent_id'] ?? ''));
+            $role = sanitize_key(wp_unslash($_POST['member_role'] ?? 'agent'));
+            $cap = isset($_POST['max_open_threads']) ? absint($_POST['max_open_threads']) : 0;
+            $eligible = !empty($_POST['eligible']);
+            if ($team_id && $agent_id) {
+                $result = self::sender_api_request('POST', '/v1/admin/teams/' . $team_id . '/members', array(
+                    'agent_id' => $agent_id, 'role' => $role, 'eligible' => $eligible, 'max_open_threads' => $cap,
+                ));
+            }
+        } elseif ($action === 'agent_presence') {
+            $agent_id = sanitize_text_field(wp_unslash($_POST['agent_id'] ?? ''));
+            $available = !empty($_POST['available']);
+            $cap = isset($_POST['max_open_threads']) ? absint($_POST['max_open_threads']) : null;
+            if ($agent_id) {
+                $payload = array('available' => $available);
+                if ($cap !== null) { $payload['max_open_threads'] = $cap; }
+                $result = self::sender_api_request('PUT', '/v1/admin/agents/' . rawurlencode($agent_id) . '/presence', $payload);
+            }
+        } elseif ($action === 'create_pool') {
+            $result = self::sender_api_request('POST', '/v1/admin/pools', array(
+                'name' => sanitize_text_field(wp_unslash($_POST['pool_name'] ?? '')),
+                'pool_key' => sanitize_key(wp_unslash($_POST['pool_key'] ?? '')),
+            ));
+        } elseif ($action === 'add_pool_member') {
+            $pool_key = sanitize_key(wp_unslash($_POST['pool_key'] ?? ''));
+            $agent_id = sanitize_text_field(wp_unslash($_POST['agent_id'] ?? ''));
+            if ($pool_key && $agent_id) {
+                $result = self::sender_api_request('POST', '/v1/admin/pools/' . rawurlencode($pool_key) . '/members', array(
+                    'agent_id' => $agent_id, 'eligible' => !empty($_POST['eligible']),
+                ));
+            }
+        }
+        $flash = array('success' => !is_wp_error($result), 'data' => is_wp_error($result) ? $result->get_error_message() : $result);
+        set_transient('hccs_team_result_' . get_current_user_id(), $flash, 180);
+        wp_safe_redirect(admin_url('admin.php?page=hccs-teams&hccs_result=1'));
+        exit;
+    }
+
+    public static function teams_agents(): void {
+        if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
+        self::header(__('Teams & Agents', 'helpcenter-communication-suite'), __('Manage assignment teams, shared pools, agent availability and workload limits. Changes are sent securely to the separate Cloudflare service.', 'helpcenter-communication-suite'));
+        $teams = self::sender_api_request('GET', '/v1/admin/teams');
+        $agents = self::sender_api_request('GET', '/v1/admin/agents');
+        $pools = self::sender_api_request('GET', '/v1/admin/pools');
+        if (!empty($_GET['hccs_result'])) {
+            $flash = get_transient('hccs_team_result_' . get_current_user_id());
+            delete_transient('hccs_team_result_' . get_current_user_id());
+            if (is_array($flash)) {
+                echo '<div class="notice ' . (!empty($flash['success']) ? 'notice-success' : 'notice-error') . ' inline"><p>' . esc_html(is_string($flash['data']) ? $flash['data'] : wp_json_encode($flash['data'], JSON_PRETTY_PRINT)) . '</p></div>';
+            }
+        }
+        if (is_wp_error($teams) || is_wp_error($agents) || is_wp_error($pools)) {
+            $error = is_wp_error($teams) ? $teams->get_error_message() : (is_wp_error($agents) ? $agents->get_error_message() : $pools->get_error_message());
+            echo '<div class="notice notice-warning inline"><p>' . esc_html($error) . '</p><p>' . esc_html__('Check the Cloudflare service URL and server-side API token under Integration.', 'helpcenter-communication-suite') . '</p></div></div>';
+            return;
+        }
+        $team_items = $teams['items'] ?? array();
+        $agent_items = $agents['items'] ?? array();
+        $pool_items = $pools['items'] ?? array();
+        echo '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;max-width:1200px">';
+        echo '<section class="card" style="padding:18px"><h2>' . esc_html__('Create team', 'helpcenter-communication-suite') . '</h2>';
+        self::team_form_start();
+        echo '<input type="hidden" name="team_action" value="create_team"><label>' . esc_html__('Team name', 'helpcenter-communication-suite') . '</label><input class="regular-text" required name="team_name" maxlength="100"><p><button class="button button-primary">' . esc_html__('Create team', 'helpcenter-communication-suite') . '</button></p></form></section>';
+        echo '<section class="card" style="padding:18px"><h2>' . esc_html__('Add team member', 'helpcenter-communication-suite') . '</h2>';
+        self::team_form_start();
+        echo '<input type="hidden" name="team_action" value="add_team_member"><label>' . esc_html__('Team', 'helpcenter-communication-suite') . '</label><select name="team_id" required>';
+        foreach ($team_items as $team) { echo '<option value="' . esc_attr((string) $team['id']) . '">' . esc_html($team['name']) . '</option>'; }
+        echo '</select><p><label>' . esc_html__('WordPress agent user ID', 'helpcenter-communication-suite') . '</label><br><input type="text" name="agent_id" required pattern="[A-Za-z0-9_.:@-]+" maxlength="100"></p><p><label>' . esc_html__('Role', 'helpcenter-communication-suite') . '</label> <select name="member_role"><option value="agent">Agent</option><option value="manager">Manager</option></select></p><p><label>' . esc_html__('Maximum open threads (0 = no cap)', 'helpcenter-communication-suite') . '</label><br><input type="number" min="0" max="10000" name="max_open_threads" value="0"></p><p><label><input type="checkbox" name="eligible" value="1" checked> Eligible for automatic assignment</label></p><button class="button button-primary">' . esc_html__('Save team membership', 'helpcenter-communication-suite') . '</button></form></section>';
+        echo '<section class="card" style="padding:18px"><h2>' . esc_html__('Create shared pool', 'helpcenter-communication-suite') . '</h2>';
+        self::team_form_start();
+        echo '<input type="hidden" name="team_action" value="create_pool"><p><label>' . esc_html__('Pool name', 'helpcenter-communication-suite') . '</label><br><input class="regular-text" name="pool_name" required maxlength="100"></p><p><label>' . esc_html__('Pool key (optional)', 'helpcenter-communication-suite') . '</label><br><input class="regular-text" name="pool_key" maxlength="90"></p><button class="button button-primary">' . esc_html__('Create pool', 'helpcenter-communication-suite') . '</button></form></section>';
+        echo '<section class="card" style="padding:18px"><h2>' . esc_html__('Add pool member', 'helpcenter-communication-suite') . '</h2>';
+        self::team_form_start();
+        echo '<input type="hidden" name="team_action" value="add_pool_member"><p><label>' . esc_html__('Pool', 'helpcenter-communication-suite') . '</label><br><select name="pool_key" required>';
+        foreach ($pool_items as $pool) { echo '<option value="' . esc_attr($pool['pool_key']) . '">' . esc_html($pool['name']) . '</option>'; }
+        echo '</select></p><p><label>' . esc_html__('WordPress agent user ID', 'helpcenter-communication-suite') . '</label><br><input name="agent_id" required maxlength="100"></p><p><label><input type="checkbox" name="eligible" value="1" checked> Eligible for automatic assignment</label></p><button class="button button-primary">' . esc_html__('Save pool member', 'helpcenter-communication-suite') . '</button></form></section></div>';
+        echo '<h2>' . esc_html__('Agent availability & workload', 'helpcenter-communication-suite') . '</h2><table class="widefat striped"><thead><tr><th>Agent ID</th><th>Availability</th><th>Open threads</th><th>Capacity</th><th>Update</th></tr></thead><tbody>';
+        if (!$agent_items) { echo '<tr><td colspan="5">' . esc_html__('No agents registered yet. Add an agent to a team or pool to register them.', 'helpcenter-communication-suite') . '</td></tr>'; }
+        foreach ($agent_items as $agent) {
+            echo '<tr><td>' . esc_html($agent['agent_id']) . '</td><td>' . (!empty($agent['available']) ? esc_html__('Available', 'helpcenter-communication-suite') : esc_html__('Unavailable', 'helpcenter-communication-suite')) . '</td><td>' . esc_html((string) $agent['open_thread_count']) . '</td><td>' . esc_html((string) $agent['max_open_threads']) . '</td><td>';
+            self::team_form_start();
+            echo '<input type="hidden" name="team_action" value="agent_presence"><input type="hidden" name="agent_id" value="' . esc_attr($agent['agent_id']) . '"><label><input type="checkbox" name="available" value="1" ' . checked(!empty($agent['available']), true, false) . '> Available</label> <label>Capacity <input type="number" min="0" max="10000" name="max_open_threads" value="' . esc_attr((string) $agent['max_open_threads']) . '" style="width:85px"></label> <button class="button">' . esc_html__('Update', 'helpcenter-communication-suite') . '</button></form></td></tr>';
+        }
+        echo '</tbody></table><h2>' . esc_html__('Configured teams', 'helpcenter-communication-suite') . '</h2><ul>';
+        foreach ($team_items as $team) { echo '<li><strong>' . esc_html($team['name']) . '</strong> — ' . esc_html((string) $team['member_count']) . ' members (' . esc_html($team['status']) . ')</li>'; }
+        echo '</ul><h2>' . esc_html__('Shared pools', 'helpcenter-communication-suite') . '</h2><ul>';
+        foreach ($pool_items as $pool) { echo '<li><strong>' . esc_html($pool['name']) . '</strong> — ' . esc_html((string) $pool['member_count']) . ' members (' . esc_html($pool['status']) . ')</li>'; }
+        echo '</ul><p class="description">' . esc_html__('This page configures membership and availability. It does not yet apply routing strategies to new inbound threads; round-robin/workload-aware assignment is the next backend milestone.', 'helpcenter-communication-suite') . '</p></div>';
+    }
+
+    private static function team_form_start(): void {
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        echo '<input type="hidden" name="action" value="hccs_team_action">';
+        wp_nonce_field('hccs_team_action');
     }
 
     public static function integration(): void {
