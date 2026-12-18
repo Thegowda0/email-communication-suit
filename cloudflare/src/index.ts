@@ -86,7 +86,7 @@ async function handleInbound(request: Request, env: Env): Promise<Response> {
     return json({ error: "persist_failed" }, 500);
   }
 
-  let assignment = null;
+  let assignment: Awaited<ReturnType<typeof assignIncomingThread>> = null;
   try { assignment = await assignIncomingThread(env, threadId, inbox.id); } catch { /* thread remains safely queued for manual assignment */ }
   return json({ status: "accepted", threadId, assignedAgentId: assignment?.assigned_agent_id ?? null, assignedTeamId: assignment?.assigned_team_id ?? null }, 202);
 }
