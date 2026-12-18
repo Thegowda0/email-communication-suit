@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '13';
+    public const DB_VERSION = '14';
 
     public static function activate(): void {
         self::install_schema();
@@ -181,6 +181,7 @@ final class HCCS_Installer {
             attempts int(10) unsigned NOT NULL DEFAULT 0,
             available_at datetime NOT NULL,
             locked_at datetime NULL,
+            lock_token char(64) NOT NULL DEFAULT '',
             created_at datetime NOT NULL,
             PRIMARY KEY  (outbox_id),
             UNIQUE KEY event_key (event_key),
