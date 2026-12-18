@@ -3,6 +3,7 @@ import { assignIncomingThread } from "./assignment";
 import { handleCloudflareEmail } from "./email-ingress";
 import { consumeOutbound, createReply, dispatchPendingOutbound } from "./outbound";
 import { addSenderDomain, refreshSenderDomain, requestSingleSenderVerification, refreshSingleSenderVerification } from "./sender-verification";
+import { listTeams, createTeam, setTeamMember, listAgents, updateAgentPresence, listPools, createPool, setPoolMember } from "./team-admin";
 import type { Env, InboundEmailPayload, OutboundQueueMessage } from "./types";
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -125,6 +126,21 @@ export default {
     if (request.method === "GET" && url.pathname === "/v1/admin/senders/email") {
       return refreshSingleSenderVerification(request, env);
     }
+    if (url.pathname === "/v1/admin/teams" && request.method === "GET") return listTeams(request, env);
+    if (url.pathname === "/v1/admin/teams" && request.method === "POST") return createTeam(request, env);
+    const teamMemberMatch = url.pathname.match(/^\\/v1\\/admin\\/teams\\/(\\d+)\\/members$/);
+    if (teamMemberMatch && request.method === "POST") {
+      const teamId = Number(teamMemberMatch[1]);
+      if (!Number.isSafeInteger(teamId) || teamId <= 0) return json({ error: "invalid_team_id" }, 400);
+      return setTeamMember(request, env, teamId);
+    }
+    if (url.pathname === "/v1/admin/agents" && request.method === "GET") return listAgents(request, env);
+    const agentPresenceMatch = url.pathname.match(/^\\/v1\\/admin\\/agents\\/([^/]+)\\/presence$/);
+    if (agentPresenceMatch && request.method === "PUT") return updateAgentPresence(request, env, decodeURIComponent(agentPresenceMatch[1]));
+    if (url.pathname === "/v1/admin/pools" && request.method === "GET") return listPools(request, env);
+    if (url.pathname === "/v1/admin/pools" && request.method === "POST") return createPool(request, env);
+    const poolMemberMatch = url.pathname.match(/^\\/v1\\/admin\\/pools\\/([a-zA-Z0-9_-]+)\\/members$/);
+    if (poolMemberMatch && request.method === "POST") return setPoolMember(request, env, poolMemberMatch[1]);
     if (request.method === "GET" && url.pathname === "/v1/admin/inboxes") {
       const auth = request.headers.get("authorization") ?? "";
       if (!env.API_BEARER_TOKEN || !safeEqual(auth, "Bearer " + env.API_BEARER_TOKEN)) return json({ error: "unauthorized" }, 401);
