@@ -237,6 +237,9 @@ final class HCCS_Portal {
         if (is_wp_error($view_response)) {
             echo '<div class="hccs-notice error">' . esc_html($view_response->get_error_message()) . '</div>';
         }
+        if (isset($_GET['reply']) && sanitize_key(wp_unslash($_GET['reply'])) === 'sent') {
+            echo '<div class="hccs-notice">' . esc_html__('Your reply was saved and queued for delivery.', 'helpcenter-communication-suite') . '</div>';
+        }
         echo '<div class="hccs-agent-layout"><section class="hccs-panel"><h1>' . ($tab === 'closed' ? esc_html__('Closed conversations', 'helpcenter-communication-suite') : esc_html__('Assigned conversations', 'helpcenter-communication-suite')) . '</h1>';
         if (!$rows && !is_wp_error($view_response)) echo '<p class="hccs-muted">' . esc_html__('No conversations are currently listed in this view.', 'helpcenter-communication-suite') . '</p>';
         foreach ($rows as $row) {
