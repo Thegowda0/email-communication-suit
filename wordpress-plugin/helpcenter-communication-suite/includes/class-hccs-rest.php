@@ -5,6 +5,22 @@ final class HCCS_REST {
     public static function init(): void { add_action('rest_api_init', array(__CLASS__, 'register_routes')); }
 
     public static function register_routes(): void {
+        register_rest_route('hccs/v1', '/agent/threads', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'agent_threads'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'args' => array(
+                'view' => array('type' => 'string', 'enum' => array('assigned', 'closed'), 'default' => 'assigned'),
+            ),
+        ));
+        register_rest_route('hccs/v1', '/agent/threads/(?P<thread_id>\\d+)', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'agent_thread'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'args' => array(
+                'thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+            ),
+        ));
         register_rest_route('hccs/v1', '/agent/internal-updates', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'internal_updates'),
@@ -76,6 +92,24 @@ final class HCCS_REST {
 
     public static function agent_permission(): bool {
         return is_user_logged_in() && HCCS_Authorization::can_access_agent_workspace();
+    }
+
+    public static function agent_threads(WP_REST_Request $request): WP_REST_Response {
+        $view = $request->get_param('view') === 'closed' ? 'closed' : 'assigned';
+        return new WP_REST_Response(array(
+            'items' => HCCS_Threads::for_agent(get_current_user_id(), $view),
+            'view' => $view,
+        ), 200);
+    }
+
+    public static function agent_thread(WP_REST_Request $request) {
+        $thread_id = absint($request->get_param('thread_id'));
+        if ($thread_id < 1) {
+            return new WP_Error('hccs_invalid_thread_id', __('A valid conversation ID is required.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $result = HCCS_Threads::get_for_agent($thread_id, get_current_user_id());
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result, 200);
     }
 
     public static function notification_history(WP_REST_Request $request): WP_REST_Response {
