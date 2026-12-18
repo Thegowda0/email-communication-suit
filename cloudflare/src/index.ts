@@ -109,6 +109,15 @@ export default {
     if (request.method === "POST" && url.pathname === "/v1/inbound/email") {
       return handleInbound(request, env);
     }
+    if (request.method === "GET" && url.pathname === "/v1/agent/threads") {
+      return listAgentThreads(request, env);
+    }
+    const agentThreadMatch = url.pathname.match(/^\\/v1\\/agent\\/threads\\/(\\d+)$/);
+    if (request.method === "GET" && agentThreadMatch) {
+      const agentThreadId = Number(agentThreadMatch[1]);
+      if (!Number.isSafeInteger(agentThreadId) || agentThreadId <= 0) return json({ error: "invalid_thread_id" }, 400);
+      return getAgentThread(request, env, agentThreadId);
+    }
     const replyParts = url.pathname.split("/");
     const replyId = Number(replyParts[3]);
     const replyThreadId = replyParts.length === 5 && replyParts[1] === "v1" && replyParts[2] === "threads" && replyParts[4] === "reply" && Number.isSafeInteger(replyId) && String(replyId) === replyParts[3] ? replyId : null;
