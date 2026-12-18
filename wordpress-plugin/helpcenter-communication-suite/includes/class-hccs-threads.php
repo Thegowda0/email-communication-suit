@@ -79,11 +79,12 @@ final class HCCS_Threads {
         return array('thread' => $thread, 'messages' => $messages);
     }
 
-    public static function queue_reply(int $thread_id, int $user_id, string $body) {
+    public static function queue_reply(int $thread_id, int $user_id, string $body, array $file = array()) {
         global $wpdb;
         $body = trim(sanitize_textarea_field($body));
-        if ($body === '') {
-            return new WP_Error('hccs_empty_reply', __('Enter a reply before sending.', 'helpcenter-communication-suite'), array('status' => 400));
+        $has_file = !empty($file) && isset($file['error']) && (int)$file['error'] !== UPLOAD_ERR_NO_FILE;
+        if ($body === '' && !$has_file) {
+            return new WP_Error('hccs_empty_reply', __('Enter a reply or attach a file before sending.', 'helpcenter-communication-suite'), array('status' => 400));
         }
 
         $user = get_user_by('id', $user_id);
@@ -162,6 +163,13 @@ final class HCCS_Threads {
         }
 
         $message_id = (int) $wpdb->insert_id;
+        if ($has_file) {
+            $attachment = HCCS_Attachments::store_outbound_upload($message_id, $thread_id, $user_id, $file);
+            if (is_wp_error($attachment)) {
+                $wpdb->query('ROLLBACK');
+                return $attachment;
+            }
+        }
         $event_key = 'email-message-' . $message_id;
         $payload = wp_json_encode(array('message_id' => $message_id, 'thread_id' => $thread_id));
         $queued = $wpdb->insert($outbox_table, array(
@@ -177,12 +185,14 @@ final class HCCS_Threads {
             'created_at' => $now,
         ));
         if (!$queued) {
+            if ($has_file) HCCS_Attachments::delete_outbound_uploads_for_message($message_id);
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_outbox_save_failed', __('The reply was not queued. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
         }
 
         $updated = $wpdb->update($threads_table, array('last_message_at' => $now, 'updated_at' => $now), array('thread_id' => $thread_id), array('%s','%s'), array('%d'));
         if ($updated === false) {
+            if ($has_file) HCCS_Attachments::delete_outbound_uploads_for_message($message_id);
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_thread_update_failed', __('The reply was saved but its conversation could not be updated. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
         }
