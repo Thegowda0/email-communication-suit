@@ -749,6 +749,32 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertContains('persistence:accepted:message_stored', $event_keys);
             $this->assertContains('assignment:assigned:assigned', $event_keys);
 
+            // A provider retry must be acknowledged without creating another
+            // message/thread or running assignment a second time.
+            $retry_timestamp = (string) time();
+            $retry_request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+            $retry_request->set_body($body);
+            $retry_request->set_header('content-type', 'application/json');
+            $retry_request->set_header('x-hccs-timestamp', $retry_timestamp);
+            $retry_request->set_header('x-hccs-signature', 'sha256=' . hash_hmac('sha256', $retry_timestamp . '.' . $body, HCCS_INBOUND_WEBHOOK_SECRET));
+            $retry_response = rest_get_server()->dispatch($retry_request);
+            $this->assertInstanceOf(WP_REST_Response::class, $retry_response);
+            $this->assertSame(200, $retry_response->get_status());
+            $this->assertTrue($retry_response->get_data()['duplicate']);
+            $this->assertSame($message_id, (int) $retry_response->get_data()['message_id']);
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE provider_message_id=%s",
+                $provider_id
+            )));
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_threads t INNER JOIN {$wpdb->prefix}hccs_messages m ON m.thread_id=t.thread_id WHERE m.provider_message_id=%s",
+                $provider_id
+            )));
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_inbound_events WHERE provider_message_id=%s AND stage='assignment' AND outcome='assigned'",
+                $provider_id
+            )));
+
             wp_set_current_user($agent_id);
             $list_request = new WP_REST_Request('GET', '/hccs/v1/agent/threads');
             $list_response = rest_get_server()->dispatch($list_request);
