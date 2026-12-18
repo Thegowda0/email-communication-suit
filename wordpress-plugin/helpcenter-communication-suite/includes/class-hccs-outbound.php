@@ -112,9 +112,44 @@ final class HCCS_Outbound {
 
         $subject = sanitize_text_field((string) $row['subject']);
         $body = (string) $row['text_body'];
-        if ($subject === '' || trim($body) === '') {
-            self::fail_event($event, __('The queued email has no subject or message body.', 'helpcenter-communication-suite'), true);
+        $attachment_rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT attachment_id,file_name,mime_type,file_size,scan_status
+             FROM {$wpdb->prefix}hccs_attachments WHERE message_id=%d ORDER BY attachment_id ASC",
+            $message_id
+        ), ARRAY_A);
+        if ($subject === '' || (trim($body) === '' && !$attachment_rows)) {
+            self::fail_event($event, __('The queued email has no subject or message content.', 'helpcenter-communication-suite'), true);
             return;
+        }
+        foreach ($attachment_rows as $attachment_row) {
+            if ($attachment_row['scan_status'] === 'quarantined') {
+                self::fail_event($event, __('A reply attachment was quarantined and cannot be sent.', 'helpcenter-communication-suite'), true);
+                return;
+            }
+            if ($attachment_row['scan_status'] !== 'clean') {
+                self::defer_for_attachment_scan($event);
+                return;
+            }
+        }
+        $smtp_attachments = array();
+        $total_attachment_bytes = 0;
+        foreach ($attachment_rows as $attachment_row) {
+            $attachment_data = HCCS_Attachments::read_for_scanner((int)$attachment_row['attachment_id']);
+            if (is_wp_error($attachment_data)) {
+                self::fail_event($event, __('A reply attachment could not be read from private storage.', 'helpcenter-communication-suite'), true);
+                return;
+            }
+            $bytes = (string)$attachment_data['data'];
+            $total_attachment_bytes += strlen($bytes);
+            if ($total_attachment_bytes > 40 * MB_IN_BYTES) {
+                self::fail_event($event, __('The combined reply attachments exceed the safe 40 MB limit.', 'helpcenter-communication-suite'), true);
+                return;
+            }
+            $smtp_attachments[] = array(
+                'filename' => sanitize_file_name((string)$attachment_data['file_name']),
+                'fileblob' => base64_encode($bytes),
+                'mimetype' => sanitize_mime_type((string)$attachment_data['mime_type']),
+            );
         }
 
         $domain = substr(strrchr($row['inbox_email'], '@') ?: '@localhost.invalid', 1);
@@ -162,6 +197,7 @@ final class HCCS_Outbound {
                 'subject' => $subject,
                 'text_body' => $body,
                 'html_body' => nl2br(esc_html($body), false),
+                'attachments' => $smtp_attachments,
                 'custom_headers' => $headers,
                 'fastaccept' => true,
             )),
@@ -209,6 +245,17 @@ final class HCCS_Outbound {
             'transport' => 'smtp2go',
             'accepted_at' => $now,
         ));
+    }
+
+    private static function defer_for_attachment_scan(array $event): void {
+        global $wpdb;
+        $available = gmdate('Y-m-d H:i:s', time() + 120);
+        $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
+            'status' => 'pending',
+            'attempts' => max(0, (int)($event['attempts'] ?? 1) - 1),
+            'available_at' => $available,
+            'locked_at' => null,
+        ), array('outbox_id' => (int)$event['outbox_id']), array('%s','%d','%s','%s'), array('%d'));
     }
 
     private static function fail_event(array $event, string $reason, bool $permanent): void {
