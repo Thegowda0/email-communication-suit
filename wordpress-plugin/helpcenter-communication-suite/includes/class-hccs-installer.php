@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '3';
+    public const DB_VERSION = '4';
 
     public static function activate(): void {
         self::install_schema();
@@ -80,6 +80,16 @@ final class HCCS_Installer {
             created_at datetime NOT NULL,
             PRIMARY KEY  (team_id,user_id),
             KEY user_id (user_id)
+        ) {$charset};";
+
+        $sql[] = "CREATE TABLE {$p}agent_presence (
+            user_id bigint(20) unsigned NOT NULL,
+            availability_status varchar(20) NOT NULL DEFAULT 'unavailable',
+            max_open_threads int(10) unsigned NOT NULL DEFAULT 10,
+            last_assigned_at datetime NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (user_id),
+            KEY availability_status (availability_status)
         ) {$charset};";
 
         $sql[] = "CREATE TABLE {$p}routes (
