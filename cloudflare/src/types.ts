@@ -5,6 +5,7 @@ export interface Env {
   APP_ENV: string;
   API_BEARER_TOKEN: string;
   INBOUND_WEBHOOK_SECRET: string;
+  INBOUND_WORDPRESS_URL: string;
   SMTP2GO_API_KEY: string;
 }
 
