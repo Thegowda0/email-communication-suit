@@ -9,6 +9,7 @@ if (!defined('ABSPATH')) { exit; }
 final class HCCS_Portal {
     public static function init(): void {
         add_action('init', array(__CLASS__, 'register_routes'));
+        add_action('init', array(__CLASS__, 'maybe_flush_routes'), 99);
         add_filter('query_vars', array(__CLASS__, 'query_vars'));
         add_action('template_redirect', array(__CLASS__, 'dispatch'), 0);
         add_action('admin_init', array(__CLASS__, 'restrict_agent_admin'), 1);
@@ -20,6 +21,19 @@ final class HCCS_Portal {
         // Canonical standalone workspace URLs. The older /communication URLs
         // remain supported as backwards-compatible aliases.
         add_rewrite_rule('^control/login/?
+
+    /**
+     * Persist newly registered standalone routes once after a plugin update.
+     * This avoids requiring an administrator to visit WordPress Permalinks.
+     */
+    public static function maybe_flush_routes(): void {
+        $route_version = 'workspace-control-aliases-v1';
+        if (get_option('hccs_rewrite_route_version') === $route_version) {
+            return;
+        }
+        flush_rewrite_rules(false);
+        update_option('hccs_rewrite_route_version', $route_version, false);
+    }
 
     public static function query_vars(array $vars): array {
         $vars[] = 'hccs_portal';
