@@ -106,11 +106,14 @@ The supervisor-only team administration screen supports creating email teams, ad
 - Spreadsheet formula-like cell prefixes are neutralized before CSV output. Treat exported audit files as sensitive operational records and store them according to the organization's access and retention rules.
 
 ## Retention policy configuration
-- Supervisors can configure audit-history and quarantined-attachment retention windows in Communication Suite → Retention Policies.
-- Supported windows are disabled/retain indefinitely, 30, 90, 180 or 365 days. Both policies default to disabled.
-- The screen provides a UTC expiry preview with separate counts for audit records, customer-email quarantined attachments and internal-chat quarantined attachments.
-- Saving a policy only stores configuration and writes a policy-updated audit event. It does not delete records, schedule cleanup, or change attachment access.
-- Automatic cleanup is intentionally not enabled in this milestone. Before implementing deletion, define applicable legal/contractual retention requirements, backup and snapshot handling, audit-chain requirements, and an approved deletion workflow. Quarantined files must be removed through the encrypted-object deletion routine, never by deleting database rows alone.
+- Supervisors can configure audit-history, quarantined-attachment and inbound-processing-event retention windows in Communication Suite → Retention Policies.
+- Supported windows are disabled/retain indefinitely, 30, 90, 180 or 365 days. All policies default to disabled.
+- The screen provides a UTC expiry preview with separate counts for audit records, customer-email quarantined attachments, internal-chat quarantined attachments and inbound diagnostic events.
+- Saving a policy stores configuration and writes a policy-updated audit event; it does not itself delete data or schedule automatic cleanup.
+- Inbound diagnostic events have an explicit manual cleanup action. It requires administrator permission and a nonce, rechecks the saved retention policy, deletes only rows older than the UTC cutoff, and is limited to 1,000 rows per operation. The deletion and a separate Audit History record are committed in one database transaction; if the audit record cannot be verified, the deletion is rolled back.
+- Cleanup affects inbound processing diagnostics only. It does not delete customer email messages, threads, attachments or audit-history records. Re-run the action after reviewing the refreshed preview if more than 1,000 events qualify.
+- Audit-history and quarantined-attachment retention remain preview-only. Audit-chain records are not bulk-deleted, and quarantined files must continue to use the encrypted-object deletion routine rather than direct database deletion.
+- Database backups and hosting snapshots may retain copies beyond application-level cleanup. Confirm legal, contractual and backup retention obligations before enabling a policy.
 
 ## Security and deployment
 
