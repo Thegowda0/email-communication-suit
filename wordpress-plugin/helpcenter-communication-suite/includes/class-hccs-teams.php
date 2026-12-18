@@ -77,7 +77,7 @@ final class HCCS_Teams {
         return $id;
     }
 
-    public static function save_member(int $team_id, int $user_id, bool $manager, bool $eligible = true) {
+    public static function save_member(int $team_id, int $user_id, bool $manager, bool $eligible = true, int $max_open_threads = 0) {
         global $wpdb;
         if (!self::team_exists($team_id)) {
             return new WP_Error('hccs_team_missing', __('The selected team does not exist.', 'helpcenter-communication-suite'));
@@ -92,7 +92,7 @@ final class HCCS_Teams {
             'user_id' => $user_id,
             'is_manager' => $manager ? 1 : 0,
             'is_eligible' => $eligible ? 1 : 0,
-            'max_open_threads' => 0,
+            'max_open_threads' => max(0, min(10000, $max_open_threads)),
             'created_at' => $now,
         ), array('%d','%d','%d','%d','%d','%s'));
         if (!$ok) {
