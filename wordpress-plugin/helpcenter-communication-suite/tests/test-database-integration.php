@@ -101,8 +101,10 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertNotWPError($inbox);
         $inbox_id = (int) $inbox['inbox_id'];
 
+        // The original To header may differ from the SMTP envelope recipient
+        // when an alias or forwarding address delivers the message to this inbox.
         $raw_mime = "From: Test Customer <customer@example.org>\r\n"
-            . "To: {$address}\r\n"
+            . "To: original-recipient@example.org\r\n"
             . "Message-ID: {$provider_id}\r\n"
             . "Subject: Inbound integration test\r\n"
             . "MIME-Version: 1.0\r\n"
@@ -110,7 +112,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             . "Content-Transfer-Encoding: 8bit\r\n\r\n"
             . "Please help with my order.";
         $request = new WP_REST_Request('POST', '/hccs/v1/inbound');
-        $request->set_body(wp_json_encode(array('raw_mime' => base64_encode($raw_mime))));
+        $request->set_body(wp_json_encode(array('raw_mime' => base64_encode($raw_mime), 'envelope_recipient' => $address)));
 
         try {
             $first = HCCS_Inbound::receive($request);
