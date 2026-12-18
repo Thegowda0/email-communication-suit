@@ -67,7 +67,9 @@ final class HCCS_Health_Admin {
         $scan_pending = self::count_where($attachments, "scan_status='pending'");
         $scan_quarantined = self::count_where($attachments, "scan_status='quarantined'");
         $inbound_count = self::count_where($messages, "direction='inbound'");
-        $inbound_last = self::latest($messages, 'created_at');
+        $inbound_last = self::table_exists($messages)
+            ? (string) $wpdb->get_var("SELECT MAX(created_at) FROM {$messages} WHERE direction='inbound'")
+            : '';
         $webhook_last = self::latest($delivery_events, 'received_at');
         $receiving_inboxes = self::count_where($p . 'inboxes', "status='active' AND receiving_enabled=1");
 
