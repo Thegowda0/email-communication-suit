@@ -1,5 +1,6 @@
 import { isSenderOnly, json, verifyHmac } from "./security";
 import { assignIncomingThread } from "./assignment";
+import { handleCloudflareEmail } from "./email-ingress";
 import type { Env, InboundEmailPayload } from "./types";
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -92,6 +93,10 @@ async function handleInbound(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
+  async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
+    await handleCloudflareEmail(message, env);
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health") {
