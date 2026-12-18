@@ -5,6 +5,18 @@ final class HCCS_Admin {
     public static function init(): void {
         add_action('admin_menu', array(__CLASS__, 'menu'));
         add_action('admin_post_hccs_create_inbox', array(__CLASS__, 'create_inbox'));
+        add_action('admin_init', array(__CLASS__, 'register_settings'));
+    }
+
+    public static function register_settings(): void {
+        register_setting('hccs_settings_group', 'hccs_settings', array(
+            'type' => 'array',
+            'sanitize_callback' => static function ($input): array {
+                $input = is_array($input) ? $input : array();
+                return array('service_api_url' => esc_url_raw($input['service_api_url'] ?? ''));
+            },
+            'default' => array(),
+        ));
     }
 
     public static function menu(): void {
@@ -72,6 +84,8 @@ final class HCCS_Admin {
         self::header(__('Service Integration', 'helpcenter-communication-suite'), __('Connect the isolated Cloudflare email service after its resources and credentials have been provisioned.', 'helpcenter-communication-suite'));
         echo '<form method="post" action="options.php">';
         settings_fields('hccs_settings_group');
-        echo '<p>' . esc_html__('The Worker integration settings screen is being added in the next implementation phase. Credentials will not be stored in ordinary WordPress options.', 'helpcenter-communication-suite') . '</p></form></div>';
+        echo '<table class="form-table"><tr><th><label for="hccs-service-api-url">' . esc_html__('Communication API URL', 'helpcenter-communication-suite') . '</label></th><td><input class="regular-text" type="url" id="hccs-service-api-url" name="hccs_settings[service_api_url]" value="' . esc_attr($settings['service_api_url'] ?? '') . '" placeholder="https://hccs-communication-api.example.workers.dev"><p class="description">' . esc_html__('URL of the dedicated Cloudflare Worker service. Do not use the existing HelpCenter ticket API URL.', 'helpcenter-communication-suite') . '</p></td></tr></table>';
+        submit_button(__('Save service URL', 'helpcenter-communication-suite'));
+        echo '</form><div class="notice notice-warning inline"><p>' . esc_html__('Provider credentials are intentionally not stored in WordPress options. Set them as Cloudflare Worker secrets after provisioning.', 'helpcenter-communication-suite') . '</p></div></div>';
     }
 }
