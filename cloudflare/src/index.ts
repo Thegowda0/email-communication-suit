@@ -106,7 +106,7 @@ export default {
     if (request.method === "POST" && url.pathname === "/v1/inbound/email") {
       return handleInbound(request, env);
     }
-    const replyMatch = url.pathname.match(/^\\/v1\\/threads\\/(\\d+)\\/reply$/);
+    const replyMatch = url.pathname.match(/^\/v1\/threads\/(\d+)\/reply$/);
     if (request.method === "POST" && replyMatch) {
       return createReply(request, env, Number(replyMatch[1]));
     }
