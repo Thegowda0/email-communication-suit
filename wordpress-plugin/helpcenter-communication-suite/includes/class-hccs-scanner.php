@@ -11,8 +11,8 @@ if (!defined('ABSPATH')) { exit; }
  */
 final class HCCS_Scanner {
     public static function init(): void {
-        add_action('hccs_attachment_received', array(__CLASS__, 'audit_upload'), 1, 3);
-        add_action('hccs_internal_attachment_received', array(__CLASS__, 'audit_upload'), 1, 3);
+        add_action('hccs_attachment_received', array(__CLASS__, 'audit_customer_upload'), 1, 3);
+        add_action('hccs_internal_attachment_received', array(__CLASS__, 'audit_internal_upload'), 1, 3);
         add_action('hccs_attachment_received', array(__CLASS__, 'schedule'), 10, 3);
         add_action('hccs_internal_attachment_received', array(__CLASS__, 'schedule'), 10, 3);
         add_action('hccs_scan_pending_attachments', array(__CLASS__, 'process_batch'));
@@ -92,33 +92,36 @@ final class HCCS_Scanner {
         return true;
     }
 
-    public static function audit_upload($attachment_id = 0, $context_id = 0, $message_id = 0): void {
+    public static function audit_customer_upload($attachment_id = 0, $context_id = 0, $message_id = 0): void {
         $attachment_id = absint($attachment_id);
         if ($attachment_id < 1) return;
         global $wpdb;
-        $customer = $wpdb->get_row($wpdb->prepare(
+        $row = $wpdb->get_row($wpdb->prepare(
             "SELECT file_name,file_size FROM {$wpdb->prefix}hccs_attachments WHERE attachment_id=%d",
             $attachment_id
         ), ARRAY_A);
-        if ($customer) {
-            HCCS_Inboxes::audit('attachment.upload_received', 'attachment', $attachment_id, array(
-                'file_name' => sanitize_file_name((string)$customer['file_name']),
-                'file_size' => (int)$customer['file_size'],
-                'source' => 'customer_email',
-            ));
-            return;
-        }
-        $internal = $wpdb->get_row($wpdb->prepare(
+        if (!$row) return;
+        HCCS_Inboxes::audit('attachment.upload_received', 'attachment', $attachment_id, array(
+            'file_name' => sanitize_file_name((string)$row['file_name']),
+            'file_size' => (int)$row['file_size'],
+            'source' => 'customer_email',
+        ));
+    }
+
+    public static function audit_internal_upload($attachment_id = 0, $context_id = 0, $message_id = 0): void {
+        $attachment_id = absint($attachment_id);
+        if ($attachment_id < 1) return;
+        global $wpdb;
+        $row = $wpdb->get_row($wpdb->prepare(
             "SELECT file_name,file_size FROM {$wpdb->prefix}hccs_internal_attachments WHERE attachment_id=%d",
             $attachment_id
         ), ARRAY_A);
-        if ($internal) {
-            HCCS_Inboxes::audit('internal_attachment.upload_received', 'internal_attachment', $attachment_id, array(
-                'file_name' => sanitize_file_name((string)$internal['file_name']),
-                'file_size' => (int)$internal['file_size'],
-                'source' => 'internal_message',
-            ));
-        }
+        if (!$row) return;
+        HCCS_Inboxes::audit('internal_attachment.upload_received', 'internal_attachment', $attachment_id, array(
+            'file_name' => sanitize_file_name((string)$row['file_name']),
+            'file_size' => (int)$row['file_size'],
+            'source' => 'internal_message',
+        ));
     }
 
     public static function schedule($attachment_id = 0, $context_id = 0, $message_id = 0): void {
