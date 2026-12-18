@@ -188,9 +188,50 @@ final class HCCS_Portal {
     }
 
     private static function agent_workspace(): void {
+        global $wpdb;
+        $user_id = get_current_user_id();
+        $threads = $wpdb->prefix . 'hccs_threads';
+        $messages = $wpdb->prefix . 'hccs_messages';
+        $tab = sanitize_key(wp_unslash($_GET['tab'] ?? 'assigned'));
+        if (!in_array($tab, array('assigned', 'closed'), true)) $tab = 'assigned';
+        $thread_id = absint($_GET['thread'] ?? 0);
+        $thread = null;
+        $thread_messages = array();
+        if ($thread_id) {
+            if ($tab === 'closed') {
+                $thread = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$threads} WHERE thread_id=%d AND assigned_user_id=%d AND status='closed'", $thread_id, $user_id), ARRAY_A);
+            } else {
+                $thread = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$threads} WHERE thread_id=%d AND assigned_user_id=%d AND status<>'closed'", $thread_id, $user_id), ARRAY_A);
+            }
+            if (!$thread) {
+                wp_die(esc_html__('This conversation is not assigned to your account or is no longer available.', 'helpcenter-communication-suite'), esc_html__('Access denied', 'helpcenter-communication-suite'), array('response' => 403));
+            }
+            $thread_messages = $wpdb->get_results($wpdb->prepare("SELECT message_id,sender_email,subject,text_body,direction,visibility,delivery_status,created_at FROM {$messages} WHERE thread_id=%d ORDER BY created_at ASC,message_id ASC LIMIT 500", $thread_id), ARRAY_A) ?: array();
+        }
+        $status_sql = $tab === 'closed' ? "status='closed'" : "status<>'closed'";
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT thread_id,customer_email,customer_name,subject,status,priority,last_message_at FROM {$threads} WHERE assigned_user_id=%d AND {$status_sql} ORDER BY COALESCE(last_message_at,updated_at) DESC LIMIT 100", $user_id), ARRAY_A) ?: array();
+
         self::html_start(__('Agent workspace', 'helpcenter-communication-suite'));
         self::portal_header('agent');
-        echo '<main class="hccs-workspace"><h1>' . esc_html__('My email workspace', 'helpcenter-communication-suite') . '</h1><p class="hccs-muted">' . esc_html__('Your assigned customer conversations will appear here. Agents cannot access administration or other agents’ private conversations.', 'helpcenter-communication-suite') . '</p><section class="hccs-panel"><h2>' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('The authenticated conversation list, thread history and reply composer are the next agent-workspace milestone. No admin settings are exposed in this area.', 'helpcenter-communication-suite') . '</p></section></main>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($tab === 'assigned' ? 'active' : '') . '" href="' . esc_url(home_url('/communication/agent/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a class="' . ($tab === 'closed' ? 'active' : '') . '" href="' . esc_url(add_query_arg('tab', 'closed', home_url('/communication/agent/'))) . '">' . esc_html__('Closed by me', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<div class="hccs-agent-layout"><section class="hccs-panel"><h1>' . ($tab === 'closed' ? esc_html__('Closed conversations', 'helpcenter-communication-suite') : esc_html__('Assigned conversations', 'helpcenter-communication-suite')) . '</h1>';
+        if (!$rows) echo '<p class="hccs-muted">' . esc_html__('No conversations are currently listed in this view.', 'helpcenter-communication-suite') . '</p>';
+        foreach ($rows as $row) {
+            $url = add_query_arg(array('tab' => $tab, 'thread' => (int) $row['thread_id']), home_url('/communication/agent/'));
+            echo '<a class="hccs-thread-row" href="' . esc_url($url) . '"><strong>' . esc_html($row['customer_name'] ?: $row['customer_email']) . '</strong><span>' . esc_html($row['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</span><small>#' . esc_html((string) $row['thread_id']) . ' · ' . esc_html($row['priority']) . ' · ' . esc_html($row['status']) . '</small></a>';
+        }
+        echo '</section><section class="hccs-panel hccs-thread-detail">';
+        if ($thread) {
+            echo '<a class="hccs-back" href="' . esc_url($tab === 'closed' ? add_query_arg('tab', 'closed', home_url('/communication/agent/')) : home_url('/communication/agent/')) . '">← ' . esc_html__('Back to conversations', 'helpcenter-communication-suite') . '</a><h2>' . esc_html($thread['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</h2><p class="hccs-muted">' . esc_html($thread['customer_name'] ?: $thread['customer_email']) . ' · #' . esc_html((string) $thread_id) . '</p><div class="hccs-message-list">';
+            foreach ($thread_messages as $message) {
+                if (($message['visibility'] ?? 'customer') !== 'customer') continue;
+                echo '<article class="hccs-message"><small>' . esc_html($message['sender_email']) . ' · ' . esc_html($message['created_at']) . '</small><div>' . nl2br(esc_html((string) $message['text_body'])) . '</div></article>';
+            }
+            echo '</div><p class="hccs-muted">' . esc_html__('Reply composer and attachment controls will be enabled after the authenticated Cloudflare thread API is connected.', 'helpcenter-communication-suite') . '</p>';
+        } else {
+            echo '<h2>' . esc_html__('Conversation preview', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Select one of your assigned conversations to review its customer-visible message history.', 'helpcenter-communication-suite') . '</p>';
+        }
+        echo '</section></div></main>';
         self::html_end();
     }
 
@@ -216,6 +257,8 @@ final class HCCS_Portal {
             .hccs-panel{background:#fff;border:1px solid #e1e8f2;border-radius:14px;padding:24px;margin-top:24px;box-shadow:0 8px 28px #19365a0a}
             .hccs-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 30px}.hccs-nav a{padding:10px 14px;border-radius:9px;text-decoration:none;color:#40516b;background:#fff;border:1px solid #e1e8f2}.hccs-nav a.active{background:#175cd3;color:#fff;border-color:#175cd3}.hccs-nav span{margin-left:auto;color:#718096;font-size:12px}
             .hccs-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}.hccs-stats .hccs-panel{margin:0}.hccs-stats small,.hccs-stats strong{display:block}.hccs-stats strong{font-size:30px;margin-top:8px}.hccs-muted{color:#68778d;line-height:1.6}.hccs-button{display:inline-flex;align-items:center;justify-content:center;background:#175cd3;color:#fff!important;border:0;border-radius:9px;padding:11px 16px;text-decoration:none;font-weight:650;cursor:pointer}.hccs-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;align-items:end}.hccs-form>label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-form input:not([type=checkbox]),.hccs-form select{height:43px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font:inherit;width:100%;background:#fff}.hccs-checks{grid-column:1/-1;display:flex;gap:18px;flex-wrap:wrap}.hccs-form button{justify-self:start}.hccs-table-wrap{overflow:auto}.hccs-table{width:100%;border-collapse:collapse;min-width:620px}.hccs-table th,.hccs-table td{text-align:left;padding:12px;border-bottom:1px solid #edf1f6}.hccs-table th{font-size:12px;color:#68778d}.hccs-table small{display:block;color:#718096;margin-top:4px}.hccs-notice{padding:12px 15px;border-radius:9px;margin:16px 0;background:#eaf7ef;color:#17623a}.hccs-notice.error{background:#fff0ef;color:#a42620}
+            .hccs-agent-layout{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:18px;align-items:start}.hccs-thread-row{display:block;padding:13px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-thread-row:hover{background:#f7f9fc}.hccs-thread-row strong,.hccs-thread-row span,.hccs-thread-row small{display:block}.hccs-thread-row span{margin:5px 0;color:#4b5b70}.hccs-thread-row small,.hccs-message small{font-size:11px;color:#7a8798}.hccs-thread-detail{min-height:360px}.hccs-back{display:inline-block;margin-bottom:16px;text-decoration:none}.hccs-message-list{display:flex;flex-direction:column;gap:12px;margin:20px 0}.hccs-message{border:1px solid #e6ebf2;border-radius:10px;padding:13px}.hccs-message div{margin-top:8px;white-space:normal;overflow-wrap:anywhere}@media(max-width:760px){.hccs-agent-layout{grid-template-columns:1fr}.hccs-nav span{margin-left:0}}
+
 
             @media(max-width:600px){.hccs-auth{padding:25px;margin-top:6vh}.hccs-top{padding:0 16px;gap:12px}.hccs-workspace{margin:28px auto}}
         </style></head><body>';
