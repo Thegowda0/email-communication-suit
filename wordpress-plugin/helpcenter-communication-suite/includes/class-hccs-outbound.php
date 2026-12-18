@@ -269,6 +269,10 @@ final class HCCS_Outbound {
             $wpdb->query('ROLLBACK');
             return;
         }
+        // A webhook may have arrived before SMTP2GO returned its email_id.
+        // Reconcile those retained events now that both provider identifiers
+        // are persisted on the message.
+        HCCS_Delivery_Webhook::reconcile_unmatched(100);
         HCCS_Inboxes::audit('message.delivery_accepted', 'message', $message_id, array(
             'smtp2go_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
             'transport' => 'smtp2go',
