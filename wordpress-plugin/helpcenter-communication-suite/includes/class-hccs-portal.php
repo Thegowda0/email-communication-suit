@@ -316,7 +316,8 @@ final class HCCS_Portal {
                     $thread_error = __('The reply form expired. Refresh the conversation and try again.', 'helpcenter-communication-suite');
                 } else {
                     $reply_text = sanitize_textarea_field(wp_unslash($_POST['reply_text'] ?? ''));
-                    $result = HCCS_Threads::queue_reply($thread_id, $user_id, $reply_text);
+                    $reply_file = isset($_FILES['reply_attachment']) && is_array($_FILES['reply_attachment']) ? $_FILES['reply_attachment'] : array();
+                    $result = HCCS_Threads::queue_reply($thread_id, $user_id, $reply_text, $reply_file);
                     if (is_wp_error($result)) {
                         $thread_error = $result->get_error_message();
                     } else {
@@ -370,9 +371,9 @@ final class HCCS_Portal {
             }
             echo '</div>';
             if ($tab !== 'closed' && !empty($thread['sending_enabled']) && $thread['reply_policy'] === 'allowed') {
-                echo '<form class="hccs-reply-form" method="post">';
+                echo '<form class="hccs-reply-form" method="post" enctype="multipart/form-data">';
                 wp_nonce_field('hccs_reply_' . $thread_id, 'hccs_reply_nonce');
-                echo '<label>' . esc_html__('Reply to customer', 'helpcenter-communication-suite') . '<textarea name="reply_text" rows="5" maxlength="200000" required></textarea></label><button type="submit" name="hccs_agent_reply" value="1">' . esc_html__('Queue reply', 'helpcenter-communication-suite') . '</button></form><p class="hccs-muted">' . esc_html__('Replies are stored in WordPress. Outbound delivery will remain pending until SMTP2GO is configured and verified.', 'helpcenter-communication-suite') . '</p>';
+                echo '<label>' . esc_html__('Reply to customer', 'helpcenter-communication-suite') . '<textarea name="reply_text" rows="5" maxlength="200000"></textarea></label><label>' . esc_html__('Attach a file (PDF, image, TXT, CSV, DOC/DOCX, XLS/XLSX; max 10 MB)', 'helpcenter-communication-suite') . '<input type="file" name="reply_attachment" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx"></label><button type="submit" name="hccs_agent_reply" value="1">' . esc_html__('Queue reply', 'helpcenter-communication-suite') . '</button></form><p class="hccs-muted">' . esc_html__('Replies are stored in WordPress. Outbound delivery will remain pending until SMTP2GO is configured and verified.', 'helpcenter-communication-suite') . '</p>';
             } else {
                 echo '<p class="hccs-muted">' . esc_html__('Replies are disabled for this inbox or this closed conversation.', 'helpcenter-communication-suite') . '</p>';
             }
