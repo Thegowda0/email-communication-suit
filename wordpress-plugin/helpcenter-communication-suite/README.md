@@ -11,13 +11,13 @@ Cloudflare and SMTP2GO are infrastructure integrations only:
 
 Upload the completed plugin ZIP through **WordPress → Plugins → Add Plugin → Upload Plugin**, then activate it. The source folder for packaging is `wordpress-plugin/helpcenter-communication-suite`.
 
-Activation creates isolated `{prefix}hccs_*` tables and plugin-specific roles/capabilities. Deactivation preserves data. The plugin does not modify HelpCenter/HCK tables, DNS, MX records or Cloudflare resources.
+Activation creates isolated `{prefix}hccs_*` tables. It does not create any new WordPress roles or capabilities. Agent identity reuses the existing `hc_support_agent` role and `hc_agent_portal_access`, `hc_manage_ai_escalations`, and `hck_reply_tickets` capabilities. Supervisor access reuses `manage_options` and the existing `hck_is_supervisor_user()` check. Deactivation preserves data. The plugin does not modify HelpCenter/HCK tables, DNS, MX records or Cloudflare resources.
 
 Dedicated workspaces:
 - `/communication/admin/login/` and `/communication/admin/`
 - `/communication/agent/login/` and `/communication/agent/`
 
-Agent access is authorized by WordPress capabilities and thread assignment. The agent ID is derived server-side from the authenticated WordPress session, never from a browser-supplied identity.
+Agent access reuses the original HCK HelpCenter support-agent role and capability checks; no `hccs_email_agent`, `hccs_email_manager`, or `hccs_suite_admin` roles are required or created. Agents must also be assigned to the Communication Suite conversation to read or reply. Reply permission requires the original `hck_reply_tickets` capability. Supervisors use the existing HCK supervisor check and may review all conversations. Agent identity is derived server-side from the authenticated WordPress session.
 
 ## WordPress-owned data
 
