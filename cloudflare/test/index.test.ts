@@ -78,3 +78,28 @@ describe("retired D1 agent workspace routes", () => {
     });
   });
 });
+
+describe("retired D1 sender verification routes", () => {
+  const cases: Array<[string, string]> = [
+    ["POST", "/v1/admin/senders/domain"],
+    ["GET", "/v1/admin/senders/domain"],
+    ["POST", "/v1/admin/senders/email"],
+    ["GET", "/v1/admin/senders/email"],
+  ];
+
+  it.each(cases)("retires %s %s in favor of WordPress sender verification", async (method, path) => {
+    const response = await worker.fetch(
+      new Request(`https://worker.example${path}`, {
+        method,
+        headers: { authorization: "Bearer legacy-test-token", "content-type": "application/json" },
+        body: method === "GET" ? undefined : JSON.stringify({ domain: "example.com", email: "support@example.com" }),
+      }),
+      { APP_ENV: "test" } as Env,
+    );
+
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({
+      error: "sender_verification_api_retired",
+    });
+  });
+});
