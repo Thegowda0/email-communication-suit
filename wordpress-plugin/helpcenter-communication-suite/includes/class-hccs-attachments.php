@@ -88,11 +88,6 @@ final class HCCS_Attachments {
             'file_size' => strlen($plain),
             'thread_id' => (int)$attachment['thread_id'],
         ));
-        HCCS_Inboxes::audit('internal_attachment.downloaded', 'internal_attachment', (int)$attachment['attachment_id'], array(
-            'file_name' => $filename,
-            'file_size' => strlen($plain),
-            'conversation_id' => (int)$attachment['conversation_id'],
-        ));
         echo $plain;
         exit;
     }
@@ -255,6 +250,11 @@ final class HCCS_Attachments {
         header('X-Content-Type-Options: nosniff');
         header('Content-Security-Policy: sandbox');
         header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+        HCCS_Inboxes::audit('internal_attachment.downloaded', 'internal_attachment', (int)$attachment['attachment_id'], array(
+            'file_name' => $filename,
+            'file_size' => strlen($plain),
+            'conversation_id' => (int)$attachment['conversation_id'],
+        ));
         echo $plain;
         exit;
     }
