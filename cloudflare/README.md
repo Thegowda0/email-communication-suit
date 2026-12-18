@@ -8,6 +8,10 @@
 - D1 thread/message/attachment/audit/outbox persistence.
 - Sender-only address rejection and receiving-inbox enforcement.
 - Initial agent assignment attempt after durable message persistence.
+- Authenticated assigned-agent reply endpoint with stable idempotency keys.
+- SMTP2GO outbound API adapter with API response validation.
+- D1 outbox, Cloudflare Queue consumer, retry handling and scheduled pending-event recovery.
+- Locked customer-facing From identity to the original receiving inbox; sender verification is required.
 
 ## Bindings
 The staging Worker expects:
