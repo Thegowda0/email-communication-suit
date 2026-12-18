@@ -12,6 +12,11 @@ if (!file_exists($_tests_dir . '/includes/functions.php')) {
 }
 require_once $_tests_dir . '/includes/functions.php';
 
+$polyfills_path = getenv('WP_TESTS_PHPUNIT_POLYFILLS_PATH');
+if ($polyfills_path && !defined('WP_TESTS_PHPUNIT_POLYFILLS_PATH')) {
+    define('WP_TESTS_PHPUNIT_POLYFILLS_PATH', $polyfills_path);
+}
+
 tests_add_filter('muplugins_loaded', static function (): void {
     if (!defined('HCCS_INBOUND_WEBHOOK_SECRET')) {
         define('HCCS_INBOUND_WEBHOOK_SECRET', 'test-only-secret-0123456789-abcdef-012345');
