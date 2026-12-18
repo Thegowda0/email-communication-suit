@@ -12,8 +12,6 @@ enabled = true
 [observability.traces]
 enabled = true
 head_sampling_rate = 1
-
-# Dedicated staging resources. Wrangler creates queue/DLQ resources on deploy;
 [env.staging.vars]
 APP_ENV = "staging"
 
