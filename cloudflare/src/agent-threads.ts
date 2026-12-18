@@ -18,17 +18,20 @@ export async function listAgentThreads(request: Request, env: Env): Promise<Resp
   if (agentId instanceof Response) return agentId;
   const url = new URL(request.url);
   const view = url.searchParams.get("view") === "closed" ? "closed" : "assigned";
-  const status = view === "closed" ? "closed" : "open";
+
   const rows = await env.DB.prepare(`
     SELECT t.id, t.customer_email, t.customer_name, t.subject, t.status, t.priority,
            t.last_message_at, t.updated_at, i.email_address AS inbox_email,
            i.display_name AS inbox_name
       FROM email_threads t
       JOIN inboxes i ON i.id = t.inbox_id
-     WHERE t.assigned_agent_id = ? AND t.status = ?
+     WHERE t.assigned_agent_id = ? AND (
+       (? = 'closed' AND t.status = 'closed') OR
+       (? = 'assigned' AND t.status NOT IN ('closed','archived'))
+     )
      ORDER BY COALESCE(t.last_message_at, t.updated_at) DESC, t.id DESC
      LIMIT 100
-  `).bind(agentId, status).all();
+  `).bind(agentId, view, view).all();
   return json({ items: rows.results ?? [], view });
 }
 
