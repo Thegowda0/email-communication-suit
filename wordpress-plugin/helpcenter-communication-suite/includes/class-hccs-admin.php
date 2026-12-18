@@ -8,6 +8,7 @@ final class HCCS_Admin {
         add_action('admin_post_hccs_sender_action', array(__CLASS__, 'sender_action'));
         add_action('admin_post_hccs_team_action', array(__CLASS__, 'team_action'));
         add_action('admin_post_hccs_retry_delivery', array(__CLASS__, 'retry_delivery'));
+        add_action('admin_post_hccs_rescan_attachment', array(__CLASS__, 'rescan_attachment'));
         add_action('admin_init', array(__CLASS__, 'register_settings'));
     }
 
@@ -29,6 +30,7 @@ final class HCCS_Admin {
         add_submenu_page('hccs-home', __('Teams & Agents', 'helpcenter-communication-suite'), __('Teams & Agents', 'helpcenter-communication-suite'), 'manage_options', 'hccs-teams', array(__CLASS__, 'teams_agents'));
         add_submenu_page('hccs-home', __('Sender Verification', 'helpcenter-communication-suite'), __('Sender Verification', 'helpcenter-communication-suite'), 'manage_options', 'hccs-senders', array(__CLASS__, 'sender_verification'));
         add_submenu_page('hccs-home', __('Delivery Queue', 'helpcenter-communication-suite'), __('Delivery Queue', 'helpcenter-communication-suite'), 'manage_options', 'hccs-delivery', array(__CLASS__, 'delivery_queue'));
+        add_submenu_page('hccs-home', __('Attachment Security', 'helpcenter-communication-suite'), __('Attachment Security', 'helpcenter-communication-suite'), 'manage_options', 'hccs-attachments', array(__CLASS__, 'attachment_security'));
         add_submenu_page('hccs-home', __('Integration', 'helpcenter-communication-suite'), __('Integration', 'helpcenter-communication-suite'), 'manage_options', 'hccs-integration', array(__CLASS__, 'integration'));
     }
 
@@ -366,6 +368,61 @@ final class HCCS_Admin {
             echo '<div class="tablenav"><div class="tablenav-pages">' . wp_kses_post(paginate_links(array('base'=>add_query_arg('paged','%#%'),'format'=>'','current'=>$page,'total'=>$pages,'prev_text'=>__('&laquo; Previous'),'next_text'=>__('Next &raquo;')))) . '</div></div>';
         }
         echo '</div>';
+    }
+
+    public static function rescan_attachment(): void {
+        if (!current_user_can('manage_options')) wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite'));
+        check_admin_referer('hccs_rescan_attachment');
+        $attachment_id = absint($_POST['attachment_id'] ?? 0);
+        $kind = sanitize_key(wp_unslash($_POST['attachment_kind'] ?? ''));
+        $ok = HCCS_Scanner::request_rescan($attachment_id, $kind);
+        wp_safe_redirect(add_query_arg(array('page'=>'hccs-attachments','hccs_result'=>$ok ? 'rescan_queued' : 'rescan_error'), admin_url('admin.php')));
+        exit;
+    }
+
+    public static function attachment_security(): void {
+        if (!current_user_can('manage_options')) wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite'));
+        global $wpdb;
+        $customer_table = $wpdb->prefix . 'hccs_attachments';
+        $internal_table = $wpdb->prefix . 'hccs_internal_attachments';
+        $states = array('pending','clean','quarantined');
+        $counts = array();
+        foreach ($states as $state) {
+            $counts[$state] = (int)$wpdb->get_var($wpdb->prepare(
+                "SELECT (SELECT COUNT(*) FROM {$customer_table} WHERE scan_status=%s) + (SELECT COUNT(*) FROM {$internal_table} WHERE scan_status=%s)",
+                $state,$state
+            ));
+        }
+        $customer = $wpdb->get_results(
+            "SELECT attachment_id,file_name,mime_type,file_size,scan_status,created_at,'customer' AS attachment_kind
+             FROM {$customer_table} ORDER BY attachment_id DESC LIMIT 50", ARRAY_A
+        );
+        $internal = $wpdb->get_results(
+            "SELECT attachment_id,file_name,mime_type,file_size,scan_status,created_at,'internal' AS attachment_kind
+             FROM {$internal_table} ORDER BY attachment_id DESC LIMIT 50", ARRAY_A
+        );
+        $rows = array_merge($customer ?: array(), $internal ?: array());
+        usort($rows, static function($a,$b): int { return strcmp((string)$b['created_at'],(string)$a['created_at']); });
+        self::header(__('Attachment Security', 'helpcenter-communication-suite'), __('Review scan status for customer email and internal chat attachments. Files are not downloadable or sendable until a trusted scanner clears them.', 'helpcenter-communication-suite'));
+        $result = sanitize_key(wp_unslash($_GET['hccs_result'] ?? ''));
+        if ($result === 'rescan_queued') echo '<div class="notice notice-success"><p>' . esc_html__('Attachment queued for scanning.', 'helpcenter-communication-suite') . '</p></div>';
+        elseif ($result === 'rescan_error') echo '<div class="notice notice-error"><p>' . esc_html__('The attachment could not be queued for scanning.', 'helpcenter-communication-suite') . '</p></div>';
+        echo '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:16px 0">';
+        foreach ($counts as $state=>$count) {
+            echo '<div class="card" style="padding:14px;min-width:130px"><strong>' . esc_html(ucfirst($state)) . '</strong><p style="font-size:24px;margin:8px 0 0">' . esc_html((string)$count) . '</p></div>';
+        }
+        echo '</div>';
+        if (!has_filter('hccs_scan_attachment')) {
+            echo '<div class="notice notice-warning inline"><p>' . esc_html__('No trusted scanner integration is connected. Attachments will remain pending and outbound email containing them will not be sent. Connect a scanner using the hccs_scan_attachment filter before enabling attachments.', 'helpcenter-communication-suite') . '</p></div>';
+        }
+        echo '<table class="widefat striped"><thead><tr><th>' . esc_html__('File', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Type', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Size', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Received', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Action', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="6">' . esc_html__('No attachments have been uploaded.', 'helpcenter-communication-suite') . '</td></tr>';
+        foreach ($rows as $row) {
+            echo '<tr><td>' . esc_html($row['file_name']) . '<br><small>#' . esc_html((string)$row['attachment_id']) . ' · ' . esc_html($row['attachment_kind']) . '</small></td><td>' . esc_html($row['mime_type']) . '</td><td>' . esc_html(size_format((int)$row['file_size'])) . '</td><td>' . esc_html(ucfirst($row['scan_status'])) . '</td><td>' . esc_html($row['created_at']) . '</td><td><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="hccs_rescan_attachment"><input type="hidden" name="attachment_id" value="' . esc_attr((string)$row['attachment_id']) . '"><input type="hidden" name="attachment_kind" value="' . esc_attr($row['attachment_kind']) . '">';
+            wp_nonce_field('hccs_rescan_attachment');
+            echo '<button class="button button-secondary">' . esc_html__('Rescan', 'helpcenter-communication-suite') . '</button></form></td></tr>';
+        }
+        echo '</tbody></table><p class="description">' . esc_html__('Rescan only returns the file to pending. Administrators cannot manually mark a file clean; that decision must come from the trusted scanner integration.', 'helpcenter-communication-suite') . '</p></div>';
     }
 
     public static function integration(): void {
