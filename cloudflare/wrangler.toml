@@ -5,6 +5,7 @@ workers_dev = true
 
 [vars]
 APP_ENV = "development"
+INBOUND_WORDPRESS_URL = "https://replace-before-deploy.example/wp-json/hccs/v1/inbound"
 
 [observability]
 enabled = true
@@ -14,6 +15,7 @@ enabled = true
 head_sampling_rate = 1
 [env.staging.vars]
 APP_ENV = "staging"
+INBOUND_WORDPRESS_URL = "https://replace-before-deploy.example/wp-json/hccs/v1/inbound"
 
 [env.staging.observability]
 enabled = true
