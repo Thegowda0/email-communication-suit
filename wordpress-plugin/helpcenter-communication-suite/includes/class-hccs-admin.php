@@ -9,6 +9,7 @@ final class HCCS_Admin {
         add_action('admin_post_hccs_team_action', array(__CLASS__, 'team_action'));
         add_action('admin_post_hccs_retry_delivery', array(__CLASS__, 'retry_delivery'));
         add_action('admin_post_hccs_rescan_attachment', array(__CLASS__, 'rescan_attachment'));
+        add_action('admin_post_hccs_delete_quarantined_attachment', array(__CLASS__, 'delete_quarantined_attachment'));
         add_action('admin_init', array(__CLASS__, 'register_settings'));
     }
 
@@ -380,6 +381,21 @@ final class HCCS_Admin {
         exit;
     }
 
+
+    public static function delete_quarantined_attachment(): void {
+        if (!current_user_can('manage_options')) wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite'));
+        check_admin_referer('hccs_delete_quarantined_attachment');
+        $attachment_id = absint($_POST['attachment_id'] ?? 0);
+        $kind = sanitize_key(wp_unslash($_POST['attachment_kind'] ?? ''));
+        $result = HCCS_Attachments::delete_quarantined($attachment_id, $kind);
+        wp_safe_redirect(add_query_arg(array(
+            'page' => 'hccs-attachments',
+            'hccs_result' => is_wp_error($result) ? 'delete_error' : 'deleted',
+            'hccs_error' => is_wp_error($result) ? $result->get_error_code() : '',
+        ), admin_url('admin.php')));
+        exit;
+    }
+
     public static function attachment_security(): void {
         if (!current_user_can('manage_options')) wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite'));
         global $wpdb;
@@ -420,7 +436,13 @@ final class HCCS_Admin {
         foreach ($rows as $row) {
             echo '<tr><td>' . esc_html($row['file_name']) . '<br><small>#' . esc_html((string)$row['attachment_id']) . ' · ' . esc_html($row['attachment_kind']) . '</small></td><td>' . esc_html($row['mime_type']) . '</td><td>' . esc_html(size_format((int)$row['file_size'])) . '</td><td>' . esc_html(ucfirst($row['scan_status'])) . '</td><td>' . esc_html($row['created_at']) . '</td><td><form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="hccs_rescan_attachment"><input type="hidden" name="attachment_id" value="' . esc_attr((string)$row['attachment_id']) . '"><input type="hidden" name="attachment_kind" value="' . esc_attr($row['attachment_kind']) . '">';
             wp_nonce_field('hccs_rescan_attachment');
-            echo '<button class="button button-secondary">' . esc_html__('Rescan', 'helpcenter-communication-suite') . '</button></form></td></tr>';
+            echo '<button class="button button-secondary">' . esc_html__('Rescan', 'helpcenter-communication-suite') . '</button></form>';
+            if ($row['scan_status'] === 'quarantined') {
+                echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin-top:6px"><input type="hidden" name="action" value="hccs_delete_quarantined_attachment"><input type="hidden" name="attachment_id" value="' . esc_attr((string)$row['attachment_id']) . '"><input type="hidden" name="attachment_kind" value="' . esc_attr($row['attachment_kind']) . '">';
+                wp_nonce_field('hccs_delete_quarantined_attachment');
+                echo '<button class="button button-link-delete" onclick="return confirm(&quot;' . esc_js(__('Permanently delete this quarantined attachment and its encrypted file? This cannot be undone.', 'helpcenter-communication-suite')) . '&quot;)">' . esc_html__('Delete permanently', 'helpcenter-communication-suite') . '</button></form>';
+            }
+            echo '</td></tr>';
         }
         echo '</tbody></table><p class="description">' . esc_html__('Rescan only returns the file to pending. Administrators cannot manually mark a file clean; that decision must come from the trusted scanner integration.', 'helpcenter-communication-suite') . '</p></div>';
     }
