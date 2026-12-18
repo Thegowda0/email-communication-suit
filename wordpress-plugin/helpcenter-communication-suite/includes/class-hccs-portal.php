@@ -535,7 +535,8 @@ HCCSJS;
                 }
                 echo '</section>';
             }
-            $last_message_id = $messages ? (int) end($messages)['message_id'] : 0;\n            echo '<div class="hccs-message-list" id="hccs-message-list" data-last-message-id="' . esc_attr((string)$last_message_id) . '">';
+            $last_message_id = $messages ? (int) end($messages)['message_id'] : 0;
+            echo '<div class="hccs-message-list" id="hccs-message-list" data-last-message-id="' . esc_attr((string)$last_message_id) . '">';
             if (!$messages) echo '<p class="hccs-muted">' . esc_html__('No messages yet. Send the first message.', 'helpcenter-communication-suite') . '</p>';
             foreach ($messages as $message) {
                 $mine = (int)$message['sender_user_id'] === $user_id;
