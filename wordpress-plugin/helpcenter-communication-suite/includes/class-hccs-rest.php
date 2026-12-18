@@ -89,6 +89,17 @@ final class HCCS_REST {
                 return is_user_logged_in() && HCCS_Authorization::can_access_agent_workspace();
             },
         ));
+        register_rest_route('hccs/v1', '/admin/pools', array(
+            array('methods'=>WP_REST_Server::READABLE,'callback'=>array(__CLASS__,'admin_pools'),'permission_callback'=>array(__CLASS__,'admin_permission')),
+            array('methods'=>WP_REST_Server::CREATABLE,'callback'=>array(__CLASS__,'admin_create_pool'),'permission_callback'=>array(__CLASS__,'admin_permission'),'args'=>array('pool_name'=>array('type'=>'string','required'=>true,'minLength'=>1,'maxLength'=>100),'pool_key'=>array('type'=>'string','maxLength'=>90))),
+        ));
+        register_rest_route('hccs/v1', '/admin/pools/(?P<pool_key>[a-zA-Z0-9_-]+)/members', array(
+            'methods'=>WP_REST_Server::CREATABLE,'callback'=>array(__CLASS__,'admin_save_pool_member'),'permission_callback'=>array(__CLASS__,'admin_permission'),
+            'args'=>array('pool_key'=>array('type'=>'string','required'=>true),'user_id'=>array('type'=>'integer','required'=>true,'minimum'=>1),'is_eligible'=>array('type'=>'boolean','default'=>true)),
+        ));
+        register_rest_route('hccs/v1', '/admin/pools/(?P<pool_key>[a-zA-Z0-9_-]+)/members/(?P<user_id>\\d+)', array(
+            'methods'=>WP_REST_Server::DELETABLE,'callback'=>array(__CLASS__,'admin_remove_pool_member'),'permission_callback'=>array(__CLASS__,'admin_permission'),
+        ));
         register_rest_route('hccs/v1', '/admin/teams', array(
             array(
                 'methods' => WP_REST_Server::READABLE,
@@ -145,8 +156,9 @@ final class HCCS_REST {
             'permission_callback' => static function (): bool { return HCCS_Authorization::can_manage_suite(); },
             'args' => array(
                 'inbox_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
-                'routing_mode' => array('type' => 'string', 'required' => true, 'enum' => array('team', 'shared_pool', 'manual')),
+                'routing_mode' => array('type' => 'string', 'required' => true, 'enum' => array('team', 'pool', 'shared_pool', 'manual')),
                 'team_id' => array('type' => 'integer', 'minimum' => 0, 'default' => 0),
+                'pool_key' => array('type' => 'string', 'maxLength' => 90, 'default' => ''),
             ),
         ));
         register_rest_route('hccs/v1', '/admin/inboxes', array(
@@ -279,6 +291,30 @@ final class HCCS_REST {
         return is_user_logged_in() && HCCS_Authorization::can_manage_suite();
     }
 
+    public static function admin_pools(): WP_REST_Response {
+        return new WP_REST_Response(array('items'=>HCCS_Teams::all_pools()), 200);
+    }
+
+    public static function admin_create_pool(WP_REST_Request $request) {
+        $params = $request->get_json_params();
+        $result = HCCS_Teams::create_pool(is_array($params) ? $params : array());
+        if (is_wp_error($result)) return new WP_Error($result->get_error_code(), $result->get_error_message(), array('status'=>400));
+        return new WP_REST_Response(array('pool_id'=>(int)$result), 201);
+    }
+
+    public static function admin_save_pool_member(WP_REST_Request $request) {
+        $params = $request->get_json_params();
+        if (!is_array($params)) $params = array();
+        $result = HCCS_Teams::save_pool_member(sanitize_key((string)$request->get_param('pool_key')), absint($params['user_id'] ?? $request->get_param('user_id')), !array_key_exists('is_eligible',$params) || !empty($params['is_eligible']));
+        if (is_wp_error($result)) return new WP_Error($result->get_error_code(), $result->get_error_message(), array('status'=>400));
+        return new WP_REST_Response(array('saved'=>true,'items'=>HCCS_Teams::all_pools()), 200);
+    }
+
+    public static function admin_remove_pool_member(WP_REST_Request $request) {
+        if (!HCCS_Teams::remove_pool_member(sanitize_key((string)$request->get_param('pool_key')), absint($request->get_param('user_id')))) return new WP_Error('hccs_pool_member_not_found', __('The pool member was not found.', 'helpcenter-communication-suite'), array('status'=>404));
+        return new WP_REST_Response(array('removed'=>true), 200);
+    }
+
     public static function admin_teams(): WP_REST_Response {
         return new WP_REST_Response(array('items' => HCCS_Teams::all()), 200);
     }
@@ -342,7 +378,8 @@ final class HCCS_REST {
         $result = HCCS_Teams::save_inbox_route(
             absint($request->get_param('inbox_id')),
             sanitize_key((string) $request->get_param('routing_mode')),
-            absint($request->get_param('team_id'))
+            absint($request->get_param('team_id')),
+            sanitize_key((string)$request->get_param('pool_key'))
         );
         if (is_wp_error($result)) {
             return new WP_Error($result->get_error_code(), $result->get_error_message(), array('status' => 400));
