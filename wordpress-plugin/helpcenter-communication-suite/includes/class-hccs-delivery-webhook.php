@@ -76,6 +76,19 @@ final class HCCS_Delivery_Webhook {
                 $wpdb->query('COMMIT');
                 continue;
             }
+            // Serialize reconciliation with direct provider webhooks and
+            // outbound finalization, which also lock the message before
+            // changing delivery state. The event-row lock alone is not enough:
+            // multiple distinct provider events can target the same message.
+            $locked_message = $wpdb->get_var($wpdb->prepare(
+                "SELECT message_id FROM {$messages} WHERE message_id=%d FOR UPDATE",
+                $message_id
+            ));
+            if (!$locked_message) {
+                $wpdb->query('ROLLBACK');
+                $result['failed']++;
+                continue;
+            }
             $linked = $wpdb->update($events, array('message_id' => $message_id),
                 array('delivery_event_id' => (int) $event['delivery_event_id'], 'message_id' => null),
                 array('%d'), array('%d','%d'));
