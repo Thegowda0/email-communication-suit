@@ -393,11 +393,26 @@ final class HCCS_Inbound {
         $upload = wp_upload_dir();
         if (!empty($upload['error'])) return new WP_Error('hccs_attachment_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'), array('status' => 500));
         $dir = trailingslashit($upload['basedir']) . 'hccs-private';
-        if (!wp_mkdir_p($dir)) return new WP_Error('hccs_attachment_storage', __('Could not create private attachment storage.', 'helpcenter-communication-suite'), array('status' => 500));
-        if (!file_exists($dir . '/index.php')) file_put_contents($dir . '/index.php', "<?php\n// Silence is golden.\n");
-        if (!file_exists($dir . '/.htaccess')) file_put_contents($dir . '/.htaccess', "Deny from all\n");
+        if (!wp_mkdir_p($dir) || !is_dir($dir) || !is_writable($dir)) {
+            return new WP_Error('hccs_attachment_storage', __('Could not create writable private attachment storage.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+
+        // Keep a directory index and Apache deny rule in place. Stored objects
+        // are encrypted regardless; web-server access must never be relied on
+        // as the confidentiality boundary.
+        $index = $dir . '/index.php';
+        $deny = $dir . '/.htaccess';
+        if ((!file_exists($index) && file_put_contents($index, "<?php\\n// Silence is golden.\\n", LOCK_EX) === false)
+            || (!file_exists($deny) && file_put_contents($deny, "Deny from all\\n", LOCK_EX) === false)) {
+            return new WP_Error('hccs_attachment_storage', __('Could not protect private attachment storage.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+
         $stored = array();
         foreach ($files as $file) {
+            if (!is_array($file) || !isset($file['data'], $file['name'], $file['mime'])) {
+                self::delete_stored_files($stored);
+                return new WP_Error('hccs_attachment_invalid', __('An email attachment was malformed.', 'helpcenter-communication-suite'), array('status' => 422));
+            }
             $data = (string) $file['data'];
             if (strlen($data) > 10485760) {
                 self::delete_stored_files($stored);
@@ -411,21 +426,53 @@ final class HCCS_Inbound {
                 self::delete_stored_files($stored);
                 return new WP_Error('hccs_attachment_crypto', __('Secure attachment encryption is unavailable on this server.', 'helpcenter-communication-suite'), array('status' => 503));
             }
-            $nonce = random_bytes(12);
+
+            try {
+                $nonce = random_bytes(12);
+                $random_name = bin2hex(random_bytes(16));
+            } catch (Throwable $error) {
+                self::delete_stored_files($stored);
+                return new WP_Error('hccs_attachment_crypto', __('Secure random generation is unavailable for attachment storage.', 'helpcenter-communication-suite'), array('status' => 503));
+            }
             $tag = '';
             $key_material = hash('sha256', HCCS_ATTACHMENT_ENCRYPTION_KEY, true);
             $ciphertext = openssl_encrypt($data, 'aes-256-gcm', $key_material, OPENSSL_RAW_DATA, $nonce, $tag);
-            if ($ciphertext === false) {
+            if ($ciphertext === false || strlen($tag) !== 16) {
                 self::delete_stored_files($stored);
                 return new WP_Error('hccs_attachment_crypto', __('Could not encrypt an email attachment.', 'helpcenter-communication-suite'), array('status' => 500));
             }
-            $key = wp_generate_password(32, false, false) . '.enc';
+
+            $key = $random_name . '.enc';
             $path = trailingslashit($dir) . $key;
+            $temp_path = $path . '.tmp';
             $encrypted = "HCCS1" . $nonce . $tag . $ciphertext;
-            if (file_put_contents($path, $encrypted, LOCK_EX) === false) {
+            $handle = @fopen($temp_path, 'xb');
+            if (!$handle) {
                 self::delete_stored_files($stored);
-                return new WP_Error('hccs_attachment_storage', __('Could not save an encrypted email attachment.', 'helpcenter-communication-suite'), array('status' => 500));
+                return new WP_Error('hccs_attachment_storage', __('Could not create a private temporary attachment file.', 'helpcenter-communication-suite'), array('status' => 500));
             }
+
+            $length = strlen($encrypted);
+            $written = 0;
+            $write_ok = true;
+            while ($written < $length) {
+                $count = @fwrite($handle, substr($encrypted, $written));
+                if (!is_int($count) || $count < 1) {
+                    $write_ok = false;
+                    break;
+                }
+                $written += $count;
+            }
+            if ($write_ok && function_exists('fflush')) $write_ok = fflush($handle);
+            fclose($handle);
+
+            if (!$write_ok || $written !== $length || !@chmod($temp_path, 0600) || !@rename($temp_path, $path)) {
+                if (is_file($temp_path)) wp_delete_file($temp_path);
+                if (is_file($path)) wp_delete_file($path);
+                self::delete_stored_files($stored);
+                return new WP_Error('hccs_attachment_storage', __('The encrypted attachment could not be written completely and safely.', 'helpcenter-communication-suite'), array('status' => 500));
+            }
+
             $stored[] = array(
                 'key' => 'local:enc1:' . $key,
                 'path' => $path,
