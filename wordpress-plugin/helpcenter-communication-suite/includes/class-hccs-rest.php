@@ -57,6 +57,22 @@ final class HCCS_REST {
                 'args' => array('internal_in_app'=>array('type'=>'boolean'),'desktop'=>array('type'=>'boolean')),
             ),
         ));
+        register_rest_route('hccs/v1', '/agent/presence', array(
+            array(
+                'methods' => WP_REST_Server::READABLE,
+                'callback' => array(__CLASS__, 'get_agent_presence'),
+                'permission_callback' => array(__CLASS__, 'agent_permission'),
+            ),
+            array(
+                'methods' => WP_REST_Server::CREATABLE,
+                'callback' => array(__CLASS__, 'save_agent_presence'),
+                'permission_callback' => array(__CLASS__, 'agent_permission'),
+                'args' => array(
+                    'availability_status' => array('type' => 'string', 'enum' => array('available', 'away', 'unavailable'), 'required' => true),
+                    'max_open_threads' => array('type' => 'integer', 'minimum' => 1, 'maximum' => 500, 'default' => 10),
+                ),
+            ),
+        ));
         register_rest_route('hccs/v1', '/agent/presence-heartbeat', array(
             'methods' => WP_REST_Server::CREATABLE,
             'callback' => array(__CLASS__, 'presence_heartbeat'),
@@ -153,6 +169,22 @@ final class HCCS_REST {
         );
         if (is_wp_error($result)) return $result;
         return new WP_REST_Response($result,200);
+    }
+
+    public static function get_agent_presence(): WP_REST_Response {
+        return new WP_REST_Response(HCCS_Teams::get_agent_presence(get_current_user_id()), 200);
+    }
+
+    public static function save_agent_presence(WP_REST_Request $request) {
+        $params = $request->get_json_params();
+        if (!is_array($params)) $params = array();
+        $status = sanitize_key((string) ($params['availability_status'] ?? ''));
+        $max_open = isset($params['max_open_threads']) ? absint($params['max_open_threads']) : 10;
+        $saved = HCCS_Teams::set_agent_presence(get_current_user_id(), $status, $max_open);
+        if (is_wp_error($saved)) {
+            return new WP_Error($saved->get_error_code(), $saved->get_error_message(), array('status' => 400));
+        }
+        return new WP_REST_Response(HCCS_Teams::get_agent_presence(get_current_user_id()), 200);
     }
 
     public static function presence_heartbeat(WP_REST_Request $request): WP_REST_Response {
