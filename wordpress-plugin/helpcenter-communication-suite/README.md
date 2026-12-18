@@ -71,6 +71,13 @@ The supervisor-only team administration screen supports creating email teams, ad
 - The adapter is code-complete but has not been tested against a live ClamAV daemon in this environment. Validate clean test files, the EICAR test file in an isolated test environment, timeout/daemon-down behavior, and the PHP worker's socket permissions before production use.
 - Custom scanner providers may still integrate through the `hccs_scan_attachment` filter documented below.
 
+## Attachment lifecycle audit history
+- Communication Suite → Audit History is a supervisor-only, read-only view of plugin audit records, with filters for event text, object type and actor user ID.
+- Attachment lifecycle events now include inbound/customer and internal-message upload receipt, successful authorized download, scan start, scanner unavailable/decryption failure, definitive clean/quarantined verdict, rescan request and quarantined deletion.
+- Events store attachment identifiers, actor user ID (or System for background work), timestamps, file name/size where relevant, and scanner source metadata. File bytes, encryption keys and message bodies are never written to audit details.
+- The audit screen is an operational event view, not a complete forensic access log. Failed download attempts, all administrative page views, raw HTTP requests and filesystem/backup-level deletion are not currently recorded.
+- Audit records are read-only through the admin screen. Retention/automatic purge is not enabled; define an audit retention policy before adding automatic cleanup.
+
 ## Security and deployment
 
 - Provider credentials must never be exposed to browser JavaScript or stored in public source.
