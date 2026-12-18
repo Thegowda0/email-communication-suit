@@ -74,15 +74,16 @@ export async function assignIncomingThread(env: Env, threadId: number, inboxId: 
   const reserve = env.DB.prepare(`UPDATE agent_presence
     SET open_thread_count = open_thread_count + 1,
         last_assigned_at = ?,
+        reservation_token = ?,
         updated_at = ?
     WHERE agent_id = (${candidate})
       AND EXISTS (SELECT 1 FROM email_threads WHERE id = ? AND assigned_agent_id IS NULL)
     RETURNING agent_id`)
-    .bind(reservationToken, now, inboxId, threadId);
+    .bind(now, reservationToken, now, inboxId, threadId);
 
   const claim = env.DB.prepare(`UPDATE email_threads
     SET assigned_agent_id = (
-          SELECT agent_id FROM agent_presence WHERE last_assigned_at = ? LIMIT 1
+          SELECT agent_id FROM agent_presence WHERE reservation_token = ? LIMIT 1
         ),
         assigned_team_id = (
           SELECT r.team_id FROM inbox_routes r
@@ -96,7 +97,7 @@ export async function assignIncomingThread(env: Env, threadId: number, inboxId: 
         ),
         updated_at = ?
     WHERE id = ? AND assigned_agent_id IS NULL
-      AND EXISTS (SELECT 1 FROM agent_presence WHERE last_assigned_at = ?)`)
+      AND EXISTS (SELECT 1 FROM agent_presence WHERE reservation_token = ?)`)
     .bind(reservationToken, reservationToken, inboxId, now, threadId, reservationToken);
 
   const notify = env.DB.prepare(`INSERT OR IGNORE INTO outbox
@@ -115,7 +116,7 @@ export async function assignIncomingThread(env: Env, threadId: number, inboxId: 
   const assigned = await env.DB.prepare(`SELECT t.assigned_agent_id, t.assigned_team_id
     FROM email_threads t
     JOIN agent_presence ap ON ap.agent_id = t.assigned_agent_id
-    WHERE t.id = ? AND ap.last_assigned_at = ?`)
+    WHERE t.id = ? AND ap.reservation_token = ?`)
     .bind(threadId, reservationToken)
     .first<Assignment>();
 
