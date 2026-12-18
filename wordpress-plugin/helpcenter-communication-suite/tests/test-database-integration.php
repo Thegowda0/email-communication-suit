@@ -533,6 +533,88 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_unmatched_delivery_event_is_reconciled_when_provider_id_arrives(): void {
+        global $wpdb;
+        $now = current_time('mysql', true);
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => 'reconcile-' . strtolower(wp_generate_password(10, false, false)) . '@example.net',
+            'display_name' => 'Delivery reconciliation test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+            'customer_email' => 'customer@example.org',
+            'customer_name' => 'Reconciliation test',
+            'subject' => 'Early webhook',
+            'inbox_id' => $inbox_id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'last_message_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $thread_id = (int) $wpdb->insert_id;
+        $provider_email_id = 'early-' . wp_generate_uuid4();
+        $wpdb->insert($wpdb->prefix . 'hccs_messages', array(
+            'thread_id' => $thread_id,
+            'sender_email' => 'support@example.net',
+            'recipient_email' => 'customer@example.org',
+            'subject' => 'Early webhook',
+            'text_body' => 'Test message',
+            'direction' => 'outbound',
+            'visibility' => 'customer',
+            'delivery_status' => 'sent',
+            'provider_delivery_status' => 'unknown',
+            'created_at' => $now,
+        ));
+        $message_id = (int) $wpdb->insert_id;
+        $event_id = 'early-event-' . wp_generate_uuid4();
+        $wpdb->insert($wpdb->prefix . 'hccs_delivery_events', array(
+            'provider_event_id' => $event_id,
+            'message_id' => null,
+            'provider_email_id' => $provider_email_id,
+            'provider_message_id' => null,
+            'event_type' => 'delivered',
+            'event_time' => $now,
+            'recipient_email' => 'customer@example.org',
+            'detail_message' => 'Delivered before send response',
+            'payload_json' => wp_json_encode(array('event' => 'delivered')),
+            'received_at' => $now,
+        ));
+        $delivery_event_id = (int) $wpdb->insert_id;
+        try {
+            $wpdb->update($wpdb->prefix . 'hccs_messages', array(
+                'provider_email_id' => $provider_email_id,
+            ), array('message_id' => $message_id), array('%s'), array('%d'));
+
+            $result = HCCS_Delivery_Webhook::reconcile_unmatched(100);
+            $this->assertSame(1, $result['matched']);
+            $this->assertSame(0, $result['ambiguous']);
+            $linked = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT message_id FROM {$wpdb->prefix}hccs_delivery_events WHERE delivery_event_id=%d",
+                $delivery_event_id
+            ));
+            $this->assertSame($message_id, $linked);
+            $state = $wpdb->get_row($wpdb->prepare(
+                "SELECT delivery_status,provider_delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ), ARRAY_A);
+            $this->assertSame('delivered', $state['delivery_status']);
+            $this->assertSame('delivered', $state['provider_delivery_status']);
+
+            $again = HCCS_Delivery_Webhook::reconcile_unmatched(100);
+            $this->assertSame(0, $again['matched']);
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_delivery_events', array('delivery_event_id' => $delivery_event_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+        }
+    }
+
     public function test_assignment_returns_no_route_for_unrouted_thread(): void {
         global $wpdb;
         $now = current_time('mysql', true);
