@@ -14,6 +14,33 @@ final class HCCS_REST {
                 'after_message_id' => array('type'=>'integer','default'=>0,'minimum'=>0),
             ),
         ));
+        register_rest_route('hccs/v1', '/agent/notification-history', array(
+            array(
+                'methods' => WP_REST_Server::READABLE,
+                'callback' => array(__CLASS__, 'notification_history'),
+                'permission_callback' => array(__CLASS__, 'agent_permission'),
+                'args' => array('page'=>array('type'=>'integer','default'=>1,'minimum'=>1),'per_page'=>array('type'=>'integer','default'=>20,'minimum'=>5,'maximum'=>50)),
+            ),
+        ));
+        register_rest_route('hccs/v1', '/agent/notification-read', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'mark_notifications_read'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'args' => array('notification_ids'=>array('type'=>'array','items'=>array('type'=>'integer'),'default'=>array()),'all'=>array('type'=>'boolean','default'=>false)),
+        ));
+        register_rest_route('hccs/v1', '/agent/notification-preferences', array(
+            array(
+                'methods' => WP_REST_Server::READABLE,
+                'callback' => array(__CLASS__, 'get_notification_preferences'),
+                'permission_callback' => array(__CLASS__, 'agent_permission'),
+            ),
+            array(
+                'methods' => WP_REST_Server::EDITABLE,
+                'callback' => array(__CLASS__, 'save_notification_preferences'),
+                'permission_callback' => array(__CLASS__, 'agent_permission'),
+                'args' => array('internal_in_app'=>array('type'=>'boolean'),'desktop'=>array('type'=>'boolean')),
+            ),
+        ));
         register_rest_route('hccs/v1', '/agent/presence-heartbeat', array(
             'methods' => WP_REST_Server::CREATABLE,
             'callback' => array(__CLASS__, 'presence_heartbeat'),
@@ -45,6 +72,38 @@ final class HCCS_REST {
                 ),
             ),
         ));
+    }
+
+    public static function agent_permission(): bool {
+        return is_user_logged_in() && HCCS_Authorization::can_access_agent_workspace();
+    }
+
+    public static function notification_history(WP_REST_Request $request): WP_REST_Response {
+        return new WP_REST_Response(HCCS_Internal_Messaging::notification_history(
+            get_current_user_id(), absint($request->get_param('page')), absint($request->get_param('per_page'))
+        ), 200);
+    }
+
+    public static function mark_notifications_read(WP_REST_Request $request) {
+        $params = $request->get_json_params();
+        if (!is_array($params)) $params = array();
+        $result = HCCS_Internal_Messaging::mark_notifications_read(
+            get_current_user_id(),
+            isset($params['notification_ids']) && is_array($params['notification_ids']) ? $params['notification_ids'] : array(),
+            !empty($params['all'])
+        );
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response(array('updated'=>$result), 200);
+    }
+
+    public static function get_notification_preferences(): WP_REST_Response {
+        return new WP_REST_Response(HCCS_Internal_Messaging::notification_preferences(get_current_user_id()), 200);
+    }
+
+    public static function save_notification_preferences(WP_REST_Request $request): WP_REST_Response {
+        $params = $request->get_json_params();
+        if (!is_array($params)) $params = array();
+        return new WP_REST_Response(HCCS_Internal_Messaging::save_notification_preferences(get_current_user_id(), $params), 200);
     }
 
     public static function internal_updates_permission(WP_REST_Request $request): bool {
