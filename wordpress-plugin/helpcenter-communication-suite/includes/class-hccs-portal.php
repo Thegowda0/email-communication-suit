@@ -196,6 +196,8 @@ final class HCCS_Portal {
     private static function admin_teams_screen(): void {
         $teams = HCCS_Teams::all();
         $agents = HCCS_Teams::eligible_agents();
+        $presence_by_user = array();
+        foreach (HCCS_Teams::agent_presence() as $presence_row) $presence_by_user[(int)$presence_row['user_id']] = $presence_row;
         $inboxes = HCCS_Inboxes::all();
         $routes = array();
         foreach (HCCS_Teams::routes() as $route) $routes[(int) $route['inbox_id']] = $route;
@@ -230,13 +232,16 @@ final class HCCS_Portal {
         if (!$teams) echo '<section class="hccs-panel"><p class="hccs-muted">' . esc_html__('No email teams have been created yet.', 'helpcenter-communication-suite') . '</p></section>';
         foreach ($teams as $team) {
             echo '<section class="hccs-panel"><h3>' . esc_html($team['team_name']) . '</h3><p class="hccs-muted">' . sprintf(esc_html__('%1$d agents · %2$d team managers', 'helpcenter-communication-suite'), (int) $team['member_count'], (int) $team['manager_count']) . '</p>';
-            echo '<div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Agent', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Email', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Team role', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Routing eligible', 'helpcenter-communication-suite') . '</th><th></th></tr></thead><tbody>';
+            echo '<div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Agent', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Email', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Workspace presence', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Email availability', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Team role', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Routing eligible', 'helpcenter-communication-suite') . '</th><th></th></tr></thead><tbody>';
             foreach ($team['members'] as $member) {
-                echo '<tr><td>' . esc_html($member['display_name']) . '</td><td>' . esc_html($member['user_email']) . '</td><td>' . (!empty($member['is_manager']) ? esc_html__('Manager', 'helpcenter-communication-suite') : esc_html__('Agent', 'helpcenter-communication-suite')) . '</td><td>' . (!empty($member['is_eligible']) ? esc_html__('Yes', 'helpcenter-communication-suite') : esc_html__('No', 'helpcenter-communication-suite')) . '</td><td><form method="post">';
+                        $agent_presence = $presence_by_user[(int)$member['user_id']] ?? array('online'=>false,'availability_status'=>'unavailable','last_seen_at'=>null);
+                $workspace_state = !empty($agent_presence['online']) ? __('Online', 'helpcenter-communication-suite') : __('Offline', 'helpcenter-communication-suite');
+                $availability_label = ucfirst((string)$agent_presence['availability_status']);
+                echo '<tr><td>' . esc_html($member['display_name']) . '</td><td>' . esc_html($member['user_email']) . '</td><td><span class="hccs-presence-pill ' . (!empty($agent_presence['online']) ? 'online' : 'offline') . '">' . esc_html($workspace_state) . '</span>' . (!empty($agent_presence['last_seen_at']) ? '<small> · ' . esc_html(mysql2date(get_option('date_format') . ' ' . get_option('time_format'), $agent_presence['last_seen_at'], true)) . '</small>' : '') . '</td><td>' . esc_html($availability_label) . '</td><td>' . (!empty($member['is_manager']) ? esc_html__('Manager', 'helpcenter-communication-suite') : esc_html__('Agent', 'helpcenter-communication-suite')) . '</td><td>' . (!empty($member['is_eligible']) ? esc_html__('Yes', 'helpcenter-communication-suite') : esc_html__('No', 'helpcenter-communication-suite')) . '</td><td><form method="post">';
                 wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
                 echo '<input type="hidden" name="hccs_portal_action" value="remove_team_member"><input type="hidden" name="team_id" value="' . esc_attr((string) $team['team_id']) . '"><input type="hidden" name="user_id" value="' . esc_attr((string) $member['user_id']) . '"><button type="submit" class="hccs-link-button">' . esc_html__('Remove', 'helpcenter-communication-suite') . '</button></form></td></tr>';
             }
-            if (!$team['members']) echo '<tr><td colspan="5">' . esc_html__('No agents have been added to this team.', 'helpcenter-communication-suite') . '</td></tr>';
+            if (!$team['members']) echo '<tr><td colspan="7">' . esc_html__('No agents have been added to this team.', 'helpcenter-communication-suite') . '</td></tr>';
             echo '</tbody></table></div>';
             echo '<form method="post" class="hccs-form hccs-member-form">';
             wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
@@ -602,6 +607,7 @@ HCCSPRESENCE;
             .hccs-auth input:not([type=checkbox]){display:block;width:100%;height:46px;margin-top:7px;padding:0 12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit}
             .hccs-auth .hccs-remember{font-weight:400}.hccs-auth button{width:100%;height:46px;border:0;border-radius:9px;background:#175cd3;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
             .hccs-error{padding:11px;background:#fff1f0;color:#a42620;border-radius:8px}.hccs-top{height:66px;background:#fff;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;gap:22px;padding:0 max(24px,calc((100vw - 1180px)/2))}
+            .hccs-presence-pill{display:inline-block;padding:4px 8px;border-radius:999px;font-size:12px;font-weight:700;background:#f1f5f9;color:#64748b}.hccs-presence-pill.online{background:#dcfce7;color:#166534}.hccs-presence-pill.offline{background:#f1f5f9;color:#64748b}
             .hccs-top strong{margin-right:auto}.hccs-top a{color:#175cd3;text-decoration:none}.hccs-live-presence{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:#64748b;white-space:nowrap}.hccs-live-presence i{width:8px;height:8px;border-radius:50%;background:#94a3b8;display:inline-block}.hccs-live-presence.online{color:#15803d}.hccs-live-presence.online i{background:#16a34a}.hccs-live-presence.offline{color:#b45309}.hccs-live-presence.offline i{background:#d97706}.hccs-workspace{max-width:1180px;margin:48px auto;padding:0 24px}
             .hccs-panel{background:#fff;border:1px solid #e1e8f2;border-radius:14px;padding:24px;margin-top:24px;box-shadow:0 8px 28px #19365a0a}
             .hccs-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 30px}.hccs-nav a{padding:10px 14px;border-radius:9px;text-decoration:none;color:#40516b;background:#fff;border:1px solid #e1e8f2}.hccs-nav a.active{background:#175cd3;color:#fff;border-color:#175cd3}.hccs-nav span{margin-left:auto;color:#718096;font-size:12px}
