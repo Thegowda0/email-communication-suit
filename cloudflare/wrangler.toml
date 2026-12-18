@@ -76,5 +76,5 @@ head_sampling_rate = 1
 
 # Secrets are set with Wrangler secrets and must never be committed:
 # API_BEARER_TOKEN
-# INBOUND_WEBHOOK_SECRET
+# INBOUND_WEBHOOK_SECRET (must match HCCS_INBOUND_WEBHOOK_SECRET in WordPress wp-config.php)
 # SMTP2GO_API_KEY
