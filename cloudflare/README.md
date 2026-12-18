@@ -1,27 +1,48 @@
 # Cloudflare communication service
 
-## Implemented
-- Worker health endpoint and signed JSON ingestion adapter.
-- Native Cloudflare Email Service `email()` event handler.
-- MIME parsing with PostalMime (plain text, HTML alternatives, headers and attachments).
-- Private R2 archival of the original RFC 5322 message and attachment payloads.
-- D1 thread/message/attachment/audit/outbox persistence.
-- Sender-only address rejection and receiving-inbox enforcement.
-- Initial agent assignment attempt after durable message persistence.
-- Authenticated assigned-agent reply endpoint with stable idempotency keys.
-- SMTP2GO outbound API adapter with API response validation.
-- D1 outbox, Cloudflare Queue consumer, retry handling and scheduled pending-event recovery.
-- Locked customer-facing From identity to the original receiving inbox; sender verification is required.
+## Inbound email transport
 
-## Bindings
-The staging Worker expects:
-- D1 binding `DB`
-- Private R2 bucket binding `RAW_EMAILS`
+The native Cloudflare Email Worker is a transport bridge only. For inbound messages it:
 
-Set the D1 and R2 resource IDs/names in `wrangler.toml` only after the staging resources have been provisioned. Provider secrets must be configured using Wrangler secrets and must not be committed.
+1. Rejects raw messages larger than WordPress's 15 MB receiving limit.
+2. Reads the original RFC 5322 message without parsing or rewriting it.
+3. Base64-encodes the original bytes in the WordPress endpoint's `{ "raw_mime": "..." }` payload.
+4. Signs the exact JSON request body using HMAC-SHA256 over `<unix-timestamp>.<body>`.
+5. Sends the request to the configured WordPress REST endpoint:
+   `POST <INBOUND_WORDPRESS_URL>` (normally `/wp-json/hccs/v1/inbound`).
+6. Treats WordPress 2xx as accepted, permanent validation 4xx as rejected, and network/timeout/408/425/429/5xx failures as transient errors so the email transport can retry.
 
-## Local Email Worker test
-Run `npm install`, `npm run typecheck`, `npm test`, then `npm run dev`. Wrangler exposes its local Email Worker test endpoint at `/cdn-cgi/local/email`; submit a raw RFC 5322 message with a Message-ID header and the configured recipient.
+Cloudflare does not parse MIME, inspect inbox configuration, deduplicate Message-IDs, create threads, store message bodies or attachments, or assign agents in this Email Worker path. WordPress performs those operations and remains the system of record.
 
-## Not yet implemented
-Queue consumers/outbox delivery, attachment malware scanning, outbound SMTP2GO adapter, delivery/bounce webhooks, full agent workspace and internal chat. Do not point production MX records or routing rules at this Worker yet.
+### Inbound configuration
+
+Set `INBOUND_WORDPRESS_URL` in `wrangler.toml` (or the environment-specific vars) to the site's HTTPS inbound endpoint. The committed values are placeholders and must be replaced before deployment.
+
+Configure the same random secret of at least 32 characters in both places:
+
+- Cloudflare Worker secret: `INBOUND_WEBHOOK_SECRET`
+- WordPress `wp-config.php`: `HCCS_INBOUND_WEBHOOK_SECRET`
+
+Never commit either secret. The endpoint authenticates the exact raw request body and rejects timestamps outside its five-minute window. The Worker does not trust sender or recipient metadata supplied by an untrusted JSON wrapper; WordPress parses the original message.
+
+WordPress's PHP/web-server request-body limits must allow the JSON base64 expansion of the configured 15 MB raw-message limit (approximately 20 MB plus headers). Configure the site's request limit accordingly before enabling ingress.
+
+## Other Worker API components
+
+The repository still contains separate Cloudflare API, queue, D1, R2, and SMTP2GO modules. This inbound-email change does not migrate or enable those components, and they must not be treated as the source of truth for the WordPress Communication Suite. Review/migrate those paths separately before relying on them.
+
+## Local tests
+
+From `cloudflare/` run:
+
+```sh
+npm install
+npm run typecheck
+npm test
+```
+
+The inbound transport tests verify byte-preserving MIME forwarding, the WordPress HMAC contract, oversized-message rejection, permanent validation handling, and retry behavior for transient failures.
+
+## Deployment status
+
+No Worker has been deployed and no DNS/MX records or email routing rules have been changed. Do not direct production email at this Worker until the WordPress endpoint, secret, body-size limits, retry behavior, and provider routing have been tested end to end.
