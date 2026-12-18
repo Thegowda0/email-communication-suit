@@ -1,34 +1,39 @@
 # Development roadmap
 
-## Phase 1 — Foundation (in progress)
-- [x] Independent GitHub repository and plugin skeleton.
-- [x] Isolated WordPress tables, roles and capabilities.
-- [x] Company inbox registration with sender-only enforcement.
-- [x] Cloudflare Worker health and signed inbound envelope endpoint.
-- [x] D1 schema for teams, routing, threads, messages, attachments, audit and outbox.
-- [x] Agent pool schema and atomic first-pass assignment primitive.
-- [ ] Full local/CI test run and schema integration test.
+## Phase 1 — Foundation
+- [x] Independent GitHub repository and isolated WordPress plugin.
+- [x] Dedicated WordPress tables, capabilities, admin inbox registration and protected REST endpoints.
+- [x] Cloudflare Worker health and signed JSON ingress adapter.
+- [x] D1 schema for inboxes, teams, routing, pools, threads, messages, attachments, audit and outbox.
+- [x] Initial eligible-agent assignment primitive.
+- [x] GitHub Actions typecheck and unit-test workflow.
 
-## Phase 2 — Reliable email transport
-- Raw MIME ingress and parser.
-- R2 raw-message and attachment storage, quarantine and scanning state.
-- SMTP2GO send adapter with locked original-inbox From identity.
-- RFC email threading headers and delivery/bounce events.
-- Queue consumers, retry policy and dead-letter handling.
+## Phase 2 — Inbound email
+- [x] Native Cloudflare Email Worker handler.
+- [x] Raw RFC 5322 MIME parsing using PostalMime.
+- [x] Preserve original raw message in private R2.
+- [x] Store parsed text/HTML, threading headers and attachment metadata.
+- [x] Store attachment bytes in private R2.
+- [x] Reject sender-only addresses and unconfigured/disabled receiving inboxes.
+- [ ] End-to-end Email Worker runtime tests with D1 and R2 bindings.
+- [ ] Authentication-Results/DMARC policy enforcement using the first Cloudflare Authentication-Results header only.
+- [ ] Queue-based post-ingress processing, retries, and orphan-object cleanup.
 
-## Phase 3 — Routing and agent workspace
-- Admin CRUD for teams, agents, pools and routes.
-- Availability and workload controls.
-- Round-robin fairness and assignment concurrency tests.
-- Responsive agent inbox, thread view, notes, drafts, attachments and follow-ups.
-- Server-side read/reply authorization.
+## Phase 3 — Outbound email and routing
+- [ ] SMTP2GO API adapter with verified sender identity for each configured inbox.
+- [ ] Locked From address from the original receiving inbox.
+- [ ] RFC Message-ID, In-Reply-To and References generation.
+- [ ] Delivery/bounce/complaint status tracking and retry policy.
+- [ ] Admin CRUD for teams, agents, pools and routes.
+- [ ] Availability, workload and fair round-robin assignment tests.
 
-## Phase 4 — Internal communications
-- Direct messages, group chats and channels.
-- Membership, moderator permissions, mentions, reactions and search.
-- Durable chat messages and outbox-based realtime notifications.
+## Phase 4 — Agent workspace and internal communications
+- [ ] Responsive agent email inbox, conversation view, notes, drafts, attachments and follow-ups.
+- [ ] Server-side read/reply authorization.
+- [ ] Direct messages, group chats, channels, moderators, mentions and search.
+- [ ] Durable internal chat messages and outbox-based notifications.
 
 ## Phase 5 — Integration and release
-- Explicit HCK ticket linking/conversion contract.
-- Staging provisioning, end-to-end tests and mail deliverability checks.
-- Production provisioning only after resource inventory and approval.
+- [ ] Explicit HCK ticket linking/conversion contract.
+- [ ] Staging provisioning, end-to-end mail tests and deliverability checks.
+- [ ] Production provisioning only after resource inventory and explicit approval.
