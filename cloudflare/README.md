@@ -31,7 +31,7 @@ WordPress's PHP/web-server request-body limits must allow the JSON base64 expans
 
 ## Other Worker API components
 
-The repository still contains separate Cloudflare API, queue, D1, R2, and SMTP2GO modules. This inbound-email change does not migrate or enable those components, and they must not be treated as the source of truth for the WordPress Communication Suite. Review/migrate those paths separately before relying on them.
+The Worker is limited to raw inbound email transport and health reporting. WordPress is the source of truth for inboxes, threads, assignments, sender verification, attachments, outbound delivery and internal communication.
 
 ## Local tests
 
@@ -73,4 +73,4 @@ Cloudflare no longer stores or serves the agent conversation workspace.
 
 ### Outbound ownership and legacy infrastructure
 
-Customer-facing outbound messages are queued and delivered by the WordPress plugin's transactional outbox through SMTP2GO. The Worker no longer consumes a Cloudflare Queue or runs a D1-backed outbound dispatcher. A D1 binding remains temporarily for the legacy sender-verification routes, which have not yet been migrated; the next migration step is to move those routes fully to WordPress before removing the D1 binding. R2 is not bound or used by the current inbound transport. Existing D1 databases, queues and R2 buckets are not deleted by this repository change; their infrastructure lifecycle must be handled separately after an operator confirms they are no longer needed.
+Customer-facing outbound messages are queued and delivered by the WordPress plugin's transactional outbox through SMTP2GO. The Worker no longer has D1, R2, Queue, SMTP2GO or scheduled-dispatch bindings. Inbox management, agent workspace, sender verification, outbound persistence and delivery are WordPress responsibilities. This repository change removes Worker bindings and application modules only; it does not delete existing Cloudflare D1 databases, queues or R2 buckets. Those resources must be inspected and decommissioned separately only after an operator confirms that no other workload uses them.
