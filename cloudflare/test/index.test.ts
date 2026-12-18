@@ -54,3 +54,27 @@ describe("retired D1 management routes", () => {
     });
   });
 });
+
+describe("retired D1 agent workspace routes", () => {
+  const cases: Array<[string, string]> = [
+    ["GET", "/v1/agent/threads"],
+    ["GET", "/v1/agent/threads/42"],
+    ["POST", "/v1/threads/42/reply"],
+  ];
+
+  it.each(cases)("retires %s %s in favor of WordPress conversation persistence", async (method, path) => {
+    const response = await worker.fetch(
+      new Request(`https://worker.example${path}`, {
+        method,
+        headers: { authorization: "Bearer legacy-test-token", "content-type": "application/json" },
+        body: method === "GET" ? undefined : JSON.stringify({ body: "legacy reply" }),
+      }),
+      { APP_ENV: "test", API_BEARER_TOKEN: "legacy-test-token" } as Env,
+    );
+
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toMatchObject({
+      error: "agent_api_retired",
+    });
+  });
+});
