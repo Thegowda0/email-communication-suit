@@ -747,9 +747,10 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 'time' => gmdate('Y-m-d H:i:s', strtotime($now . ' UTC') + 500),
             )));
             $fail_webhook_state_update = static function ($sql) use ($wpdb) {
-                if (stripos($sql, 'UPDATE') === 0
+                if (stripos(ltrim($sql), 'UPDATE') === 0
                     && stripos($sql, $wpdb->prefix . 'hccs_messages') !== false
-                    && stripos($sql, 'SET delivery_status') !== false) {
+                    && stripos($sql, 'delivery_status') !== false
+                    && stripos($sql, 'provider_delivery_status') !== false) {
                     return "UPDATE hccs_forced_webhook_state_failure SET delivery_status='delivered'";
                 }
                 return $sql;
