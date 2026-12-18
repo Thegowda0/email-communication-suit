@@ -1,4 +1,4 @@
-import { isSenderOnly, json, verifyHmac } from "./security";
+import { isSenderOnly, json, safeEqual, verifyHmac } from "./security";
 import { assignIncomingThread } from "./assignment";
 import { handleCloudflareEmail } from "./email-ingress";
 import { consumeOutbound, createReply, dispatchPendingOutbound } from "./outbound";
@@ -112,7 +112,7 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/v1/admin/inboxes") {
       const auth = request.headers.get("authorization") ?? "";
-      if (!env.API_BEARER_TOKEN || auth !== "Bearer " + env.API_BEARER_TOKEN) return json({ error: "unauthorized" }, 401);
+      if (!env.API_BEARER_TOKEN || !safeEqual(auth, "Bearer " + env.API_BEARER_TOKEN)) return json({ error: "unauthorized" }, 401);
       const rows = await env.DB.prepare("SELECT id, email_address, display_name, receiving_enabled, sending_enabled, routing_mode, status FROM inboxes ORDER BY id DESC LIMIT 500").all();
       return json({ items: rows.results ?? [] });
     }
