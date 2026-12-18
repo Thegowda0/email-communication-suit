@@ -49,7 +49,7 @@ final class HCCS_Outbound {
             "SELECT * FROM {$table}
              WHERE (status='pending' AND available_at <= %s)
                 OR (status='processing' AND locked_at IS NOT NULL AND locked_at < %s)
-             ORDER BY CASE WHEN attempts >=  . self::MAX_ATTEMPTS .  THEN 0 ELSE 1 END, outbox_id ASC LIMIT 1 FOR UPDATE",
+             ORDER BY CASE WHEN attempts >= " . self::MAX_ATTEMPTS . " THEN 0 ELSE 1 END, outbox_id ASC LIMIT 1 FOR UPDATE",
             $now,
             $stale
         ), ARRAY_A);
