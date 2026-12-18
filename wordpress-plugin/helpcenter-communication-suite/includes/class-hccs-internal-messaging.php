@@ -62,7 +62,7 @@ final class HCCS_Internal_Messaging {
         ), ARRAY_A) ?: array();
     }
 
-    public static function messages_for_user(int $conversation_id, int $user_id): array {
+    public static function messages_for_user(int $conversation_id, int $user_id): array|WP_Error {
         if (!self::is_participant($conversation_id, $user_id)) {
             return new WP_Error('hccs_internal_forbidden', __('You are not a participant in this internal conversation.', 'helpcenter-communication-suite'), array('status' => 403));
         }
