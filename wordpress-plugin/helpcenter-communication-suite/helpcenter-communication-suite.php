@@ -1,0 +1,28 @@
+<?php
+/**
+ * Plugin Name: HelpCenter Communication Suite
+ * Description: Independent shared email inboxes, routing and internal agent communications.
+ * Version: 0.1.0
+ * Requires at least: 6.2
+ * Requires PHP: 8.1
+ * Text Domain: helpcenter-communication-suite
+ */
+if (!defined('ABSPATH')) { exit; }
+
+define('HCCS_VERSION', '0.1.0');
+define('HCCS_FILE', __FILE__);
+define('HCCS_DIR', plugin_dir_path(__FILE__));
+
+require_once HCCS_DIR . 'includes/class-hccs-installer.php';
+require_once HCCS_DIR . 'includes/class-hccs-inboxes.php';
+require_once HCCS_DIR . 'includes/class-hccs-rest.php';
+require_once HCCS_DIR . 'includes/class-hccs-admin.php';
+
+register_activation_hook(__FILE__, array('HCCS_Installer', 'activate'));
+register_deactivation_hook(__FILE__, array('HCCS_Installer', 'deactivate'));
+
+add_action('plugins_loaded', static function (): void {
+    HCCS_Installer::maybe_upgrade();
+    HCCS_REST::init();
+    HCCS_Admin::init();
+});
