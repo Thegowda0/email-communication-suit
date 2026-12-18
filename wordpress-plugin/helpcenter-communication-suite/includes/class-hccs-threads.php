@@ -124,11 +124,27 @@ final class HCCS_Threads {
         $subject = (string) $thread['subject'];
         if ($subject !== '' && stripos($subject, 're:') !== 0) $subject = 'Re: ' . $subject;
 
+        // Preserve RFC email threading by replying to the latest inbound
+        // Message-ID and carrying forward its References chain.
+        $reply_parent = $wpdb->get_row($wpdb->prepare(
+            "SELECT provider_message_id, references_header FROM {$message_table}
+             WHERE thread_id=%d AND direction='inbound' AND provider_message_id IS NOT NULL
+             ORDER BY created_at DESC, message_id DESC LIMIT 1",
+            $thread_id
+        ), ARRAY_A);
+        $in_reply_to = $reply_parent ? trim((string) $reply_parent['provider_message_id']) : null;
+        $references = '';
+        if ($reply_parent) {
+            $prior_refs = trim((string) ($reply_parent['references_header'] ?? ''));
+            $references = trim($prior_refs . ' ' . $in_reply_to);
+            $references = substr($references, 0, 60000);
+        }
+
         $inserted = $wpdb->insert($message_table, array(
             'thread_id' => $thread_id,
             'provider_message_id' => null,
-            'in_reply_to' => null,
-            'references_header' => null,
+            'in_reply_to' => $in_reply_to,
+            'references_header' => $references !== '' ? $references : null,
             'sender_email' => $thread['inbox_email'],
             'recipient_email' => $thread['customer_email'],
             'subject' => $subject,
