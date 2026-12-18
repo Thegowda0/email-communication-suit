@@ -385,6 +385,57 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_outbound_outbox_claim_is_fenced_by_worker_token(): void {
+        global $wpdb;
+        $now = current_time('mysql', true);
+        $event_key = 'outbound-lease-test-' . wp_generate_uuid4();
+        $wpdb->insert($wpdb->prefix . 'hccs_outbox', array(
+            'event_key' => $event_key,
+            'event_type' => 'test.noop',
+            'aggregate_type' => 'test',
+            'aggregate_id' => 1,
+            'payload' => wp_json_encode(array()),
+            'status' => 'pending',
+            'attempts' => 0,
+            'available_at' => $now,
+            'locked_at' => null,
+            'created_at' => $now,
+        ));
+        $outbox_id = (int) $wpdb->insert_id;
+        $claim = new ReflectionMethod(HCCS_Outbound::class, 'claim_next');
+        $claim->setAccessible(true);
+        $claimed = null;
+        try {
+            $claimed = $claim->invoke(null);
+            $this->assertIsArray($claimed);
+            $this->assertSame($outbox_id, (int) $claimed['outbox_id']);
+            $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $claimed['lock_token']);
+
+            // A second worker cannot take an unexpired processing event.
+            $second_claim = $claim->invoke(null);
+            $this->assertNull($second_claim);
+
+            // Simulate a lease being replaced after the original worker stalled.
+            $replacement_token = str_repeat('b', 64);
+            $wpdb->update($wpdb->prefix . 'hccs_outbox', array(
+                'lock_token' => $replacement_token,
+            ), array('outbox_id' => $outbox_id), array('%s'), array('%d'));
+
+            $fail = new ReflectionMethod(HCCS_Outbound::class, 'fail_event');
+            $fail->setAccessible(true);
+            $fail->invoke(null, $claimed, 'stale worker failure', false);
+
+            $current = $wpdb->get_row($wpdb->prepare(
+                "SELECT status,lock_token FROM {$wpdb->prefix}hccs_outbox WHERE outbox_id=%d",
+                $outbox_id
+            ), ARRAY_A);
+            $this->assertSame('processing', $current['status']);
+            $this->assertSame($replacement_token, $current['lock_token']);
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('outbox_id' => $outbox_id), array('%d'));
+        }
+    }
+
     public function test_assignment_returns_no_route_for_unrouted_thread(): void {
         global $wpdb;
         $now = current_time('mysql', true);
