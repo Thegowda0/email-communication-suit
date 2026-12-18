@@ -167,26 +167,26 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertNotWPError($inbox);
         $inbox_id = (int) $inbox['inbox_id'];
 
-        $first_raw = "From: Test Customer <customer@example.org>\\r\\n"
-            . "To: {$address}\\r\\n"
-            . "Message-ID: {$first_provider_id}\\r\\n"
-            . "Subject: Order support question\\r\\n"
-            . "MIME-Version: 1.0\\r\\n"
-            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
-            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
+        $first_raw = "From: Test Customer <customer@example.org>\r\n"
+            . "To: {$address}\r\n"
+            . "Message-ID: {$first_provider_id}\r\n"
+            . "Subject: Order support question\r\n"
+            . "MIME-Version: 1.0\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\n"
+            . "Content-Transfer-Encoding: 8bit\r\n\r\n"
             . "I need help with my order.";
         $first_request = new WP_REST_Request('POST', '/hccs/v1/inbound');
         $first_request->set_body(wp_json_encode(array('raw_mime' => base64_encode($first_raw))));
 
-        $reply_raw = "From: Test Customer <customer@example.org>\\r\\n"
-            . "To: {$address}\\r\\n"
-            . "Message-ID: {$reply_provider_id}\\r\\n"
-            . "In-Reply-To: {$first_provider_id}\\r\\n"
-            . "References: {$first_provider_id}\\r\\n"
-            . "Subject: Re: Order support question\\r\\n"
-            . "MIME-Version: 1.0\\r\\n"
-            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
-            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
+        $reply_raw = "From: Test Customer <customer@example.org>\r\n"
+            . "To: {$address}\r\n"
+            . "Message-ID: {$reply_provider_id}\r\n"
+            . "In-Reply-To: {$first_provider_id}\r\n"
+            . "References: {$first_provider_id}\r\n"
+            . "Subject: Re: Order support question\r\n"
+            . "MIME-Version: 1.0\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\n"
+            . "Content-Transfer-Encoding: 8bit\r\n\r\n"
             . "Here is the order number.";
         $reply_request = new WP_REST_Request('POST', '/hccs/v1/inbound');
         $reply_request->set_body(wp_json_encode(array('raw_mime' => base64_encode($reply_raw))));
