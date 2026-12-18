@@ -134,6 +134,7 @@ final class HCCS_Installer {
             thread_id bigint(20) unsigned NOT NULL,
             provider_message_id varchar(255) NULL,
             provider_email_id varchar(191) NULL,
+            provider_delivery_status varchar(24) NOT NULL DEFAULT 'unknown',
             in_reply_to varchar(255) NULL,
             references_header text NULL,
             sender_email varchar(254) NOT NULL,
