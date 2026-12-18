@@ -1,6 +1,5 @@
 import { json } from "./security";
 import { handleCloudflareEmail } from "./email-ingress";
-import { addSenderDomain, refreshSenderDomain, requestSingleSenderVerification, refreshSingleSenderVerification } from "./sender-verification";
 import type { Env, OutboundQueueMessage } from "./types";
 
 /**
@@ -66,17 +65,11 @@ export default {
     ) {
       return rejectLegacyAgentWorkspace();
     }
-    if (request.method === "POST" && url.pathname === "/v1/admin/senders/domain") {
-      return addSenderDomain(request, env);
-    }
-    if (request.method === "GET" && url.pathname === "/v1/admin/senders/domain") {
-      return refreshSenderDomain(request, env);
-    }
-    if (request.method === "POST" && url.pathname === "/v1/admin/senders/email") {
-      return requestSingleSenderVerification(request, env);
-    }
-    if (request.method === "GET" && url.pathname === "/v1/admin/senders/email") {
-      return refreshSingleSenderVerification(request, env);
+    if (/^\/v1\/admin\/senders\/(domain|email)$/.test(url.pathname)) {
+      return json({
+        error: "sender_verification_api_retired",
+        message: "Manage SMTP2GO sender verification through the WordPress Communication Suite admin screen.",
+      }, 410);
     }
     return json({ error: "not_found" }, 404);
   },
