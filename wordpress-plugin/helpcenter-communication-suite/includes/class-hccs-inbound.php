@@ -62,6 +62,7 @@ final class HCCS_Inbound {
         }
 
         $message_id = self::normalize_message_id($headers['message-id'] ?? '');
+        if ($message_id === '') $message_id = '<' . hash('sha256', $raw) . '@hccs.local>';
         if ($message_id !== '') {
             global $wpdb;
             $duplicate = $wpdb->get_var($wpdb->prepare(
@@ -172,12 +173,19 @@ final class HCCS_Inbound {
                 return new WP_Error('hccs_inbound_attachment', __('The email attachment metadata could not be saved.', 'helpcenter-communication-suite'), array('status' => 500));
             }
         }
-        $wpdb->update($threads, array('last_message_at' => $now, 'updated_at' => $now), array('thread_id' => $thread_id), array('%s','%s'), array('%d'));
+        $thread_updated = $wpdb->update($threads, array('last_message_at' => $now, 'updated_at' => $now), array('thread_id' => $thread_id), array('%s','%s'), array('%d'));
+        if ($thread_updated === false) {
+            $wpdb->query('ROLLBACK');
+            self::delete_stored_files($stored_files);
+            return new WP_Error('hccs_inbound_thread_update', __('The conversation could not be updated after receiving the message.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
         $wpdb->query('COMMIT');
 
         HCCS_Inboxes::audit('message.received', 'message', $new_message_id, array('thread_id' => $thread_id, 'inbox_id' => (int) $inbox['inbox_id'], 'attachment_count' => count($stored_files)));
-        if ($created_thread) do_action('hccs_thread_created', $thread_id);
-        else do_action('hccs_thread_message_received', $thread_id, $new_message_id);
+        // Assignment is idempotent: an already assigned thread is left untouched.
+        // Retrying on each inbound message also covers a thread that previously
+        // had no available agent when its first message arrived.
+        do_action('hccs_thread_created', $thread_id);
         do_action('hccs_inbound_message_received', $new_message_id, $thread_id);
         return new WP_REST_Response(array(
             'accepted' => true,
