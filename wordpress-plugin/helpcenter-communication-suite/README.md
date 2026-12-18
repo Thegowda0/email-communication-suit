@@ -78,6 +78,14 @@ The supervisor-only team administration screen supports creating email teams, ad
 - The audit screen is an operational event view, not a complete forensic access log. Failed download attempts, all administrative page views, raw HTTP requests and filesystem/backup-level deletion are not currently recorded.
 - Audit records are read-only through the admin screen. Retention/automatic purge is not enabled; define an audit retention policy before adding automatic cleanup.
 
+## Inbound processing log
+- Administrators can open **Communication Suite → Inbound Processing Log** to inspect the latest 100 inbound processing events, with outcome filters and 24-hour counts.
+- Events cover HMAC authentication success/failure, payload decoding, recipient and sender validation, duplicate Message-ID detection, MIME parsing, empty-body rejection, attachment storage and metadata persistence, message/thread persistence, successful acceptance, and automatic assignment results.
+- Each event records a request correlation ID, UTC timestamp, stage, outcome, reason code, sanitized diagnostic text, provider Message-ID where available, sender/recipient addresses, inbox/thread/message IDs, and attachment count. Raw MIME, message bodies, attachment bytes, webhook signatures and secrets are not logged.
+- A nested MIME parsing error now rejects the message rather than silently skipping the malformed part.
+- Authentication events are logged from the REST permission callback when the event table is available. Requests rejected by infrastructure before reaching WordPress cannot appear in this log.
+- The table is added by database version 12. The page does not expose log deletion or mutation. Existing log retention settings do not yet automatically purge inbound events.
+
 ## System health diagnostics
 - Administrators can open **Communication Suite → System Health** for a read-only snapshot of WP-Cron scheduling, the SMTP2GO credential constant, outbound queue counts and stale processing locks, inbound HMAC configuration, enabled receiving inboxes, persisted inbound activity, delivery webhook configuration/activity, and attachment scanner/backlog status.
 - The page does not send test messages, contact SMTP2GO or Cloudflare, validate DNS/SPF/DKIM/DMARC, or probe the ClamAV daemon. It distinguishes local configuration from confirmed external connectivity.
