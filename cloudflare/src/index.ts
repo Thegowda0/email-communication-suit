@@ -112,7 +112,7 @@ export default {
     if (request.method === "GET" && url.pathname === "/v1/agent/threads") {
       return listAgentThreads(request, env);
     }
-    const agentThreadMatch = url.pathname.match(/^\\/v1\\/agent\\/threads\\/(\\d+)$/);
+    const agentThreadMatch = url.pathname.match(new RegExp("^/v1/agent/threads/([0-9]+)$"));
     if (request.method === "GET" && agentThreadMatch) {
       const agentThreadId = Number(agentThreadMatch[1]);
       if (!Number.isSafeInteger(agentThreadId) || agentThreadId <= 0) return json({ error: "invalid_thread_id" }, 400);
