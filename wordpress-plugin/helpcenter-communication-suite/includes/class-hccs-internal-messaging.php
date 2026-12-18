@@ -6,6 +6,50 @@ if (!defined('ABSPATH')) { exit; }
  * Completely separate from customer email threads and HCK tickets.
  */
 final class HCCS_Internal_Messaging {
+    public static function updates_for_user(int $user_id, int $conversation_id, int $after_message_id = 0): array|WP_Error {
+        if ($conversation_id > 0 && !self::is_participant($conversation_id, $user_id)) {
+            return new WP_Error('hccs_internal_forbidden', __('You are not a participant in this internal conversation.', 'helpcenter-communication-suite'), array('status'=>403));
+        }
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $messages = array();
+        if ($conversation_id > 0) {
+            $messages = $wpdb->get_results($wpdb->prepare(
+                "SELECT m.message_id,m.sender_user_id,m.message_body,m.created_at,u.display_name
+                 FROM {$p}internal_messages m
+                 INNER JOIN {$p}internal_participants part ON part.conversation_id=m.conversation_id AND part.user_id=%d AND part.status='active'
+                 LEFT JOIN {$wpdb->users} u ON u.ID=m.sender_user_id
+                 WHERE m.conversation_id=%d AND m.message_id>%d
+                 ORDER BY m.message_id ASC LIMIT 100",
+                $user_id, $conversation_id, max(0,$after_message_id)
+            ), ARRAY_A) ?: array();
+            if ($messages) {
+                $ids = array_map(static function($message) { return (int)$message['message_id']; }, $messages);
+                $marks = implode(',', array_fill(0,count($ids),'%d'));
+                $attachments = $wpdb->get_results($wpdb->prepare(
+                    "SELECT attachment_id,message_id,file_name,mime_type,file_size,scan_status FROM {$p}internal_attachments
+                     WHERE conversation_id=%d AND message_id IN ({$marks}) ORDER BY attachment_id ASC",
+                    array_merge(array($conversation_id),$ids)
+                ), ARRAY_A) ?: array();
+                $by_message = array();
+                foreach ($attachments as $attachment) $by_message[(int)$attachment['message_id']][] = $attachment;
+                foreach ($messages as &$message) $message['attachments'] = $by_message[(int)$message['message_id']] ?? array();
+                unset($message);
+                $last_id = (int)end($messages)['message_id'];
+                $wpdb->update($p.'internal_participants',array('last_read_message_id'=>$last_id),array('conversation_id'=>$conversation_id,'user_id'=>$user_id),array('%d'),array('%d','%d'));
+                $wpdb->update($p.'internal_notifications',array('is_read'=>1,'read_at'=>current_time('mysql',true)),array('user_id'=>$user_id,'conversation_id'=>$conversation_id,'is_read'=>0),array('%d','%s'),array('%d','%d'));
+            }
+        }
+        return array(
+            'messages'=>$messages,
+            'notifications'=>self::notifications_for_user($user_id,12),
+            'unread_total'=>(int)$wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$p}internal_notifications WHERE user_id=%d AND is_read=0",$user_id
+            )),
+            'server_time'=>current_time('mysql',true),
+        );
+    }
+
     public static function notifications_for_user(int $user_id, int $limit = 12): array {
         global $wpdb;
         $p = $wpdb->prefix . 'hccs_';
