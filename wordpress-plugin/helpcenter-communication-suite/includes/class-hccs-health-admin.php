@@ -60,11 +60,13 @@ final class HCCS_Health_Admin {
         $delivery_events = $p . 'delivery_events';
 
         $next_outbox = wp_next_scheduled('hccs_process_outbox');
+        $next_reconcile = wp_next_scheduled('hccs_reconcile_delivery_events');
         $next_scan = wp_next_scheduled('hccs_scan_pending_attachments');
         $cron_disabled = defined('DISABLE_WP_CRON') && DISABLE_WP_CRON;
         $outbox_pending = self::count_where($outbox, "status='pending'");
         $outbox_failed = self::count_where($outbox, "status='failed'");
         $outbox_stale = self::count_where($outbox, "status='processing' AND locked_at IS NOT NULL AND locked_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE");
+        $delivery_unmatched = self::count_where($delivery_events, "message_id IS NULL");
         $scan_pending = self::count_where($attachments, "scan_status='pending'");
         $scan_quarantined = self::count_where($attachments, "scan_status='quarantined'");
         $internal_scan_pending = self::count_where($internal_attachments, "scan_status='pending'");
@@ -99,6 +101,7 @@ final class HCCS_Health_Admin {
         self::item(__('Inbound activity', 'helpcenter-communication-suite'), 'info', sprintf(__('Stored inbound messages: %1$s · Latest message record: %2$s.', 'helpcenter-communication-suite'), $inbound_count === null ? 'table unavailable' : number_format_i18n($inbound_count), $inbound_last !== '' ? $inbound_last . ' UTC' : __('none recorded', 'helpcenter-communication-suite')));
 
         self::item(__('SMTP2GO webhook authentication', 'helpcenter-communication-suite'), $delivery_token ? 'good' : 'warning', $delivery_token ? sprintf(__('Webhook token is configured. Latest persisted provider event: %s.', 'helpcenter-communication-suite'), $webhook_last !== '' ? $webhook_last . ' UTC' : __('none received', 'helpcenter-communication-suite')) : __('HCCS_SMTP2GO_WEBHOOK_TOKEN is missing or too short.', 'helpcenter-communication-suite'));
+        self::item(__('Delivery-event reconciliation', 'helpcenter-communication-suite'), $next_reconcile ? (($delivery_unmatched ?? 0) > 0 ? 'warning' : 'good') : 'bad', sprintf(__('Unmatched provider events: %1$s · Next reconciliation: %2$s.', 'helpcenter-communication-suite'), $delivery_unmatched === null ? 'table unavailable' : number_format_i18n($delivery_unmatched), $next_reconcile ? gmdate('Y-m-d H:i:s', $next_reconcile) . ' UTC' : __('not scheduled', 'helpcenter-communication-suite')));
         self::item(__('Attachment scanner', 'helpcenter-communication-suite'), !$scanner_available ? 'bad' : ($clamav_configured ? 'good' : 'warning'), !$scanner_available ? __('No hccs_scan_attachment filter is registered. Attachments remain pending and sending stays fail-closed.', 'helpcenter-communication-suite') : ($clamav_configured ? __('A scan filter and local ClamAV socket configuration are present. Daemon connectivity is not tested.', 'helpcenter-communication-suite') : __('A scan filter is registered, but the built-in ClamAV socket is not configured. Confirm which integration supplies the scanner.', 'helpcenter-communication-suite')));
         $scan_counts_missing = $scan_pending === null || $scan_quarantined === null || $internal_scan_pending === null || $internal_scan_quarantined === null;
         $scan_has_backlog = ($scan_pending ?? 0) > 0 || ($scan_quarantined ?? 0) > 0 || ($internal_scan_pending ?? 0) > 0 || ($internal_scan_quarantined ?? 0) > 0;
