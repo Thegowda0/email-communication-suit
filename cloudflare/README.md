@@ -48,3 +48,15 @@ The inbound transport tests verify byte-preserving MIME forwarding, the WordPres
 ## Deployment status
 
 No Worker has been deployed and no DNS/MX records or email routing rules have been changed. Do not direct production email at this Worker until the WordPress endpoint, secret, body-size limits, retry behavior, and provider routing have been tested end to end.
+
+### WordPress is the management source of truth
+
+The legacy D1-backed Cloudflare management routes for inboxes, teams, agent presence and named pools return HTTP 410 and are no longer served by this Worker. Use the authenticated WordPress REST API instead:
+
+- `/wp-json/hccs/v1/admin/inboxes` for inbox listing and creation.
+- `/wp-json/hccs/v1/admin/inboxes/{inbox_id}/route` for routing changes.
+- `/wp-json/hccs/v1/admin/teams` and `/wp-json/hccs/v1/admin/teams/{team_id}/members` for team management.
+- `/wp-json/hccs/v1/admin/agents` and `/wp-json/hccs/v1/admin/agents/{user_id}/presence` for agent visibility and availability.
+- `/wp-json/hccs/v1/admin/pools` and `/wp-json/hccs/v1/admin/pools/{pool_key}/members` for named pools.
+
+The Worker remains the raw inbound email transport bridge and Cloudflare infrastructure adapter; it is not the application database or management API.
