@@ -78,6 +78,13 @@ The supervisor-only team administration screen supports creating email teams, ad
 - The audit screen is an operational event view, not a complete forensic access log. Failed download attempts, all administrative page views, raw HTTP requests and filesystem/backup-level deletion are not currently recorded.
 - Audit records are read-only through the admin screen. Retention/automatic purge is not enabled; define an audit retention policy before adding automatic cleanup.
 
+## Retention policy configuration
+- Supervisors can configure audit-history and quarantined-attachment retention windows in Communication Suite → Retention Policies.
+- Supported windows are disabled/retain indefinitely, 30, 90, 180 or 365 days. Both policies default to disabled.
+- The screen provides a UTC expiry preview with separate counts for audit records, customer-email quarantined attachments and internal-chat quarantined attachments.
+- Saving a policy only stores configuration and writes a policy-updated audit event. It does not delete records, schedule cleanup, or change attachment access.
+- Automatic cleanup is intentionally not enabled in this milestone. Before implementing deletion, define applicable legal/contractual retention requirements, backup and snapshot handling, audit-chain requirements, and an approved deletion workflow. Quarantined files must be removed through the encrypted-object deletion routine, never by deleting database rows alone.
+
 ## Security and deployment
 
 - Provider credentials must never be exposed to browser JavaScript or stored in public source.
