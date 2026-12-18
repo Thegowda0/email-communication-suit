@@ -100,7 +100,8 @@ final class HCCS_Inbound {
                 "SELECT thread_id, status FROM {$threads} WHERE thread_id=%d AND inbox_id=%d FOR UPDATE",
                 $thread_id, (int) $inbox['inbox_id']
             ), ARRAY_A);
-            if (!$thread || in_array($thread['status'], array('closed','archived'), true)) {
+            $owner = $thread_id ? $wpdb->get_var($wpdb->prepare("SELECT customer_email FROM {$threads} WHERE thread_id=%d", $thread_id)) : '';
+            if (!$thread || in_array($thread['status'], array('closed','archived'), true) || strcasecmp((string) $owner, $from) !== 0) {
                 $thread_id = 0;
             }
         }
@@ -176,6 +177,7 @@ final class HCCS_Inbound {
 
         HCCS_Inboxes::audit('message.received', 'message', $new_message_id, array('thread_id' => $thread_id, 'inbox_id' => (int) $inbox['inbox_id'], 'attachment_count' => count($stored_files)));
         if ($created_thread) do_action('hccs_thread_created', $thread_id);
+        else do_action('hccs_thread_message_received', $thread_id, $new_message_id);
         do_action('hccs_inbound_message_received', $new_message_id, $thread_id);
         return new WP_REST_Response(array(
             'accepted' => true,
@@ -327,14 +329,27 @@ final class HCCS_Inbound {
                 self::delete_stored_files($stored);
                 return new WP_Error('hccs_attachment_size', __('An individual attachment exceeds the 10 MB limit.', 'helpcenter-communication-suite'), array('status' => 413));
             }
-            $key = wp_generate_password(32, false, false) . '.bin';
-            $path = trailingslashit($dir) . $key;
-            if (file_put_contents($path, $data, LOCK_EX) === false) {
+            if (!function_exists('openssl_encrypt')) {
                 self::delete_stored_files($stored);
-                return new WP_Error('hccs_attachment_storage', __('Could not save an email attachment.', 'helpcenter-communication-suite'), array('status' => 500));
+                return new WP_Error('hccs_attachment_crypto', __('Secure attachment encryption is unavailable on this server.', 'helpcenter-communication-suite'), array('status' => 503));
+            }
+            $nonce = random_bytes(12);
+            $tag = '';
+            $key_material = hash('sha256', wp_salt('auth') . (defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') ? HCCS_ATTACHMENT_ENCRYPTION_KEY : ''), true);
+            $ciphertext = openssl_encrypt($data, 'aes-256-gcm', $key_material, OPENSSL_RAW_DATA, $nonce, $tag);
+            if ($ciphertext === false) {
+                self::delete_stored_files($stored);
+                return new WP_Error('hccs_attachment_crypto', __('Could not encrypt an email attachment.', 'helpcenter-communication-suite'), array('status' => 500));
+            }
+            $key = wp_generate_password(32, false, false) . '.enc';
+            $path = trailingslashit($dir) . $key;
+            $encrypted = "HCCS1" . $nonce . $tag . $ciphertext;
+            if (file_put_contents($path, $encrypted, LOCK_EX) === false) {
+                self::delete_stored_files($stored);
+                return new WP_Error('hccs_attachment_storage', __('Could not save an encrypted email attachment.', 'helpcenter-communication-suite'), array('status' => 500));
             }
             $stored[] = array(
-                'key' => 'local:' . $key,
+                'key' => 'local:enc1:' . $key,
                 'path' => $path,
                 'name' => sanitize_file_name((string) $file['name']),
                 'mime' => sanitize_mime_type((string) $file['mime']) ?: 'application/octet-stream',
