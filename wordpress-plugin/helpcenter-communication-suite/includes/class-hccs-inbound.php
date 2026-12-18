@@ -20,17 +20,23 @@ final class HCCS_Inbound {
     }
 
     public static function authenticate(WP_REST_Request $request): bool {
+        self::$request_id = wp_generate_uuid4();
         if (!defined('HCCS_INBOUND_WEBHOOK_SECRET') || !is_string(HCCS_INBOUND_WEBHOOK_SECRET) || strlen(HCCS_INBOUND_WEBHOOK_SECRET) < 32) {
+            self::log_event('authentication', 'rejected', 'secret_not_configured', 'Inbound webhook secret is missing or invalid.');
             return false;
         }
         $timestamp = (string) $request->get_header('x-hccs-timestamp');
         $signature = (string) $request->get_header('x-hccs-signature');
         if (!preg_match('/^[0-9]{10}$/', $timestamp) || abs(time() - (int) $timestamp) > 300) {
+            self::log_event('authentication', 'rejected', 'timestamp_invalid_or_expired', 'Webhook timestamp was invalid or outside the five-minute acceptance window.');
             return false;
         }
         $body = $request->get_body();
         $expected = 'sha256=' . hash_hmac('sha256', $timestamp . '.' . $body, HCCS_INBOUND_WEBHOOK_SECRET);
-        return $signature !== '' && hash_equals($expected, $signature);
+        $valid = $signature !== '' && hash_equals($expected, $signature);
+        if (!$valid) self::log_event('authentication', 'rejected', 'signature_mismatch', 'Webhook HMAC signature was missing or did not match.');
+        else self::log_event('authentication', 'authenticated', 'hmac_valid', 'Inbound webhook HMAC and timestamp validated.');
+        return $valid;
     }
 
     public static function receive(WP_REST_Request $request) {
@@ -208,10 +214,15 @@ final class HCCS_Inbound {
 
         self::log_event('persistence', 'accepted', 'message_stored', 'Inbound message and attachment metadata committed successfully.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
         HCCS_Inboxes::audit('message.received', 'message', $new_message_id, array('thread_id' => $thread_id, 'inbox_id' => (int) $inbox['inbox_id'], 'attachment_count' => count($stored_files)));
-        // Assignment is idempotent: an already assigned thread is left untouched.
-        // Retrying on each inbound message also covers a thread that previously
-        // had no available agent when its first message arrived.
-        do_action('hccs_thread_created', $thread_id);
+        // Retry assignment after each inbound message so a previously unassigned
+        // thread can be picked up when an agent later becomes available.
+        $assignment = HCCS_Teams::assign_thread((int) $thread_id);
+        if (is_wp_error($assignment)) {
+            self::log_event('assignment', 'failed', $assignment->get_error_code(), $assignment->get_error_message(), $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
+        } else {
+            $assignment_reason = !empty($assignment['assigned']) ? 'assigned' : sanitize_key((string) ($assignment['reason'] ?? 'not_assigned'));
+            self::log_event('assignment', !empty($assignment['assigned']) ? 'assigned' : 'unassigned', $assignment_reason, !empty($assignment['assigned']) ? 'Conversation assigned to an eligible agent.' : 'Conversation was stored but automatic assignment did not occur.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
+        }
         foreach ($attachment_ids as $attachment_id) {
             do_action('hccs_attachment_received', $attachment_id);
         }
@@ -265,7 +276,7 @@ final class HCCS_Inbound {
                 $segment = trim($segment, "\r\n-");
                 if ($segment === '') continue;
                 $child = self::parse_entity($segment, $depth + 1);
-                if (is_wp_error($child)) continue;
+                if (is_wp_error($child)) return $child;
                 $result['text'] .= $child['text'];
                 $result['html'] .= $child['html'];
                 $result['attachments'] = array_merge($result['attachments'], $child['attachments']);
