@@ -62,8 +62,8 @@ export async function setTeamMember(request: Request, env: Env, teamId: number):
       VALUES (?,?,?,?,?) ON CONFLICT(team_id,agent_id) DO UPDATE SET
       role=excluded.role,eligible=excluded.eligible,max_open_threads=excluded.max_open_threads`)
       .bind(teamId, agentId, role, eligible, cap),
-    env.DB.prepare("INSERT INTO agent_presence (agent_id,available,open_thread_count,max_open_threads,updated_at) VALUES (?,0,0,?,?) ON CONFLICT(agent_id) DO UPDATE SET max_open_threads=CASE WHEN excluded.max_open_threads>0 THEN excluded.max_open_threads ELSE agent_presence.max_open_threads END,updated_at=excluded.updated_at")
-      .bind(agentId, cap, new Date().toISOString()),
+    env.DB.prepare("INSERT INTO agent_presence (agent_id,available,open_thread_count,updated_at) VALUES (?,0,0,?) ON CONFLICT(agent_id) DO NOTHING")
+      .bind(agentId, new Date().toISOString()),
   ]);
   return json({ status: "saved", team_id: teamId, agent_id: agentId, role, eligible: !!eligible, max_open_threads: cap });
 }
