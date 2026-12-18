@@ -267,6 +267,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $request->set_body(wp_json_encode(array('raw_mime' => base64_encode($raw))));
 
         $stored_path = '';
+        $failing_scanner = $healthy_scanner = $quarantine_scanner = null;
         try {
             $response = HCCS_Inbound::receive($request);
             $this->assertInstanceOf(WP_REST_Response::class, $response);
@@ -355,7 +356,9 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         } finally {
             wp_clear_scheduled_hook('hccs_scan_pending_attachments');
             wp_clear_scheduled_hook('hccs_scan_stale_recovery');
-            remove_all_filters('hccs_scan_attachment');
+            if (is_callable($failing_scanner)) remove_filter('hccs_scan_attachment', $failing_scanner, 99);
+            if (is_callable($healthy_scanner)) remove_filter('hccs_scan_attachment', $healthy_scanner, 99);
+            if (is_callable($quarantine_scanner)) remove_filter('hccs_scan_attachment', $quarantine_scanner, 99);
             $message_id = (int) ($data['message_id'] ?? 0);
             if ($message_id) {
                 $attachment_rows = $wpdb->get_results($wpdb->prepare(
