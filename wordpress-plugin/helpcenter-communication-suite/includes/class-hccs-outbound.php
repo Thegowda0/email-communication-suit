@@ -364,13 +364,14 @@ final class HCCS_Outbound {
             // A provider webhook can win the race with a slow/failed API
             // response. Only change messages that still have no provider event;
             // never downgrade a state already confirmed by SMTP2GO.
-            $message_updated = $wpdb->update($wpdb->prefix . 'hccs_messages', array(
-                'delivery_status' => $terminal ? 'failed' : 'queued',
-            ), array(
-                'message_id' => $message_id,
-                'delivery_status' => array('queued','sent'),
-                'provider_delivery_status' => 'unknown',
-            ), array('%s'), array('%d','%s','%s'));
+            $message_updated = $wpdb->query($wpdb->prepare(
+                "UPDATE {$wpdb->prefix}hccs_messages
+                 SET delivery_status=%s
+                 WHERE message_id=%d AND delivery_status IN ('queued','sent')
+                   AND provider_delivery_status='unknown'",
+                $terminal ? 'failed' : 'queued',
+                $message_id
+            ));
             if ($message_updated === false) {
                 $wpdb->query('ROLLBACK');
                 return;
