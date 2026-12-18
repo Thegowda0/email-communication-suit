@@ -35,6 +35,22 @@ A reply is saved as an outbound message and a pending outbox event in one databa
 
 The supervisor-only team administration screen supports creating email teams, adding/removing existing HCK agents, marking team managers and assignment eligibility, and configuring team-specific, shared-pool or manual inbox routing. Automatic assignment uses the configured route, eligible team members, explicit email availability and workload caps. Manager designation remains organizational metadata and does not grant additional permissions. Agents can set email availability to Available, Away or Unavailable without changing HCK availability. The agent portal sends a heartbeat while open; the admin roster displays workspace Online/Offline separately from email availability. Internal direct/group chat supports participant management, encrypted file attachments, transactional unread notifications, incremental message polling and agent-wide notification counts. Agents may opt into browser desktop notifications while an agent workspace is open. True push after the workspace/browser is closed, SMTP2GO live transport, Cloudflare inbound forwarding/live MIME ingestion, trusted SPF/DKIM/DMARC validation, production malware scanning, optional notification email, channels, reporting and controlled HCK ticket linking remain future phases.
 
+## Attachment security scanning integration
+- The plugin includes a fail-closed scanner coordinator and an admin Attachment Security page for customer-email and internal-chat uploads.
+- Scanner integrations register the PHP filter `hccs_scan_attachment`. It receives three arguments: the default status (`pending`), decrypted file bytes, and metadata (`attachment_id`, `kind`, `file_name`, `mime_type`, `file_size`). Return exactly `clean`, `quarantined`, or `pending`; any other result is treated as pending.
+- Example integration contract:
+  ```php
+  add_filter('hccs_scan_attachment', function ($status, $bytes, $metadata) {
+      // Send bytes to your approved malware scanner using server-side credentials.
+      // Return 'clean' only after a definitive clean verdict.
+      // Return 'quarantined' for malware; return 'pending' on timeout/error.
+      return 'pending';
+  }, 10, 3);
+  ```
+- The plugin schedules scans after uploads and processes up to 10 pending files per batch. If no scanner filter is installed, all files remain pending and outbound attachments are not sent.
+- Administrators can review status and request a rescan in Communication Suite → Attachment Security. The admin UI cannot manually mark a file clean.
+- No antivirus engine or scanner vendor is bundled or provisioned. A real scanner adapter, credentials, timeout handling, and live malware/clean-file tests are still required before production use.
+
 ## Security and deployment
 
 - Provider credentials must never be exposed to browser JavaScript or stored in public source.
