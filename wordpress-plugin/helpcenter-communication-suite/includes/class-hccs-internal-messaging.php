@@ -76,6 +76,10 @@ final class HCCS_Internal_Messaging {
             return new WP_Error('hccs_internal_save', __('Your internal message could not be saved.', 'helpcenter-communication-suite'));
         }
         $message_id = (int) $wpdb->insert_id;
+        if (!empty($file) && isset($file['error']) && (int)$file['error'] !== UPLOAD_ERR_NO_FILE) {
+            $stored = HCCS_Attachments::store_internal_upload($message_id, $conversation_id, $user_id, $file);
+            if (is_wp_error($stored)) { $wpdb->query('ROLLBACK'); return $stored; }
+        }
         $updated = $wpdb->update($p . 'internal_conversations', array('updated_at' => $now), array('conversation_id' => $conversation_id), array('%s'), array('%d'));
         if ($updated === false) {
             $wpdb->query('ROLLBACK');
