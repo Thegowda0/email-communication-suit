@@ -11,4 +11,4 @@ The authenticated Cloudflare admin API provides:
 
 All routes require the server-side bearer token. Agent IDs are opaque WordPress user identifiers represented as strings; no browser-supplied sender identity is accepted. Newly registered agents start unavailable. A zero capacity means no explicit cap. Setting an agent unavailable prevents future automatic assignment but does not reassign existing threads.
 
-These endpoints configure routing membership and availability. The WordPress team-management screens, agent self-service presence, assignment fairness/locking tests, and complete UI workflow remain follow-up work. Do not treat this milestone as production-ready.
+These endpoints configure routing membership and availability. The WordPress administrator screen is available under Communication Suite → Teams & Agents. It can create teams and shared pools, add team/pool members, and update agent availability and capacity through the server-side Cloudflare API proxy. Agent self-service presence, assignment fairness/locking tests, and complete agent workspace remain follow-up work. Do not treat this milestone as production-ready.
