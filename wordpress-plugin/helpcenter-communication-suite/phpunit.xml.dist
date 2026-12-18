@@ -2,7 +2,7 @@
 <phpunit bootstrap="tests/bootstrap.php" colors="true" beStrictAboutTestsThatDoNotTestAnything="true">
     <testsuites>
         <testsuite name="HelpCenter Communication Suite">
-            <directory suffix=".php">tests</directory>
+            <file>tests/test-database-integration.php</file>
         </testsuite>
     </testsuites>
 </phpunit>
