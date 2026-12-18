@@ -36,7 +36,7 @@ describe("Cloudflare inbound email transport", () => {
       const body = String(init?.body ?? "");
       expect(headers.get("content-type")).toBe("application/json");
       expect(headers.get("x-hccs-timestamp")).toMatch(/^[0-9]{10}$/);
-      expect(await verifyHmac(body, headers.get("x-hccs-signature") ?? "", env().INBOUND_WEBHOOK_SECRET)).toBe(true);
+      expect(await verifyHmac(headers.get("x-hccs-timestamp") + "." + body, headers.get("x-hccs-signature") ?? "", env().INBOUND_WEBHOOK_SECRET)).toBe(true);
       const payload = JSON.parse(body) as { raw_mime: string };
       expect(atob(payload.raw_mime)).toBe(raw);
       return new Response(JSON.stringify({ accepted: true }), { status: 201 });
