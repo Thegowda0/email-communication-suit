@@ -176,6 +176,7 @@ final class HCCS_REST {
                     'display_name' => array('type' => 'string', 'default' => ''),
                     'receiving_enabled' => array('type' => 'boolean', 'default' => true),
                     'sending_enabled' => array('type' => 'boolean', 'default' => true),
+                    'pool_key' => array('type' => 'string', 'maxLength' => 90, 'default' => ''),
                     'routing_mode' => array('type' => 'string', 'enum' => array('team','shared_pool','manual'), 'default' => 'team'),
                     'team_id' => array('type' => 'integer', 'minimum' => 0, 'default' => 0),
                 ),
