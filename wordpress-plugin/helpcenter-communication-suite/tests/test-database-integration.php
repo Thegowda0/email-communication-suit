@@ -734,6 +734,40 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $message_id
         ));
         try {
+            $rollback_event_id = 'evt-webhook-rollback-' . wp_generate_uuid4();
+            $rollback_request = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $rollback_request->set_header('content-type', 'application/json');
+            $rollback_request->set_body(wp_json_encode(array(
+                'event' => 'delivered',
+                'id' => $rollback_event_id,
+                'email_id' => $provider_email_id,
+                'rcpt' => 'customer@example.org',
+                'message' => 'Force state update rollback',
+                'time' => gmdate('Y-m-d H:i:s', strtotime($now . ' UTC') + 500),
+            )));
+            $fail_webhook_state_update = static function ($sql) use ($wpdb) {
+                if (stripos($sql, 'UPDATE') === 0
+                    && stripos($sql, $wpdb->prefix . 'hccs_messages') !== false
+                    && stripos($sql, 'SET delivery_status') !== false) {
+                    return "UPDATE hccs_forced_webhook_state_failure SET delivery_status='delivered'";
+                }
+                return $sql;
+            };
+            add_filter('query', $fail_webhook_state_update, 999);
+            $rollback_response = HCCS_Delivery_Webhook::receive($rollback_request);
+            remove_filter('query', $fail_webhook_state_update, 999);
+            $this->assertSame(500, $rollback_response->get_status());
+            $rolled_back_event = $wpdb->get_var($wpdb->prepare(
+                "SELECT delivery_event_id FROM {$wpdb->prefix}hccs_delivery_events WHERE provider_event_id=%s",
+                $rollback_event_id
+            ));
+            $this->assertNull($rolled_back_event);
+            $before_provider_events = $wpdb->get_var($wpdb->prepare(
+                "SELECT delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ));
+            $this->assertSame('sent', $before_provider_events);
+
             $processed = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
             $processed->set_header('content-type', 'application/json');
             $processed->set_body(wp_json_encode(array(
