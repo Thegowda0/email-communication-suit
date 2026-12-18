@@ -256,35 +256,6 @@ final class HCCS_Delivery_Webhook {
             ));
         }
 
-        return new WP_REST_Response(array('accepted' => true, 'duplicate' => true), 200);
-            }
-            return new WP_REST_Response(array('error' => 'event_persistence_failed'), 500);
-        }
-
-        if (!$message_id) {
-            // The provider may have sent the webhook before the outbound worker
-            // persisted SMTP2GO's email_id. Give the send transaction time to
-            // finish, then retry reconciliation once in the background.
-            if (!wp_next_scheduled('hccs_reconcile_delivery_events')) {
-                wp_schedule_single_event(time() + 60, 'hccs_reconcile_delivery_events');
-            }
-        }
-
-        if ($message_id) {
-            if ($provider_email_id !== '') {
-                $wpdb->update($messages, array('provider_email_id' => $provider_email_id),
-                    array('message_id' => $message_id), array('%s'), array('%d'));
-            }
-            self::apply_event_state($message_id);
-            HCCS_Inboxes::audit('message.provider_' . $event, 'message', $message_id, array(
-                'provider_event_id' => $provider_event_id,
-                'provider_email_id' => $provider_email_id,
-                'recipient' => $recipient,
-                'event_time' => $event_time,
-                'detail' => $detail,
-            ));
-        }
-
         return new WP_REST_Response(array(
             'accepted' => true,
             'matched' => (bool) $message_id,
