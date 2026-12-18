@@ -236,24 +236,24 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         global $wpdb;
         $address = 'attachment-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
         $provider_id = '<' . wp_generate_uuid4() . '@example.net>';
-        $plain_attachment = "%PDF-1.4\\nHCCS private attachment test\\n";
+        $plain_attachment = "%PDF-1.4\nHCCS private attachment test\n";
         $boundary = 'hccs-' . wp_generate_password(18, false, false);
-        $raw = "From: Test Customer <customer@example.org>\\r\\n"
-            . "To: {$address}\\r\\n"
-            . "Message-ID: {$provider_id}\\r\\n"
-            . "Subject: Invoice attachment test\\r\\n"
-            . "MIME-Version: 1.0\\r\\n"
-            . "Content-Type: multipart/mixed; boundary=\"{$boundary}\"\\r\\n\\r\\n"
-            . "--{$boundary}\\r\\n"
-            . "Content-Type: text/plain; charset=UTF-8\\r\\n"
-            . "Content-Transfer-Encoding: 8bit\\r\\n\\r\\n"
-            . "Please review the attached invoice.\\r\\n"
-            . "--{$boundary}\\r\\n"
-            . "Content-Type: application/pdf; name=\"invoice.pdf\"\\r\\n"
-            . "Content-Disposition: attachment; filename=\"invoice.pdf\"\\r\\n"
-            . "Content-Transfer-Encoding: base64\\r\\n\\r\\n"
-            . base64_encode($plain_attachment) . "\\r\\n"
-            . "--{$boundary}--\\r\\n";
+        $raw = "From: Test Customer <customer@example.org>\r\n"
+            . "To: {$address}\r\n"
+            . "Message-ID: {$provider_id}\r\n"
+            . "Subject: Invoice attachment test\r\n"
+            . "MIME-Version: 1.0\r\n"
+            . "Content-Type: multipart/mixed; boundary=\"{$boundary}\"\r\n\r\n"
+            . "--{$boundary}\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\n"
+            . "Content-Transfer-Encoding: 8bit\r\n\r\n"
+            . "Please review the attached invoice.\r\n"
+            . "--{$boundary}\r\n"
+            . "Content-Type: application/pdf; name=\"invoice.pdf\"\r\n"
+            . "Content-Disposition: attachment; filename=\"invoice.pdf\"\r\n"
+            . "Content-Transfer-Encoding: base64\r\n\r\n"
+            . base64_encode($plain_attachment) . "\r\n"
+            . "--{$boundary}--\r\n";
         $inbox = HCCS_Inboxes::create(array(
             'email_address' => $address,
             'display_name' => 'Inbound attachment integration test',
@@ -282,7 +282,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertSame('pending', $attachment['scan_status']);
             $this->assertSame('invoice.pdf', $attachment['file_name']);
             $this->assertSame(strlen($plain_attachment), (int) $attachment['file_size']);
-            $this->assertMatchesRegularExpression('/^local:enc1:[a-f0-9]{32}\\.enc$/', $attachment['object_key']);
+            $this->assertMatchesRegularExpression('/^local:enc1:[a-f0-9]{32}\.enc$/', $attachment['object_key']);
 
             $upload = wp_upload_dir();
             $stored_path = trailingslashit($upload['basedir']) . 'hccs-private/' . substr((string) $attachment['object_key'], strlen('local:enc1:'));
@@ -299,7 +299,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 ), ARRAY_A);
                 foreach ($attachment_rows as $row) {
                     $object = (string) $row['object_key'];
-                    if (preg_match('/^local:enc1:([a-f0-9]{32}\\.enc)$/', $object, $match)) {
+                    if (preg_match('/^local:enc1:([a-f0-9]{32}\.enc)$/', $object, $match)) {
                         $upload = wp_upload_dir();
                         $path = trailingslashit($upload['basedir']) . 'hccs-private/' . $match[1];
                         if (is_file($path)) wp_delete_file($path);
