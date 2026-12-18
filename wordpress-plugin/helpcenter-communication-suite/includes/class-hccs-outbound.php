@@ -161,6 +161,14 @@ final class HCCS_Outbound {
             self::fail_event($event, __('The sender or recipient email address is invalid.', 'helpcenter-communication-suite'), true);
             return;
         }
+        if (!HCCS_Sender_Verification::is_verified_sender((string) $row['inbox_email'])) {
+            self::fail_event($event, __('The sending address is not verified in SMTP2GO. Verify the exact sender address or its domain, then retry this message.', 'helpcenter-communication-suite'), true);
+            HCCS_Inboxes::audit('message.delivery_blocked_unverified_sender', 'message', $message_id, array(
+                'inbox_id' => (int) $row['inbox_id'],
+                'sender_domain' => strtolower(substr(strrchr((string) $row['inbox_email'], '@') ?: '', 1)),
+            ));
+            return;
+        }
 
         $subject = sanitize_text_field((string) $row['subject']);
         $body = (string) $row['text_body'];
