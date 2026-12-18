@@ -257,7 +257,9 @@ final class HCCS_Inbound {
             'outcome' => sanitize_key($outcome),
             'reason_code' => sanitize_key($reason),
             'detail_message' => substr(sanitize_text_field($detail), 0, 255),
-            'provider_message_id' => $provider_message_id !== '' ? substr(sanitize_text_field($provider_message_id), 0, 255) : null,
+            // RFC 5322 Message-IDs use angle brackets; sanitize_text_field() treats
+            // them as HTML and strips them, breaking correlation with the stored message.
+            'provider_message_id' => $provider_message_id !== '' ? substr((string) preg_replace('/[\\x00-\\x20\\x7f]/', '', $provider_message_id), 0, 255) : null,
             'sender_email' => is_email($sender) ? strtolower($sender) : '',
             'recipient_email' => is_email($recipient) ? strtolower($recipient) : '',
             'inbox_id' => $inbox_id ?: null,
