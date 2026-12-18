@@ -58,8 +58,11 @@ export async function createReply(request: Request, env: Env, threadId: number):
   }
 
   let input: { textBody?: string; htmlBody?: string };
-  try { input = await request.json() as { textBody?: string; htmlBody?: string }; }
-  catch { return json({ error: "invalid_json" }, 400); }
+  try {
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "invalid_json" }, 400);
+    input = parsed as { textBody?: string; htmlBody?: string };
+  } catch { return json({ error: "invalid_json" }, 400); }
   const textBody = String(input.textBody ?? "").slice(0, 200_000);
   const htmlBody = String(input.htmlBody ?? "").slice(0, 500_000);
   if (!textBody.trim() && !htmlBody.trim()) return json({ error: "reply_body_required" }, 400);
@@ -101,14 +104,23 @@ export async function createReply(request: Request, env: Env, threadId: number):
   const now = new Date().toISOString();
   const subject = safeSubject(thread.subject);
 
-  await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO email_messages (thread_id, provider_message_id, in_reply_to, references_header, sender_email, recipient_email, subject, text_body, html_body, direction, visibility, delivery_status, actor_agent_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'outbound', 'customer', 'queued', ?, ?)",
-    ).bind(threadId, providerMessageId, inReplyTo, references || null, thread.email_address, thread.customer_email, subject, textBody || null, htmlBody || null, actorId, now),
-    env.DB.prepare(
-      "INSERT INTO outbox (event_key, event_type, aggregate_type, aggregate_id, payload, status, available_at, created_at) VALUES (?, 'email.outbound.send', 'thread', ?, ?, 'pending', ?, ?)",
-    ).bind(eventKey, threadId, JSON.stringify({ providerMessageId }), now, now),
-  ]);
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO email_messages (thread_id, provider_message_id, in_reply_to, references_header, sender_email, recipient_email, subject, text_body, html_body, direction, visibility, delivery_status, actor_agent_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'outbound', 'customer', 'queued', ?, ?)",
+      ).bind(threadId, providerMessageId, inReplyTo, references || null, thread.email_address, thread.customer_email, subject, textBody || null, htmlBody || null, actorId, now),
+      env.DB.prepare(
+        "INSERT INTO outbox (event_key, event_type, aggregate_type, aggregate_id, payload, status, available_at, created_at) VALUES (?, 'email.outbound.send', 'thread', ?, ?, 'pending', ?, ?)",
+      ).bind(eventKey, threadId, JSON.stringify({ providerMessageId }), now, now),
+    ]);
+  } catch {
+    const raced = await env.DB.prepare("SELECT payload FROM outbox WHERE event_key = ? LIMIT 1").bind(eventKey).first<{ payload: string }>();
+    if (!raced) return json({ error: "reply_persistence_failed" }, 500);
+    const racedPayload = JSON.parse(raced.payload) as { providerMessageId: string };
+    const racedMessage = await env.DB.prepare("SELECT id, delivery_status FROM email_messages WHERE provider_message_id = ? LIMIT 1")
+      .bind(racedPayload.providerMessageId).first<{ id: number; delivery_status: string }>();
+    return json({ status: racedMessage?.delivery_status ?? "queued", messageId: racedMessage?.id ?? null, duplicate: true }, 202);
+  }
 
   const saved = await env.DB.prepare(
     "SELECT id FROM email_messages WHERE provider_message_id = ? LIMIT 1",
