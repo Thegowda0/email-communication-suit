@@ -34,6 +34,7 @@ final class HCCS_Authorization {
         $user = get_user_by('id', $user_id);
         if (!$user || !self::can_access_agent_workspace($user)) return false;
         if (self::is_supervisor($user)) return true;
+        if (!user_can($user, 'hck_reply_tickets')) return false;
         global $wpdb;
         $assigned = (int) $wpdb->get_var($wpdb->prepare(
             "SELECT assigned_user_id FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
