@@ -59,7 +59,7 @@ final class HCCS_Attachments {
         $nonce = substr($encrypted, 5, 12);
         $tag = substr($encrypted, 17, 16);
         $ciphertext = substr($encrypted, 33);
-        $key_material = hash('sha256', wp_salt('auth') . (defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') ? HCCS_ATTACHMENT_ENCRYPTION_KEY : ''), true);
+        $key_material = hash('sha256', HCCS_ATTACHMENT_ENCRYPTION_KEY, true);
         $plain = openssl_decrypt($ciphertext, 'aes-256-gcm', $key_material, OPENSSL_RAW_DATA, $nonce, $tag);
         if ($plain === false) {
             return new WP_Error('hccs_attachment_decrypt', __('The attachment failed its integrity check.', 'helpcenter-communication-suite'), array('status' => 500));
@@ -96,7 +96,7 @@ final class HCCS_Attachments {
         if (!$base || !$path || strpos($path, $base . DIRECTORY_SEPARATOR) !== 0 || !is_readable($path)) return new WP_Error('hccs_attachment_file_missing', __('Private attachment file unavailable.', 'helpcenter-communication-suite'));
         $encrypted = file_get_contents($path);
         if (!is_string($encrypted) || strlen($encrypted) < 33 || substr($encrypted, 0, 5) !== 'HCCS1' || !function_exists('openssl_decrypt')) return new WP_Error('hccs_attachment_decrypt', __('Attachment decryption unavailable.', 'helpcenter-communication-suite'));
-        $key_material = hash('sha256', wp_salt('auth') . (defined('HCCS_ATTACHMENT_ENCRYPTION_KEY') ? HCCS_ATTACHMENT_ENCRYPTION_KEY : ''), true);
+        $key_material = hash('sha256', HCCS_ATTACHMENT_ENCRYPTION_KEY, true);
         $plain = openssl_decrypt(substr($encrypted, 33), 'aes-256-gcm', $key_material, OPENSSL_RAW_DATA, substr($encrypted, 5, 12), substr($encrypted, 17, 16));
         if ($plain === false) return new WP_Error('hccs_attachment_decrypt', __('Attachment integrity check failed.', 'helpcenter-communication-suite'));
         return array('data' => $plain, 'file_name' => $attachment['file_name'], 'mime_type' => $attachment['mime_type']);
