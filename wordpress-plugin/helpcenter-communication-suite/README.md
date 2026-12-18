@@ -78,6 +78,12 @@ The supervisor-only team administration screen supports creating email teams, ad
 - The audit screen is an operational event view, not a complete forensic access log. Failed download attempts, all administrative page views, raw HTTP requests and filesystem/backup-level deletion are not currently recorded.
 - Audit records are read-only through the admin screen. Retention/automatic purge is not enabled; define an audit retention policy before adding automatic cleanup.
 
+## System health diagnostics
+- Administrators can open **Communication Suite → System Health** for a read-only snapshot of WP-Cron scheduling, the SMTP2GO credential constant, outbound queue counts and stale processing locks, inbound HMAC configuration, enabled receiving inboxes, persisted inbound activity, delivery webhook configuration/activity, and attachment scanner/backlog status.
+- The page does not send test messages, contact SMTP2GO or Cloudflare, validate DNS/SPF/DKIM/DMARC, or probe the ClamAV daemon. It distinguishes local configuration from confirmed external connectivity.
+- A scheduled cron event is not proof that WP-Cron is executing. Configure and monitor a real server cron where required.
+- Missing plugin tables are reported as unavailable rather than treated as healthy zero counts.
+
 ## Audit integrity verification
 - New audit events are serialized with a MySQL advisory lock and receive an HMAC-SHA256 event hash linked to the previous hashed event.
 - The HMAC key is derived from the WordPress authentication salt; it is not stored in the audit table. A separately stored chain-head marker helps detect removal of the newest chained record.
