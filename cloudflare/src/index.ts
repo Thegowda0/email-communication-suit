@@ -1,6 +1,8 @@
 import { isSenderOnly, json, verifyHmac } from "./security";
 import { assignIncomingThread } from "./assignment";
 import { handleCloudflareEmail } from "./email-ingress";
+import { consumeOutbound, createReply, dispatchPendingOutbound } from "./outbound";
+import type { OutboundQueueMessage } from "./types";
 import type { Env, InboundEmailPayload } from "./types";
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -104,6 +106,10 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/v1/inbound/email") {
       return handleInbound(request, env);
+    }
+    const replyMatch = url.pathname.match(/^\\/v1\\/threads\\/(\\d+)\\/reply$/);
+    if (request.method === "POST" && replyMatch) {
+      return createReply(request, env, Number(replyMatch[1]));
     }
     if (request.method === "GET" && url.pathname === "/v1/admin/inboxes") {
       const auth = request.headers.get("authorization") ?? "";
