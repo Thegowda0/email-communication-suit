@@ -1,4 +1,4 @@
-import { json } from "./security";
+import { json, safeEqual } from "./security";
 import { sendWithSmtp2Go, Smtp2GoError } from "./smtp2go";
 import type { Env, OutboundQueueMessage } from "./types";
 
@@ -47,7 +47,7 @@ function safeSubject(value: string): string {
 
 export async function createReply(request: Request, env: Env, threadId: number): Promise<Response> {
   const authorization = request.headers.get("authorization") ?? "";
-  if (!env.API_BEARER_TOKEN || authorization !== `Bearer ${env.API_BEARER_TOKEN}`) {
+  if (!env.API_BEARER_TOKEN || !safeEqual(authorization, `Bearer ${env.API_BEARER_TOKEN}`)) {
     return json({ error: "unauthorized" }, 401);
   }
   const actorId = (request.headers.get("x-hccs-agent-id") ?? "").trim();
