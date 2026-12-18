@@ -23,24 +23,59 @@ final class HCCS_Inboxes {
         if (!$receiving && !$sending) {
             return new WP_Error('hccs_no_capability', __('Enable receiving or sending for this address.', 'helpcenter-communication-suite'), array('status' => 400));
         }
+
+        $mode = sanitize_key((string) ($input['routing_mode'] ?? 'team'));
+        if (!in_array($mode, array('team', 'shared_pool', 'manual'), true)) {
+            return new WP_Error('hccs_route_mode', __('Select a valid inbox routing mode.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $team_id = absint($input['team_id'] ?? 0);
+        if ($mode === 'team' && (!$team_id || !HCCS_Teams::is_active_team($team_id))) {
+            return new WP_Error('hccs_route_team', __('Select an active team for team-specific routing.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        if ($mode !== 'team') { $team_id = 0; }
+
         $table = $wpdb->prefix . 'hccs_inboxes';
+        $routes = $wpdb->prefix . 'hccs_routes';
         $now = current_time('mysql', true);
+        $wpdb->query('START TRANSACTION');
         $result = $wpdb->insert($table, array(
             'email_address' => $email,
             'display_name' => sanitize_text_field((string) ($input['display_name'] ?? '')),
             'receiving_enabled' => $receiving,
             'sending_enabled' => $sending,
             'reply_policy' => ($receiving && $sending) ? 'allowed' : 'blocked',
-            'routing_mode' => in_array(($input['routing_mode'] ?? 'team'), array('team','shared_pool','manual'), true) ? $input['routing_mode'] : 'team',
+            'routing_mode' => $mode,
             'status' => 'active',
             'created_at' => $now,
             'updated_at' => $now,
         ), array('%s','%s','%d','%d','%s','%s','%s','%s','%s'));
         if (!$result) {
+            $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_inbox_create_failed', __('Could not create this inbox. It may already exist.', 'helpcenter-communication-suite'), array('status' => 409));
         }
         $id = (int) $wpdb->insert_id;
-        self::audit('inbox.created', 'inbox', $id, array('email_address' => $email, 'receiving_enabled' => $receiving, 'sending_enabled' => $sending));
+        $route_inserted = $wpdb->insert($routes, array(
+            'inbox_id' => $id,
+            'route_mode' => $mode,
+            'team_id' => $team_id ?: null,
+            'pool_key' => null,
+            'assignment_strategy' => 'round_robin',
+            'status' => 'active',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ), array('%d','%s','%d','%s','%s','%s','%s','%s'));
+        if (!$route_inserted) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_route_save', __('The inbox routing rule could not be saved; no inbox was created.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $wpdb->query('COMMIT');
+        self::audit('inbox.created', 'inbox', $id, array(
+            'email_address' => $email,
+            'receiving_enabled' => $receiving,
+            'sending_enabled' => $sending,
+            'routing_mode' => $mode,
+            'team_id' => $team_id,
+        ));
         return self::get($id);
     }
 
