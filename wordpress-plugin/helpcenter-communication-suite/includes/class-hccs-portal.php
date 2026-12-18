@@ -144,7 +144,7 @@ final class HCCS_Portal {
 
     private static function admin_workspace(): void {
         $view = sanitize_key(wp_unslash($_GET['view'] ?? 'overview'));
-        if (!in_array($view, array('overview', 'inboxes', 'teams'), true)) $view = 'overview';
+        if (!in_array($view, array('overview', 'inboxes', 'teams', 'delivery', 'attachments'), true)) $view = 'overview';
         $notice = '';
         $notice_type = 'success';
 
@@ -212,13 +212,17 @@ final class HCCS_Portal {
 
         self::html_start(__('Communication Suite administration', 'helpcenter-communication-suite'));
         self::portal_header('admin');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a></nav>';
         if ($notice !== '') echo '<div class="hccs-notice ' . esc_attr($notice_type) . '">' . esc_html($notice) . '</div>';
 
         if ($view === 'inboxes') {
             self::admin_inboxes_screen();
         } elseif ($view === 'teams') {
             self::admin_teams_screen();
+        } elseif ($view === 'delivery') {
+            self::admin_delivery_screen();
+        } elseif ($view === 'attachments') {
+            self::admin_attachment_security_screen();
         } else {
             global $wpdb;
             $table = $wpdb->prefix . 'hccs_inboxes';
@@ -231,6 +235,99 @@ final class HCCS_Portal {
         }
         echo '</main>';
         self::html_end();
+    }
+
+    /**
+     * Read-only delivery operations view. Mutating retry controls stay in the
+     * legacy admin screen until the standalone nonce/redirect workflow is added.
+     */
+    private static function admin_delivery_screen(): void {
+        global $wpdb;
+        $outbox = $wpdb->prefix . 'hccs_outbox';
+        $messages = $wpdb->prefix . 'hccs_messages';
+        $threads = $wpdb->prefix . 'hccs_threads';
+        $inboxes = $wpdb->prefix . 'hccs_inboxes';
+        $counts = array();
+        foreach (array('pending', 'processing', 'sent', 'failed') as $state) {
+            $counts[$state] = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$outbox} WHERE event_type='email.send' AND aggregate_type='message' AND status=%s",
+                $state
+            ));
+        }
+        $rows = $wpdb->get_results(
+            "SELECT o.outbox_id,o.status,o.attempts,o.available_at,o.created_at,
+                    m.message_id,m.subject,m.recipient_email,m.delivery_status,m.provider_delivery_status,
+                    t.thread_id,i.email_address AS inbox_email
+             FROM {$outbox} o
+             LEFT JOIN {$messages} m ON m.message_id=o.aggregate_id
+             LEFT JOIN {$threads} t ON t.thread_id=m.thread_id
+             LEFT JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+             WHERE o.event_type='email.send' AND o.aggregate_type='message'
+             ORDER BY o.outbox_id DESC LIMIT 50",
+            ARRAY_A
+        );
+        echo '<h1>' . esc_html__('Email delivery operations', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Live WordPress outbox state. “Sent” means SMTP2GO accepted the request; it is not a final mailbox-delivery confirmation.', 'helpcenter-communication-suite') . '</p>';
+        echo '<div class="hccs-stats">';
+        foreach ($counts as $state => $count) {
+            echo '<section class="hccs-panel"><small>' . esc_html(ucfirst($state)) . '</small><strong>' . esc_html((string) $count) . '</strong></section>';
+        }
+        echo '</div><section class="hccs-panel"><h2>' . esc_html__('Recent delivery events', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Message', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Inbox → recipient', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Queue state', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Attempts', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Next eligible attempt', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="5">' . esc_html__('No outbound email events yet.', 'helpcenter-communication-suite') . '</td></tr>';
+        foreach ($rows as $row) {
+            echo '<tr><td><strong>' . esc_html((string) ($row['subject'] ?: __('(no subject)', 'helpcenter-communication-suite'))) . '</strong><small>#' . esc_html((string) $row['message_id']) . ' · Thread #' . esc_html((string) $row['thread_id']) . '</small></td>';
+            echo '<td>' . esc_html((string) $row['inbox_email']) . '<small>' . esc_html((string) $row['recipient_email']) . '</small></td>';
+            echo '<td><strong>' . esc_html((string) $row['status']) . '</strong><small>' . esc_html((string) $row['delivery_status']) . ' · Provider: ' . esc_html((string) ($row['provider_delivery_status'] ?: 'unknown')) . '</small></td>';
+            echo '<td>' . esc_html((string) $row['attempts']) . '</td><td>' . esc_html((string) $row['available_at']) . '</td></tr>';
+        }
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Manual retry controls will be moved here after their standalone action and audit flow are validated. Existing WordPress admin controls remain available in the meantime.', 'helpcenter-communication-suite') . '</p></section>';
+    }
+
+    /**
+     * Read-only scan oversight for both customer-email and internal-chat files.
+     * No administrator action can mark a file clean; only a trusted scanner can.
+     */
+    private static function admin_attachment_security_screen(): void {
+        global $wpdb;
+        $customer_table = $wpdb->prefix . 'hccs_attachments';
+        $internal_table = $wpdb->prefix . 'hccs_internal_attachments';
+        $counts = array();
+        foreach (array('pending', 'clean', 'quarantined') as $state) {
+            $counts[$state] = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT (SELECT COUNT(*) FROM {$customer_table} WHERE scan_status=%s) + (SELECT COUNT(*) FROM {$internal_table} WHERE scan_status=%s)",
+                $state, $state
+            ));
+        }
+        $customer = $wpdb->get_results(
+            "SELECT attachment_id,file_name,mime_type,file_size,scan_status,created_at,'customer email' AS attachment_kind FROM {$customer_table} ORDER BY attachment_id DESC LIMIT 50",
+            ARRAY_A
+        );
+        $internal = $wpdb->get_results(
+            "SELECT attachment_id,file_name,mime_type,file_size,scan_status,created_at,'internal chat' AS attachment_kind FROM {$internal_table} ORDER BY attachment_id DESC LIMIT 50",
+            ARRAY_A
+        );
+        $rows = array_merge($customer ?: array(), $internal ?: array());
+        usort($rows, static function (array $a, array $b): int {
+            return strcmp((string) $b['created_at'], (string) $a['created_at']);
+        });
+        echo '<h1>' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Customer email and internal chat attachments remain blocked until a trusted scanner reports a clean verdict.', 'helpcenter-communication-suite') . '</p>';
+        echo '<div class="hccs-stats">';
+        foreach ($counts as $state => $count) {
+            echo '<section class="hccs-panel"><small>' . esc_html(ucfirst($state)) . '</small><strong>' . esc_html((string) $count) . '</strong></section>';
+        }
+        echo '</div>';
+        if (!has_filter('hccs_scan_attachment')) {
+            echo '<div class="hccs-notice error">' . esc_html__('No trusted scanner adapter is connected. Files remain pending and outbound messages containing them are held.', 'helpcenter-communication-suite') . '</div>';
+        }
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Recent attachments', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('File', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Source', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Type / size', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Scan state', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Received', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="5">' . esc_html__('No attachments have been uploaded.', 'helpcenter-communication-suite') . '</td></tr>';
+        foreach ($rows as $row) {
+            echo '<tr><td>' . esc_html((string) $row['file_name']) . '<small>#' . esc_html((string) $row['attachment_id']) . '</small></td>';
+            echo '<td>' . esc_html((string) $row['attachment_kind']) . '</td><td>' . esc_html((string) $row['mime_type']) . '<small>' . esc_html(size_format((int) $row['file_size'])) . '</small></td>';
+            echo '<td>' . esc_html(ucfirst((string) $row['scan_status'])) . '</td><td>' . esc_html((string) $row['created_at']) . '</td></tr>';
+        }
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Rescan and quarantined-file disposal are intentionally not exposed here yet. Existing protected controls remain in WordPress admin until equivalent standalone actions are implemented and tested.', 'helpcenter-communication-suite') . '</p></section>';
     }
 
     private static function admin_teams_screen(): void {
