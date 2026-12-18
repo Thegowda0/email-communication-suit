@@ -330,7 +330,7 @@ final class HCCS_Admin {
         }
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT o.outbox_id,o.status AS outbox_status,o.attempts,o.available_at,o.created_at,
-                    m.message_id,m.subject,m.recipient_email,m.delivery_status,t.thread_id,i.email_address AS inbox_email
+                    m.message_id,m.subject,m.recipient_email,m.delivery_status,m.provider_delivery_status,t.thread_id,i.email_address AS inbox_email
              FROM {$outbox} o
              LEFT JOIN {$messages} m ON m.message_id=o.aggregate_id
              LEFT JOIN {$threads} t ON t.thread_id=m.thread_id
