@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '11';
+    public const DB_VERSION = '12';
 
     public static function activate(): void {
         self::install_schema();
@@ -181,6 +181,28 @@ final class HCCS_Installer {
             PRIMARY KEY  (outbox_id),
             UNIQUE KEY event_key (event_key),
             KEY status_available (status,available_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}inbound_events (
+            inbound_event_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            request_id varchar(64) NOT NULL,
+            stage varchar(40) NOT NULL,
+            outcome varchar(24) NOT NULL,
+            reason_code varchar(80) NOT NULL DEFAULT '',
+            detail_message varchar(255) NOT NULL DEFAULT '',
+            provider_message_id varchar(255) NULL,
+            sender_email varchar(254) NOT NULL DEFAULT '',
+            recipient_email varchar(254) NOT NULL DEFAULT '',
+            inbox_id bigint(20) unsigned NULL,
+            thread_id bigint(20) unsigned NULL,
+            message_id bigint(20) unsigned NULL,
+            attachment_count int(10) unsigned NOT NULL DEFAULT 0,
+            created_at datetime NOT NULL,
+            PRIMARY KEY  (inbound_event_id),
+            KEY request_id (request_id),
+            KEY outcome_created (outcome,created_at),
+            KEY sender_created (sender_email,created_at),
+            KEY message_id (message_id)
         ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}delivery_events (
