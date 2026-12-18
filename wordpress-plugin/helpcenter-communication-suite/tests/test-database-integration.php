@@ -1356,6 +1356,81 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_agent_reply_rest_endpoint_queues_reply_for_authenticated_assigned_agent(): void {
+        global $wpdb;
+        $agent_role = get_role('hc_support_agent');
+        if (!$agent_role) {
+            add_role('hc_support_agent', 'HelpCenter Support Agent', array(
+                'hc_agent_portal_access' => true,
+                'hck_reply_tickets' => true,
+            ));
+        } else {
+            $agent_role->add_cap('hc_agent_portal_access');
+            $agent_role->add_cap('hck_reply_tickets');
+        }
+        $agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        wp_set_current_user($agent_id);
+        $address = 'reply-rest-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'display_name' => 'Agent reply REST test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $now = current_time('mysql', true);
+        $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+            'customer_email' => 'reply-customer@example.org',
+            'customer_name' => 'Reply REST Customer',
+            'subject' => 'REST reply endpoint test',
+            'inbox_id' => $inbox_id,
+            'assigned_user_id' => $agent_id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'last_message_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $thread_id = (int) $wpdb->insert_id;
+        $message_id = 0;
+        try {
+            do_action('rest_api_init', rest_get_server());
+            $request = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/reply');
+            $request->set_header('content-type', 'application/json');
+            $request->set_body(wp_json_encode(array('body' => 'A reply sent from the agent workspace.')));
+            $response = rest_get_server()->dispatch($request);
+            $this->assertSame(202, $response->get_status());
+            $this->assertSame('queued', $response->get_data()['delivery_status']);
+            $message_id = (int) $response->get_data()['message_id'];
+            $this->assertGreaterThan(0, $message_id);
+            $message = $wpdb->get_row($wpdb->prepare(
+                "SELECT direction,visibility,delivery_status,actor_user_id,text_body FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ), ARRAY_A);
+            $this->assertSame('outbound', $message['direction']);
+            $this->assertSame('customer', $message['visibility']);
+            $this->assertSame('queued', $message['delivery_status']);
+            $this->assertSame($agent_id, (int) $message['actor_user_id']);
+            $this->assertSame('A reply sent from the agent workspace.', $message['text_body']);
+            $outbox_count = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_outbox WHERE aggregate_id=%d AND event_type='email.send'",
+                $message_id
+            ));
+            $this->assertSame(1, $outbox_count);
+        } finally {
+            if ($message_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('aggregate_id' => $message_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            wp_delete_user($agent_id);
+            wp_set_current_user(0);
+        }
+    }
+
     public function test_agent_presence_rest_endpoint_updates_only_current_user(): void {
         add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access' => true));
         $admin_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
