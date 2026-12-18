@@ -168,7 +168,7 @@ final class HCCS_Installer {
             PRIMARY KEY  (attachment_id),
             KEY message_id (message_id),
             KEY scan_status_started (scan_status,scan_started_at)
-        ) {$charset} ENGINE=InnoDB;"
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}outbox (
             outbox_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -297,7 +297,7 @@ final class HCCS_Installer {
             KEY message_id (message_id),
             KEY conversation_id (conversation_id),
             KEY scan_status_started (scan_status,scan_started_at)
-        ) {$charset} ENGINE=InnoDB;"
+        ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}internal_notifications (
             notification_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
