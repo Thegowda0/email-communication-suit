@@ -59,3 +59,19 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+
+  build-wordpress-plugin-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build installable WordPress plugin ZIP
+        run: |
+          cd wordpress-plugin
+          zip -r ../helpcenter-communication-suite.zip helpcenter-communication-suite
+      - name: Upload installable plugin ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: helpcenter-communication-suite
+          path: helpcenter-communication-suite.zip
+          if-no-files-found: error
+          retention-days: 14
