@@ -6,16 +6,35 @@ workers_dev = true
 [vars]
 APP_ENV = "development"
 
-# Bind D1 after the dedicated database has been provisioned.
-# Keep staging and production database IDs separate.
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+
+# Bindings are intentionally configured per environment. Provision resources
+# before replacing the staging placeholders or deploying.
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "hccs-communication-staging"
 database_id = "REPLACE_AFTER_PROVISIONING"
 migrations_dir = "migrations"
 
+[[env.staging.r2_buckets]]
+binding = "RAW_EMAILS"
+bucket_name = "hccs-raw-email-staging"
+preview_bucket_name = "hccs-raw-email-staging-preview"
+
 [env.staging.vars]
 APP_ENV = "staging"
+
+[env.staging.observability]
+enabled = true
+
+[env.staging.observability.traces]
+enabled = true
+head_sampling_rate = 1
 
 # Secrets are set with Wrangler secrets and must never be committed:
 # API_BEARER_TOKEN
