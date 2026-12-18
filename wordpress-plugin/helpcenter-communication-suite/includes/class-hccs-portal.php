@@ -157,8 +157,29 @@ final class HCCS_Portal {
                     $removed = HCCS_Teams::remove_member(absint($_POST['team_id'] ?? 0), absint($_POST['user_id'] ?? 0));
                     $notice = $removed ? __('The agent was removed from this email team.', 'helpcenter-communication-suite') : __('No team membership was changed.', 'helpcenter-communication-suite');
                 } elseif ($action === 'save_inbox_route') {
-                    $result = HCCS_Teams::save_inbox_route(absint($_POST['inbox_id'] ?? 0), sanitize_key(wp_unslash($_POST['route_mode'] ?? 'team')), absint($_POST['team_id'] ?? 0));
+                    $result = HCCS_Teams::save_inbox_route(
+                        absint($_POST['inbox_id'] ?? 0),
+                        sanitize_key(wp_unslash($_POST['route_mode'] ?? 'team')),
+                        absint($_POST['team_id'] ?? 0),
+                        sanitize_key(wp_unslash($_POST['pool_key'] ?? ''))
+                    );
                     $notice = is_wp_error($result) ? $result->get_error_message() : __('Inbox routing has been saved.', 'helpcenter-communication-suite');
+                } elseif ($action === 'create_pool') {
+                    $result = HCCS_Teams::create_pool(array('pool_name' => wp_unslash($_POST['pool_name'] ?? ''), 'pool_key' => wp_unslash($_POST['pool_key'] ?? '')));
+                    $notice = is_wp_error($result) ? $result->get_error_message() : __('The named agent pool has been created.', 'helpcenter-communication-suite');
+                } elseif ($action === 'save_pool_member') {
+                    $result = HCCS_Teams::save_pool_member(
+                        sanitize_key(wp_unslash($_POST['pool_key'] ?? '')),
+                        absint($_POST['user_id'] ?? 0),
+                        !empty($_POST['is_eligible'])
+                    );
+                    $notice = is_wp_error($result) ? $result->get_error_message() : __('Pool membership has been saved.', 'helpcenter-communication-suite');
+                } elseif ($action === 'remove_pool_member') {
+                    $removed = HCCS_Teams::remove_pool_member(
+                        sanitize_key(wp_unslash($_POST['pool_key'] ?? '')),
+                        absint($_POST['user_id'] ?? 0)
+                    );
+                    $notice = $removed ? __('The agent was removed from this pool.', 'helpcenter-communication-suite') : __('No pool membership was changed.', 'helpcenter-communication-suite');
                 } elseif ($action === 'save_agent_presence') {
                     $result = HCCS_Teams::set_agent_presence(absint($_POST['user_id'] ?? 0), sanitize_key(wp_unslash($_POST['availability_status'] ?? 'unavailable')), absint($_POST['max_open_threads'] ?? 10));
                     $notice = is_wp_error($result) ? $result->get_error_message() : __('Email availability and capacity have been saved.', 'helpcenter-communication-suite');
@@ -195,6 +216,7 @@ final class HCCS_Portal {
 
     private static function admin_teams_screen(): void {
         $teams = HCCS_Teams::all();
+        $pools = HCCS_Teams::all_pools();
         $agents = HCCS_Teams::eligible_agents();
         $presence_by_user = array();
         foreach (HCCS_Teams::agent_presence() as $presence_row) $presence_by_user[(int)$presence_row['user_id']] = $presence_row;
@@ -211,14 +233,39 @@ final class HCCS_Portal {
         if (!$inboxes) echo '<p class="hccs-muted">' . esc_html__('Register an inbox before configuring its route.', 'helpcenter-communication-suite') . '</p>';
         foreach ($inboxes as $inbox) {
             $iid = (int) $inbox['inbox_id'];
-            $route = $routes[$iid] ?? array('route_mode' => $inbox['routing_mode'], 'team_id' => 0);
+            $route = $routes[$iid] ?? array('route_mode' => $inbox['routing_mode'], 'team_id' => 0, 'pool_key' => '');
             echo '<form method="post" class="hccs-route-form">';
             wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
-            echo '<input type="hidden" name="hccs_portal_action" value="save_inbox_route"><input type="hidden" name="inbox_id" value="' . esc_attr((string) $iid) . '"><strong>' . esc_html($inbox['email_address']) . '</strong><select name="route_mode"><option value="team" ' . selected($route['route_mode'], 'team', false) . '>' . esc_html__('Specific team', 'helpcenter-communication-suite') . '</option><option value="shared_pool" ' . selected($route['route_mode'], 'shared_pool', false) . '>' . esc_html__('Shared agent pool', 'helpcenter-communication-suite') . '</option><option value="manual" ' . selected($route['route_mode'], 'manual', false) . '>' . esc_html__('Manual assignment', 'helpcenter-communication-suite') . '</option></select><select name="team_id"><option value="0">' . esc_html__('Select team', 'helpcenter-communication-suite') . '</option>';
+            echo '<input type="hidden" name="hccs_portal_action" value="save_inbox_route"><input type="hidden" name="inbox_id" value="' . esc_attr((string) $iid) . '"><strong>' . esc_html($inbox['email_address']) . '</strong><select name="route_mode"><option value="team" ' . selected($route['route_mode'], 'team', false) . '>' . esc_html__('Specific team', 'helpcenter-communication-suite') . '</option><option value="pool" ' . selected($route['route_mode'], 'pool', false) . '>' . esc_html__('Named agent pool', 'helpcenter-communication-suite') . '</option><option value="shared_pool" ' . selected($route['route_mode'], 'shared_pool', false) . '>' . esc_html__('Shared agent pool', 'helpcenter-communication-suite') . '</option><option value="manual" ' . selected($route['route_mode'], 'manual', false) . '>' . esc_html__('Manual assignment', 'helpcenter-communication-suite') . '</option></select><select name="team_id"><option value="0">' . esc_html__('Select team', 'helpcenter-communication-suite') . '</option>';
             foreach ($teams as $team) echo '<option value="' . esc_attr((string) $team['team_id']) . '" ' . selected((int) ($route['team_id'] ?? 0), (int) $team['team_id'], false) . '>' . esc_html($team['team_name']) . '</option>';
+            echo '</select><select name="pool_key"><option value="">' . esc_html__('Select named pool', 'helpcenter-communication-suite') . '</option>';
+            foreach ($pools as $pool) echo '<option value="' . esc_attr($pool['pool_key']) . '" ' . selected((string) ($route['pool_key'] ?? ''), (string) $pool['pool_key'], false) . '>' . esc_html($pool['pool_name']) . '</option>';
             echo '</select><button class="hccs-button" type="submit">' . esc_html__('Save route', 'helpcenter-communication-suite') . '</button></form>';
         }
         echo '</section>';
+
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Create a named agent pool', 'helpcenter-communication-suite') . '</h2><form method="post" class="hccs-form">';
+        wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
+        echo '<input type="hidden" name="hccs_portal_action" value="create_pool"><label>' . esc_html__('Pool name', 'helpcenter-communication-suite') . '<input name="pool_name" type="text" maxlength="100" required placeholder="General Support"></label><label>' . esc_html__('Pool key (optional)', 'helpcenter-communication-suite') . '<input name="pool_key" type="text" maxlength="90" placeholder="general-support"></label><button class="hccs-button" type="submit">' . esc_html__('Create pool', 'helpcenter-communication-suite') . '</button></form></section>';
+        echo '<h2>' . esc_html__('Named agent pools', 'helpcenter-communication-suite') . '</h2>';
+        if (!$pools) echo '<section class="hccs-panel"><p class="hccs-muted">' . esc_html__('No named pools have been created.', 'helpcenter-communication-suite') . '</p></section>';
+        foreach ($pools as $pool) {
+            echo '<section class="hccs-panel"><h3>' . esc_html($pool['pool_name']) . '</h3><p class="hccs-muted">' . esc_html($pool['pool_key']) . ' · ' . sprintf(esc_html__('%d members', 'helpcenter-communication-suite'), (int) $pool['member_count']) . '</p>';
+            if (!empty($pool['members'])) {
+                echo '<div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Agent', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Email', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Routing eligible', 'helpcenter-communication-suite') . '</th><th></th></tr></thead><tbody>';
+                foreach ($pool['members'] as $member) {
+                    echo '<tr><td>' . esc_html($member['display_name']) . '</td><td>' . esc_html($member['user_email']) . '</td><td>' . (!empty($member['is_eligible']) ? esc_html__('Yes', 'helpcenter-communication-suite') : esc_html__('No', 'helpcenter-communication-suite')) . '</td><td><form method="post">';
+                    wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
+                    echo '<input type="hidden" name="hccs_portal_action" value="remove_pool_member"><input type="hidden" name="pool_key" value="' . esc_attr($pool['pool_key']) . '"><input type="hidden" name="user_id" value="' . esc_attr((string) $member['user_id']) . '"><button type="submit" class="hccs-link-button">' . esc_html__('Remove', 'helpcenter-communication-suite') . '</button></form></td></tr>';
+                }
+                echo '</tbody></table></div>';
+            }
+            echo '<form method="post" class="hccs-form hccs-member-form">';
+            wp_nonce_field('hccs_portal_team', 'hccs_team_nonce');
+            echo '<input type="hidden" name="hccs_portal_action" value="save_pool_member"><input type="hidden" name="pool_key" value="' . esc_attr($pool['pool_key']) . '"><label>' . esc_html__('Existing HelpCenter agent', 'helpcenter-communication-suite') . '<select name="user_id" required><option value="">' . esc_html__('Select an agent', 'helpcenter-communication-suite') . '</option>';
+            foreach ($agents as $agent) echo '<option value="' . esc_attr((string) $agent->ID) . '">' . esc_html($agent->display_name . ' · ' . $agent->user_email) . '</option>';
+            echo '</select></label><label class="hccs-checks"><input type="checkbox" name="is_eligible" value="1" checked> ' . esc_html__('Eligible for automatic assignment', 'helpcenter-communication-suite') . '</label><button class="hccs-button" type="submit">' . esc_html__('Add / update pool member', 'helpcenter-communication-suite') . '</button></form></section>';
+        }
 
         echo '<section class="hccs-panel"><h2>' . esc_html__('Agent email availability & capacity', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Only agents marked Available can receive automatic email assignments. Away and Unavailable agents are excluded. Capacity counts open and pending email threads across all inboxes; HCK ticket workload is not included.', 'helpcenter-communication-suite') . '</p>';
         foreach (HCCS_Teams::agent_presence() as $agent_presence) {
