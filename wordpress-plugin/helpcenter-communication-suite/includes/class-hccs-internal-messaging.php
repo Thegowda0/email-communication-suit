@@ -89,6 +89,84 @@ final class HCCS_Internal_Messaging {
         return true;
     }
 
+
+    /**
+     * Per-user notification preferences are stored in WordPress user meta.
+     * Defaults preserve existing behaviour: in-app and desktop alerts enabled.
+     */
+    public static function notification_preferences(int $user_id): array {
+        $saved = get_user_meta($user_id, 'hccs_notification_preferences', true);
+        $saved = is_array($saved) ? $saved : array();
+        return array(
+            'internal_in_app' => array_key_exists('internal_in_app', $saved) ? (bool)$saved['internal_in_app'] : true,
+            'desktop' => array_key_exists('desktop', $saved) ? (bool)$saved['desktop'] : true,
+        );
+    }
+
+    public static function save_notification_preferences(int $user_id, array $preferences): array {
+        $current = self::notification_preferences($user_id);
+        foreach (array('internal_in_app', 'desktop') as $key) {
+            if (array_key_exists($key, $preferences)) $current[$key] = (bool)$preferences[$key];
+        }
+        update_user_meta($user_id, 'hccs_notification_preferences', $current);
+        return $current;
+    }
+
+    /**
+     * Paginated notification history, including both read and unread entries.
+     */
+    public static function notification_history(int $user_id, int $page = 1, int $per_page = 20): array {
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $page = max(1, $page);
+        $per_page = max(5, min(50, $per_page));
+        $offset = ($page - 1) * $per_page;
+        $total = (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$p}internal_notifications n
+             INNER JOIN {$p}internal_conversations c ON c.conversation_id=n.conversation_id
+             WHERE n.user_id=%d AND c.status='active'", $user_id
+        ));
+        $items = $wpdb->get_results($wpdb->prepare(
+            "SELECT n.notification_id,n.conversation_id,n.message_id,n.is_read,n.created_at,n.read_at,
+                    c.conversation_type,c.title,m.message_body,m.sender_user_id,u.display_name,
+                    CASE WHEN c.conversation_type='group' THEN c.title ELSE
+                      (SELECT u2.display_name FROM {$p}internal_participants p2
+                       INNER JOIN {$wpdb->users} u2 ON u2.ID=p2.user_id
+                       WHERE p2.conversation_id=c.conversation_id AND p2.user_id<>n.user_id
+                         AND p2.status='active' LIMIT 1) END AS conversation_label
+             FROM {$p}internal_notifications n
+             INNER JOIN {$p}internal_conversations c ON c.conversation_id=n.conversation_id
+             INNER JOIN {$p}internal_messages m ON m.message_id=n.message_id
+             LEFT JOIN {$wpdb->users} u ON u.ID=n.sender_user_id
+             WHERE n.user_id=%d AND c.status='active'
+             ORDER BY n.notification_id DESC LIMIT %d OFFSET %d",
+            $user_id, $per_page, $offset
+        ), ARRAY_A) ?: array();
+        return array('items'=>$items,'page'=>$page,'per_page'=>$per_page,'total'=>$total,'pages'=>(int)ceil($total/$per_page));
+    }
+
+    public static function mark_notifications_read(int $user_id, array $notification_ids = array(), bool $all = false): int|WP_Error {
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $now = current_time('mysql', true);
+        if ($all) {
+            $updated = $wpdb->query($wpdb->prepare(
+                "UPDATE {$p}internal_notifications SET is_read=1,read_at=%s WHERE user_id=%d AND is_read=0",
+                $now, $user_id
+            ));
+            return $updated === false ? new WP_Error('hccs_notification_update', __('Could not update notifications.', 'helpcenter-communication-suite')) : (int)$updated;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('absint', $notification_ids))));
+        if (!$ids || count($ids) > 100) return new WP_Error('hccs_notification_ids', __('Select between 1 and 100 notifications.', 'helpcenter-communication-suite'));
+        $marks = implode(',', array_fill(0, count($ids), '%d'));
+        $args = array_merge(array($now, $user_id), $ids);
+        $updated = $wpdb->query($wpdb->prepare(
+            "UPDATE {$p}internal_notifications SET is_read=1,read_at=%s
+             WHERE user_id=%d AND is_read=0 AND notification_id IN ({$marks})", $args
+        ));
+        return $updated === false ? new WP_Error('hccs_notification_update', __('Could not update notifications.', 'helpcenter-communication-suite')) : (int)$updated;
+    }
+
     public static function conversations_for_user(int $user_id): array {
         global $wpdb;
         $p = $wpdb->prefix . 'hccs_';
