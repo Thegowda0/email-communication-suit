@@ -125,90 +125,41 @@ final class HCCS_Admin {
     }
 
 
-    private static function sender_api_request(string $method, string $path, array $body = array()) {
-        $settings = get_option('hccs_settings', array());
-        $base = untrailingslashit((string) ($settings['service_api_url'] ?? ''));
-        if (!$base || !defined('HCCS_SERVICE_API_TOKEN') || !HCCS_SERVICE_API_TOKEN) {
-            return new WP_Error('hccs_service_not_configured', __('Set the Cloudflare service URL and define HCCS_SERVICE_API_TOKEN in wp-config.php. The token is never saved in WordPress options.', 'helpcenter-communication-suite'));
-        }
-        $url = $base . $path;
-        if ($method === 'GET' && $body) { $url = add_query_arg($body, $url); }
-        $args = array(
-            'method' => $method,
-            'timeout' => 20,
-            'headers' => array(
-                'Authorization' => 'Bearer ' . HCCS_SERVICE_API_TOKEN,
-                'Accept' => 'application/json',
-            ),
-        );
-        if ($method !== 'GET') {
-            $args['headers']['Content-Type'] = 'application/json';
-            $args['body'] = wp_json_encode($body);
-        }
-        $response = wp_remote_request($url, $args);
-        if (is_wp_error($response)) { return $response; }
-        $status = (int) wp_remote_retrieve_response_code($response);
-        $decoded = json_decode((string) wp_remote_retrieve_body($response), true);
-        if ($status < 200 || $status >= 300 || !is_array($decoded)) {
-            $message = is_array($decoded) && !empty($decoded['error']) ? sanitize_text_field((string) $decoded['error']) : __('Cloudflare sender verification request failed.', 'helpcenter-communication-suite');
-            return new WP_Error('hccs_sender_api_error', $message, array('status' => $status));
-        }
-        return $decoded;
-    }
-
     public static function sender_action(): void {
         if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
         check_admin_referer('hccs_sender_action');
         $action = sanitize_key(wp_unslash($_POST['sender_action'] ?? ''));
         $value = sanitize_text_field(wp_unslash($_POST['sender_value'] ?? ''));
-        $result = null;
-        $label = '';
-        $domain_pattern = '/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i';
-        if ($action === 'add_domain' && preg_match($domain_pattern, $value)) {
-            $label = __('Register sender domain', 'helpcenter-communication-suite');
-            $result = self::sender_api_request('POST', '/v1/admin/senders/domain', array('domain' => strtolower($value)));
-        } elseif ($action === 'check_domain' && preg_match($domain_pattern, $value)) {
-            $label = __('Check sender domain', 'helpcenter-communication-suite');
-            $result = self::sender_api_request('GET', '/v1/admin/senders/domain', array('domain' => strtolower($value)));
-        } elseif ($action === 'add_email' && is_email($value)) {
-            $label = __('Request single sender verification', 'helpcenter-communication-suite');
-            $result = self::sender_api_request('POST', '/v1/admin/senders/email', array('email_address' => strtolower($value)));
-        } elseif ($action === 'check_email' && is_email($value)) {
-            $label = __('Check single sender verification', 'helpcenter-communication-suite');
-            $result = self::sender_api_request('GET', '/v1/admin/senders/email', array('email_address' => strtolower($value)));
-        } else {
-            $result = new WP_Error('hccs_invalid_sender_action', __('Enter a valid domain or email address for the selected action.', 'helpcenter-communication-suite'));
-        }
-        $flash = array('label' => $label, 'success' => !is_wp_error($result), 'data' => is_wp_error($result) ? $result->get_error_message() : $result);
+        if ($action === 'add_domain') { $result = HCCS_Sender_Verification::add_domain($value); $label = __('Register sender domain', 'helpcenter-communication-suite'); }
+        elseif ($action === 'check_domain') { $result = HCCS_Sender_Verification::refresh_domain($value); $label = __('Check sender domain', 'helpcenter-communication-suite'); }
+        elseif ($action === 'add_email') { $result = HCCS_Sender_Verification::request_email($value); $label = __('Request single sender verification', 'helpcenter-communication-suite'); }
+        elseif ($action === 'check_email') { $result = HCCS_Sender_Verification::refresh_email($value); $label = __('Check single sender verification', 'helpcenter-communication-suite'); }
+        else { $result = new WP_Error('hccs_invalid_sender_action', __('Select a valid sender verification action.', 'helpcenter-communication-suite')); $label = __('Sender verification', 'helpcenter-communication-suite'); }
+        $flash = array('label'=>$label,'success'=>!is_wp_error($result),'data'=>is_wp_error($result)?$result->get_error_message():$result);
         set_transient('hccs_sender_result_' . get_current_user_id(), $flash, 180);
-        wp_safe_redirect(admin_url('admin.php?page=hccs-senders&hccs_result=1'));
-        exit;
+        wp_safe_redirect(admin_url('admin.php?page=hccs-senders&hccs_result=1')); exit;
     }
 
     public static function sender_verification(): void {
         if (!current_user_can('manage_options')) { wp_die(esc_html__('Access denied.', 'helpcenter-communication-suite')); }
-        self::header(__('Sender Verification', 'helpcenter-communication-suite'), __('Verify the company email domains or individual sender addresses in SMTP2GO before enabling outbound replies.', 'helpcenter-communication-suite'));
-        $settings = get_option('hccs_settings', array());
-        $configured = !empty($settings['service_api_url']) && defined('HCCS_SERVICE_API_TOKEN') && HCCS_SERVICE_API_TOKEN;
-        if (!$configured) {
-            echo '<div class="notice notice-warning inline"><p>' . esc_html__('Configure the Cloudflare service URL under Integration and define HCCS_SERVICE_API_TOKEN in wp-config.php. The token is read only at runtime and is not stored in the database.', 'helpcenter-communication-suite') . '</p></div>';
-        }
+        self::header(__('Sender Verification', 'helpcenter-communication-suite'), __('Verify company email domains or individual sender addresses in SMTP2GO before enabling outbound replies.', 'helpcenter-communication-suite'));
+        if (!defined('HCCS_SMTP2GO_API_KEY') || !HCCS_SMTP2GO_API_KEY) echo '<div class="notice notice-warning inline"><p>' . esc_html__('Define HCCS_SMTP2GO_API_KEY in wp-config.php. The key is read only at runtime and is never stored in WordPress options.', 'helpcenter-communication-suite') . '</p></div>';
         if (!empty($_GET['hccs_result'])) {
-            $flash = get_transient('hccs_sender_result_' . get_current_user_id());
-            delete_transient('hccs_sender_result_' . get_current_user_id());
-            if (is_array($flash)) {
-                echo '<div class="notice ' . (!empty($flash['success']) ? 'notice-success' : 'notice-error') . ' inline"><p><strong>' . esc_html($flash['label']) . ':</strong></p><pre style="white-space:pre-wrap;max-width:100%;overflow:auto">' . esc_html(is_string($flash['data']) ? $flash['data'] : wp_json_encode($flash['data'], JSON_PRETTY_PRINT)) . '</pre></div>';
-            }
+            $flash=get_transient('hccs_sender_result_' . get_current_user_id()); delete_transient('hccs_sender_result_' . get_current_user_id());
+            if (is_array($flash)) echo '<div class="notice ' . (!empty($flash['success'])?'notice-success':'notice-error') . ' inline"><p><strong>' . esc_html($flash['label']) . ':</strong></p><pre style="white-space:pre-wrap;max-width:100%;overflow:auto">' . esc_html(is_string($flash['data'])?$flash['data']:wp_json_encode($flash['data'],JSON_PRETTY_PRINT)) . '</pre></div>';
         }
-        echo '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;max-width:1100px">';
-        echo '<div class="card" style="padding:18px"><h2>' . esc_html__('Verify a sender domain', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('Recommended. Domain verification can authorize all company inboxes at that domain and supports SPF/DKIM alignment.', 'helpcenter-communication-suite') . '</p>';
-        self::sender_form('add_domain', __('Register domain with SMTP2GO', 'helpcenter-communication-suite'), 'example.com', __('Domain', 'helpcenter-communication-suite'));
-        self::sender_form('check_domain', __('Refresh domain status', 'helpcenter-communication-suite'), 'example.com', __('Domain', 'helpcenter-communication-suite'));
-        echo '</div><div class="card" style="padding:18px"><h2>' . esc_html__('Verify one sender address', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('Fallback when domain DNS cannot be changed. SMTP2GO sends a verification email to this mailbox; its owner must complete the confirmation.', 'helpcenter-communication-suite') . '</p>';
-        self::sender_form('add_email', __('Send verification email', 'helpcenter-communication-suite'), 'support@example.com', __('Email address', 'helpcenter-communication-suite'));
-        self::sender_form('check_email', __('Refresh address status', 'helpcenter-communication-suite'), 'support@example.com', __('Email address', 'helpcenter-communication-suite'));
-        echo '</div></div>';
-        echo '<div class="notice notice-info inline" style="margin-top:18px"><p>' . esc_html__('No DNS or MX records are changed here. Review the DNS records returned by SMTP2GO and add them manually with your DNS provider. Sending stays disabled until the provider reports an explicit verified status.', 'helpcenter-communication-suite') . '</p></div></div>';
+        $records=HCCS_Sender_Verification::all();
+        echo '<h2>' . esc_html__('Registered sender identities','helpcenter-communication-suite') . '</h2><table class="widefat striped" style="max-width:1100px"><thead><tr><th>Type</th><th>Identity</th><th>Status</th><th>Last checked</th></tr></thead><tbody>';
+        if (!$records) echo '<tr><td colspan="4">' . esc_html__('No sender identities registered yet.','helpcenter-communication-suite') . '</td></tr>';
+        foreach ($records as $record) echo '<tr><td>' . esc_html($record['sender_type']) . '</td><td><strong>' . esc_html($record['sender_value']) . '</strong></td><td>' . esc_html($record['provider_status']) . '</td><td>' . esc_html($record['last_checked_at'] ?: '—') . '</td></tr>';
+        echo '</tbody></table><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;max-width:1100px;margin-top:18px">';
+        echo '<div class="card" style="padding:18px"><h2>' . esc_html__('Verify a sender domain','helpcenter-communication-suite') . '</h2><p>' . esc_html__('Register the domain, then add the DNS records returned by SMTP2GO manually.','helpcenter-communication-suite') . '</p>';
+        self::sender_form('add_domain',__('Register domain with SMTP2GO','helpcenter-communication-suite'),'example.com',__('Domain','helpcenter-communication-suite'));
+        self::sender_form('check_domain',__('Refresh domain status','helpcenter-communication-suite'),'example.com',__('Domain','helpcenter-communication-suite'));
+        echo '</div><div class="card" style="padding:18px"><h2>' . esc_html__('Verify one sender address','helpcenter-communication-suite') . '</h2><p>' . esc_html__('SMTP2GO sends a verification email; the mailbox owner must complete confirmation.','helpcenter-communication-suite') . '</p>';
+        self::sender_form('add_email',__('Send verification email','helpcenter-communication-suite'),'support@example.com',__('Email address','helpcenter-communication-suite'));
+        self::sender_form('check_email',__('Refresh address status','helpcenter-communication-suite'),'support@example.com',__('Email address','helpcenter-communication-suite'));
+        echo '</div></div><div class="notice notice-info inline"><p>' . esc_html__('This page does not change DNS or MX records. Provider credentials and verification state are managed by WordPress; DNS changes must be made manually.','helpcenter-communication-suite') . '</p></div></div>';
     }
 
     private static function sender_form(string $action, string $button, string $placeholder, string $label): void {
