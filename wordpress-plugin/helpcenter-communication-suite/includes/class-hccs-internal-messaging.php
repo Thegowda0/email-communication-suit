@@ -142,6 +142,76 @@ final class HCCS_Internal_Messaging {
         return $conversation_id;
     }
 
+
+    public static function group_participants(int $conversation_id, int $requester_id): array {
+        if (!self::is_participant($conversation_id, $requester_id)) return array();
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        return $wpdb->get_results($wpdb->prepare(
+            "SELECT part.user_id,part.role,u.display_name,u.user_email
+             FROM {$p}internal_participants part
+             INNER JOIN {$p}internal_conversations conv ON conv.conversation_id=part.conversation_id
+             LEFT JOIN {$wpdb->users} u ON u.ID=part.user_id
+             WHERE part.conversation_id=%d AND part.status='active' AND conv.conversation_type='group'
+             ORDER BY CASE WHEN part.role='owner' THEN 0 ELSE 1 END,u.display_name ASC",
+            $conversation_id
+        ), ARRAY_A) ?: array();
+    }
+
+    public static function add_group_participant(int $conversation_id, int $user_id): bool|WP_Error {
+        if (!HCCS_Authorization::can_manage_suite()) return new WP_Error('hccs_internal_forbidden', __('Only a supervisor can manage group membership.', 'helpcenter-communication-suite'), array('status'=>403));
+        if (!self::eligible_agent($user_id)) return new WP_Error('hccs_internal_agent', __('Choose an existing HelpCenter agent or supervisor.', 'helpcenter-communication-suite'));
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $wpdb->query('START TRANSACTION');
+        $conversation = $wpdb->get_row($wpdb->prepare(
+            "SELECT conversation_id FROM {$p}internal_conversations WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",
+            $conversation_id
+        ));
+        if (!$conversation) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_missing', __('Group not found.', 'helpcenter-communication-suite')); }
+        $existing = $wpdb->get_row($wpdb->prepare(
+            "SELECT participant_id,status FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d FOR UPDATE",
+            $conversation_id, $user_id
+        ), ARRAY_A);
+        if ($existing && $existing['status'] === 'active') { $wpdb->query('COMMIT'); return true; }
+        if ($existing) {
+            $ok = $wpdb->update($p . 'internal_participants', array('status'=>'active','role'=>'member','last_read_message_id'=>0,'joined_at'=>current_time('mysql', true)), array('participant_id'=>(int)$existing['participant_id']), array('%s','%s','%d','%s'), array('%d'));
+        } else {
+            $ok = $wpdb->insert($p . 'internal_participants', array('conversation_id'=>$conversation_id,'user_id'=>$user_id,'role'=>'member','status'=>'active','last_read_message_id'=>0,'joined_at'=>current_time('mysql', true)), array('%d','%d','%s','%s','%d','%s'));
+        }
+        if ($ok === false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_save', __('Could not add this participant.', 'helpcenter-communication-suite')); }
+        $wpdb->query('COMMIT');
+        do_action('hccs_internal_participant_added', $conversation_id, $user_id);
+        return true;
+    }
+
+    public static function remove_group_participant(int $conversation_id, int $user_id): bool|WP_Error {
+        if (!HCCS_Authorization::can_manage_suite()) return new WP_Error('hccs_internal_forbidden', __('Only a supervisor can manage group membership.', 'helpcenter-communication-suite'), array('status'=>403));
+        global $wpdb;
+        $p = $wpdb->prefix . 'hccs_';
+        $wpdb->query('START TRANSACTION');
+        $conversation = $wpdb->get_row($wpdb->prepare(
+            "SELECT conversation_id FROM {$p}internal_conversations WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",
+            $conversation_id
+        ));
+        if (!$conversation) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_missing', __('Group not found.', 'helpcenter-communication-suite')); }
+        $active_count = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$p}internal_participants WHERE conversation_id=%d AND status='active'",
+            $conversation_id
+        ));
+        $target = $wpdb->get_var($wpdb->prepare(
+            "SELECT participant_id FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d AND status='active' FOR UPDATE",
+            $conversation_id, $user_id
+        ));
+        if (!$target) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_missing', __('That participant is not active in this group.', 'helpcenter-communication-suite')); }
+        if ($active_count <= 2) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_min_members', __('A group must retain at least two active participants.', 'helpcenter-communication-suite')); }
+        $ok = $wpdb->update($p . 'internal_participants', array('status'=>'removed'), array('participant_id'=>(int)$target), array('%s'), array('%d'));
+        if ($ok === false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_save', __('Could not remove this participant.', 'helpcenter-communication-suite')); }
+        $wpdb->query('COMMIT');
+        do_action('hccs_internal_participant_removed', $conversation_id, $user_id);
+        return true;
+    }
+
     public static function eligible_agents(): array {
         $users = get_users(array('fields'=>'all','number'=>500,'orderby'=>'display_name','order'=>'ASC'));
         return array_values(array_filter($users, static function($user) { return HCCS_Authorization::can_access_agent_workspace($user); }));
