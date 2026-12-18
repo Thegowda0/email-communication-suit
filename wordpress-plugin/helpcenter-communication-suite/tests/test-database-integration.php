@@ -1,0 +1,121 @@
+<?php
+/**
+ * Database-backed integration tests for core Communication Suite persistence.
+ */
+class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
+    public static function wpSetUpBeforeClass(WP_UnitTest_Factory $factory): void {
+        HCCS_Installer::activate();
+    }
+
+    public function set_up(): void {
+        parent::set_up();
+        HCCS_Installer::maybe_upgrade();
+    }
+
+    public function test_installer_creates_core_tables(): void {
+        global $wpdb;
+        foreach (array('inboxes','threads','messages','inbound_events','audit','routes') as $suffix) {
+            $table = $wpdb->prefix . 'hccs_' . $suffix;
+            $found = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table)));
+            $this->assertSame($table, $found, 'Expected table ' . $table . ' to exist');
+        }
+        $this->assertSame(HCCS_Installer::DB_VERSION, get_option('hccs_db_version'));
+    }
+
+    public function test_inbound_hmac_accepts_exact_signed_body_and_rejects_tampering(): void {
+        $timestamp = (string) time();
+        $body = wp_json_encode(array('raw_mime' => base64_encode("From: sender@example.net\r\nTo: inbox@example.com\r\nSubject: test\r\n\r\nhello")));
+        $request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+        $request->set_body($body);
+        $request->set_header('x-hccs-timestamp', $timestamp);
+        $request->set_header('x-hccs-signature', 'sha256=' . hash_hmac('sha256', $timestamp . '.' . $body, HCCS_INBOUND_WEBHOOK_SECRET));
+        $this->assertTrue(HCCS_Inbound::authenticate($request));
+
+        $tampered = new WP_REST_Request('POST', '/hccs/v1/inbound');
+        $tampered->set_body($body . ' ');
+        $tampered->set_header('x-hccs-timestamp', $timestamp);
+        $tampered->set_header('x-hccs-signature', 'sha256=' . hash_hmac('sha256', $timestamp . '.' . $body, HCCS_INBOUND_WEBHOOK_SECRET));
+        $this->assertFalse(HCCS_Inbound::authenticate($tampered));
+    }
+
+    public function test_invalid_inbound_payload_is_rejected_and_logged(): void {
+        global $wpdb;
+        $before = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}hccs_inbound_events");
+        $request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+        $request->set_body(wp_json_encode(array('not_raw_mime' => 'invalid')));
+        $response = HCCS_Inbound::receive($request);
+
+        $this->assertWPError($response);
+        $this->assertSame('hccs_inbound_payload', $response->get_error_code());
+        $row = $wpdb->get_row(
+            "SELECT stage, outcome, reason_code FROM {$wpdb->prefix}hccs_inbound_events ORDER BY inbound_event_id DESC LIMIT 1",
+            ARRAY_A
+        );
+        $this->assertNotEmpty($row);
+        $this->assertSame('request', $row['stage']);
+        $this->assertSame('rejected', $row['outcome']);
+        $this->assertSame('invalid_payload', $row['reason_code']);
+        $this->assertSame($before + 1, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}hccs_inbound_events"));
+    }
+
+    public function test_inbound_event_expiry_preview_counts_database_rows(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_inbound_events';
+        $wpdb->insert($table, array(
+            'request_id' => wp_generate_uuid4(),
+            'stage' => 'test',
+            'outcome' => 'rejected',
+            'reason_code' => 'integration_fixture',
+            'detail_message' => 'test fixture',
+            'created_at' => gmdate('Y-m-d H:i:s', time() - (40 * DAY_IN_SECONDS)),
+        ));
+        $wpdb->insert($table, array(
+            'request_id' => wp_generate_uuid4(),
+            'stage' => 'test',
+            'outcome' => 'accepted',
+            'reason_code' => 'integration_recent',
+            'detail_message' => 'recent fixture',
+            'created_at' => current_time('mysql', true),
+        ));
+
+        $reflection = new ReflectionClass('HCCS_Retention_Admin');
+        $method = $reflection->getMethod('count_expired');
+        $method->setAccessible(true);
+        $count = $method->invoke(null, $table, 'reason_code=%s', array('integration_fixture'), gmdate('Y-m-d H:i:s', time() - (30 * DAY_IN_SECONDS)));
+        $this->assertSame(1, $count);
+    }
+
+    public function test_assignment_returns_no_route_for_unrouted_thread(): void {
+        global $wpdb;
+        $now = current_time('mysql', true);
+        $wpdb->insert($wpdb->prefix . 'hccs_inboxes', array(
+            'email_address' => 'route-test@example.net',
+            'display_name' => 'Route test',
+            'receiving_enabled' => 1,
+            'sending_enabled' => 1,
+            'reply_policy' => 'allowed',
+            'routing_mode' => 'manual',
+            'status' => 'active',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $inbox_id = (int) $wpdb->insert_id;
+        $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+            'customer_email' => 'customer@example.net',
+            'customer_name' => 'Customer',
+            'subject' => 'Assignment integration test',
+            'inbox_id' => $inbox_id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'last_message_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $thread_id = (int) $wpdb->insert_id;
+
+        $result = HCCS_Teams::assign_thread($thread_id);
+        $this->assertIsArray($result);
+        $this->assertFalse($result['assigned']);
+        $this->assertSame('no_route', $result['reason']);
+    }
+}
