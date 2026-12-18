@@ -209,13 +209,41 @@ final class HCCS_Teams {
         return true;
     }
 
+    /**
+     * Update online activity without changing the agent's chosen availability.
+     * Heartbeats are intentionally separate from the email assignment status.
+     */
+    public static function touch_agent_presence(int $user_id): bool {
+        global $wpdb;
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::is_agent($user)) return false;
+        $table = $wpdb->prefix . 'hccs_agent_presence';
+        $now = current_time('mysql', true);
+        $updated = $wpdb->update($table, array('last_seen_at'=>$now), array('user_id'=>$user_id), array('%s'), array('%d'));
+        if ($updated === false) return false;
+        if ($updated === 0) {
+            $inserted = $wpdb->insert($table, array(
+                'user_id'=>$user_id,
+                'availability_status'=>'unavailable',
+                'max_open_threads'=>10,
+                'last_seen_at'=>$now,
+                'updated_at'=>$now,
+            ), array('%d','%s','%d','%s','%s'));
+            if (!$inserted) {
+                // Another request may have inserted the row concurrently.
+                $wpdb->update($table, array('last_seen_at'=>$now), array('user_id'=>$user_id), array('%s'), array('%d'));
+            }
+        }
+        return true;
+    }
+
     public static function get_agent_presence(int $user_id): array {
         global $wpdb;
         $row = $wpdb->get_row($wpdb->prepare(
-            "SELECT availability_status, max_open_threads FROM {$wpdb->prefix}hccs_agent_presence WHERE user_id=%d",
+            "SELECT availability_status, max_open_threads, last_seen_at FROM {$wpdb->prefix}hccs_agent_presence WHERE user_id=%d",
             $user_id
         ), ARRAY_A);
-        return $row ?: array('availability_status' => 'unavailable', 'max_open_threads' => 10);
+        return $row ?: array('availability_status' => 'unavailable', 'max_open_threads' => 10, 'last_seen_at' => null);
     }
 
     public static function agent_presence(): array {
@@ -237,6 +265,8 @@ final class HCCS_Teams {
                 'user_email' => $agent->user_email,
                 'availability_status' => $presence['availability_status'],
                 'max_open_threads' => (int) $presence['max_open_threads'],
+                'last_seen_at' => $presence['last_seen_at'] ?? null,
+                'online' => !empty($presence['last_seen_at']) && strtotime($presence['last_seen_at'] . ' UTC') >= time() - 90,
             );
         }
         return $result;
