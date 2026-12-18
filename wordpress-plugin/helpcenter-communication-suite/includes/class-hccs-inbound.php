@@ -67,7 +67,7 @@ final class HCCS_Inbound {
         $recipient_candidates = array_values(array_unique($recipient_candidates));
         $inbox = self::find_receiving_inbox($recipient_candidates);
         if (!$inbox) {
-            self::log_event('inbox_match', 'rejected', 'recipient_not_configured', 'No active receiving inbox matched the parsed recipients.', '', $from ?? '', implode(',', array_slice($recipient_candidates, 0, 3)));
+            self::log_event('inbox_match', 'rejected', 'recipient_not_configured', 'No active receiving inbox matched the parsed recipients.', '', $from ?? '', ($recipient_candidates[0] ?? ''));
             return new WP_Error('hccs_inbound_recipient', __('No active receiving inbox matches this email recipient.', 'helpcenter-communication-suite'), array('status' => 422));
         }
         if (!$from || !is_email($from) || strcasecmp($from, $inbox['email_address']) === 0) {
@@ -178,7 +178,10 @@ final class HCCS_Inbound {
             self::delete_stored_files($stored_files);
             if ($message_id !== '') {
                 $duplicate = $wpdb->get_var($wpdb->prepare("SELECT message_id FROM {$messages} WHERE provider_message_id=%s", $message_id));
-                if ($duplicate) return new WP_REST_Response(array('accepted' => true, 'duplicate' => true, 'message_id' => (int) $duplicate), 200);
+                if ($duplicate) {
+                    self::log_event('deduplication', 'duplicate', 'concurrent_duplicate_detected', 'A concurrent inbound request stored this provider Message-ID first.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], 0, (int) $duplicate);
+                    return new WP_REST_Response(array('accepted' => true, 'duplicate' => true, 'message_id' => (int) $duplicate), 200);
+                }
             }
             self::log_event('message_persistence', 'failed', 'message_insert_failed', 'Could not persist the inbound message row.', $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id);
             return new WP_Error('hccs_inbound_message', __('Could not save the incoming email message.', 'helpcenter-communication-suite'), array('status' => 500));
