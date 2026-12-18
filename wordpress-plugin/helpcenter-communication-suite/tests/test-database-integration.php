@@ -654,6 +654,63 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
     }
 
+    public function test_inbound_routed_thread_is_assigned_to_available_team_agent(): void {
+        global $wpdb;
+        add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access' => true));
+        $agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $team_id = HCCS_Teams::create(array('team_name' => 'Auto Assign ' . wp_generate_password(6, false, false)));
+        $this->assertNotWPError($team_id);
+        $member_saved = HCCS_Teams::save_member((int) $team_id, $agent_id, false, true, 5);
+        $this->assertTrue($member_saved);
+        $presence_saved = HCCS_Teams::set_agent_presence($agent_id, 'available', 5);
+        $this->assertTrue($presence_saved);
+
+        $address = 'auto-assign-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'team',
+            'team_id' => (int) $team_id,
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $now = current_time('mysql', true);
+        $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+            'customer_email' => 'new-customer@example.net',
+            'customer_name' => 'New Customer',
+            'subject' => 'First email',
+            'inbox_id' => $inbox_id,
+            'assigned_user_id' => null,
+            'status' => 'open',
+            'priority' => 'normal',
+            'last_message_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $thread_id = (int) $wpdb->insert_id;
+        try {
+            $assignment = HCCS_Teams::assign_thread($thread_id);
+            $this->assertIsArray($assignment);
+            $this->assertTrue($assignment['assigned']);
+            $this->assertSame($agent_id, (int) $assignment['user_id']);
+            $saved = $wpdb->get_row($wpdb->prepare(
+                "SELECT assigned_user_id, assigned_team_id FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_id
+            ), ARRAY_A);
+            $this->assertSame($agent_id, (int) $saved['assigned_user_id']);
+            $this->assertSame((int) $team_id, (int) $saved['assigned_team_id']);
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_team_members', array('team_id' => $team_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $agent_id), array('%d'));
+            wp_delete_user($agent_id);
+        }
+    }
+
     public function test_wordpress_agent_thread_rest_routes_use_session_identity_and_assignment_scope(): void {
         global $wpdb;
         $admin_id = self::factory()->user->create(array('role' => 'administrator'));
