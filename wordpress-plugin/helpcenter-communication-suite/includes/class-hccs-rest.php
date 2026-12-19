@@ -30,6 +30,12 @@ final class HCCS_REST {
                 'thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
             ),
         ));
+        register_rest_route('hccs/v1', '/agent/threads/(?P<thread_id>\\d+)/close', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'agent_close_thread'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'args' => array('thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1)),
+        ));
         register_rest_route('hccs/v1', '/agent/internal-updates', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'internal_updates'),
@@ -105,6 +111,12 @@ final class HCCS_REST {
                 'thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
                 'assigned_user_id' => array('type' => 'integer', 'required' => true, 'minimum' => 0),
             ),
+        ));
+        register_rest_route('hccs/v1', '/admin/threads/(?P<thread_id>\\d+)/reopen', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'admin_reopen_thread'),
+            'permission_callback' => array(__CLASS__, 'admin_permission'),
+            'args' => array('thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1)),
         ));
         register_rest_route('hccs/v1', '/admin/pools', array(
             array('methods'=>WP_REST_Server::READABLE,'callback'=>array(__CLASS__,'admin_pools'),'permission_callback'=>array(__CLASS__,'admin_permission')),
@@ -230,6 +242,13 @@ final class HCCS_REST {
         return new WP_REST_Response($result, 202);
     }
 
+    public static function agent_close_thread(WP_REST_Request $request) {
+        $thread_id = absint($request->get_param('thread_id'));
+        $result = HCCS_Threads::close_for_agent($thread_id, get_current_user_id());
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result, 200);
+    }
+
     public static function agent_thread(WP_REST_Request $request) {
         $thread_id = absint($request->get_param('thread_id'));
         if ($thread_id < 1) {
@@ -325,6 +344,13 @@ final class HCCS_REST {
             return new WP_Error('hccs_assignment_invalid', __('Select a valid conversation and agent.', 'helpcenter-communication-suite'), array('status' => 400));
         }
         $result = HCCS_Threads::assign_to_agent($thread_id, $assigned_user_id);
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result, 200);
+    }
+
+    public static function admin_reopen_thread(WP_REST_Request $request) {
+        $thread_id = absint($request->get_param('thread_id'));
+        $result = HCCS_Threads::reopen_for_admin($thread_id);
         if (is_wp_error($result)) return $result;
         return new WP_REST_Response($result, 200);
     }
