@@ -2399,6 +2399,15 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 $thread_ids[0]
             ));
             $this->assertNull($saved_unassigned);
+            $assignment_locked = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT assignment_locked FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_ids[0]
+            ));
+            $this->assertSame(1, $assignment_locked);
+            $automatic_retry = HCCS_Teams::assign_thread($thread_ids[0]);
+            $this->assertIsArray($automatic_retry);
+            $this->assertFalse($automatic_retry['assigned']);
+            $this->assertSame('manual_override', $automatic_retry['reason']);
             $after_unassign = HCCS_Threads::for_admin('unassigned');
             $after_unassign_ids = array_map('intval', array_column($after_unassign, 'thread_id'));
             $this->assertContains($thread_ids[0], $after_unassign_ids);
