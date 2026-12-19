@@ -38,6 +38,14 @@ final class HCCS_Authorization {
         return self::is_supervisor($user);
     }
 
+    /**
+     * Internal staff conversations are available to agents and supervisors,
+     * without granting supervisors access to the customer-email agent desk.
+     */
+    public static function can_access_internal_messaging($user = null): bool {
+        return self::is_agent($user) || self::can_manage_suite($user);
+    }
+
     public static function can_reply_to_conversation(int $thread_id, int $user_id): bool {
         $user = get_user_by('id', $user_id);
         if (!$user || !self::can_access_agent_workspace($user)) return false;
