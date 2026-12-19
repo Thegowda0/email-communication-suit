@@ -20,6 +20,12 @@ When WP Mail SMTP, FluentSMTP, Post SMTP, Easy WP SMTP, SMTP Mailer, SendGrid, M
 
 Do not keep multiple competing SMTP plugins active. Automatic mode will refuse to choose between multiple detected mailers until the administrator resolves the conflict.
 
+## Installed versus active SMTP plugins
+
+The Control Centre inventories both installed and active known mailer plugins. An installed but inactive plugin is shown as **installed but inactive**; Automatic mode does not call it because it is not currently intercepting WordPress mail. Activate and configure one provider from WordPress Plugins, then return to the Control Centre and send a test. The Suite never activates a third-party plugin, changes its credentials, or assumes that an inactive plugin can deliver mail.
+
+When more than one supported mailer is active, Automatic fails closed and asks the administrator to leave one primary transport active. This avoids ambiguous `wp_mail()` interception.
+
 ## Direct SMTP2GO API scenario
 
 If no mailer plugin is active, enter an SMTP2GO API key under **Control Centre → Integrations** and save. The key is encrypted at rest; its plaintext is never returned to the browser. Use **Test SMTP2GO connection** to verify account API access without sending email.

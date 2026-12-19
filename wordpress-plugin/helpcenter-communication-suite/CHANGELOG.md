@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 — Unreleased
+
+- Make SMTP2GO webhook setup repeat-safe by reusing the saved provider webhook ID and updating the existing endpoint; read provider state before creating a new webhook and verify the ID after registration.
+- Make Cloudflare Email Routing setup safe to rerun: read the zone's Email Routing status, skip repeated DNS onboarding when the zone is already enabled/ready, and avoid duplicate per-inbox Worker rules.
+- Add a strict Cloudflare MX preflight. Existing non-Cloudflare MX records block onboarding before Worker deployment; DNS-read failures also fail closed. The plugin never deletes or overwrites an existing mail provider's MX records.
+- Prevent unauthenticated inbound and SMTP2GO callback requests from generating webhook secrets as a side effect.
+- Inventory installed and active SMTP/mailer plugins separately in the isolated Control Centre. Inactive plugins are clearly identified; Automatic mode only uses an active mailer.
+- Add regression tests for webhook update/idempotency, external MX blocking, Cloudflare DNS permission failures, repeat setup on an enabled zone, and installed-versus-active SMTP plugin detection.
+
 ## 0.2.0 — 2026-12-19
 
 - Replace the placeholder integration URL setting with a dedicated, isolated Control Centre setup centre for outbound mail, inbound Cloudflare email, sender verification and attachment scanning.

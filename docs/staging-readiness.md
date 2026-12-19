@@ -14,13 +14,13 @@ The command is read-only. It does not contact SMTP2GO or Cloudflare, reveal secr
 3. Send a WordPress mailer test to an operator-controlled mailbox, or test SMTP2GO API authentication, then confirm the message/test results at the actual provider and destination mailbox.
 4. When direct SMTP2GO API is selected, use **Sender verification** to register and verify every sending domain/address. A message must not be sent from an identity SMTP2GO has not authorised.
 5. For SMTP2GO delivery status, register the Suite's authenticated webhook from Integrations.
-6. Under **Cloudflare inbound email**, provide a scoped token, account ID and receiving domain. Verify the account/zone, review the current MX records, then explicitly approve the Email Routing/DNS change before creating the Worker and recipient rules.
+6. Under **Cloudflare inbound email**, provide a scoped token, account ID and receiving domain. Verify the account/zone and review the current MX records. If any non-Cloudflare MX records remain, onboarding is blocked before a Worker is uploaded or DNS is changed; migrate the existing provider first or use a dedicated receiving subdomain. Once MX preflight is clear, explicitly approve Email Routing/DNS activation. Re-running setup on a ready Cloudflare zone skips the DNS enable step and only reconciles missing inbox routes.
 7. Under **Attachment malware scanning**, enable/configure the local ClamAV socket or register a trusted scanner filter. Run the ClamAV self-test after the daemon is installed and accessible. Attachments stay blocked until a scanner returns clean.
 
 ## Hard prerequisites
 
 - Required WordPress tables exist: inboxes, threads, messages, outbox, sender verifications and delivery events.
-- A usable outbound transport is selected. In Automatic mode this means one supported active mailer plugin or a saved SMTP2GO API key.
+- A usable outbound transport is selected. In Automatic mode this means one supported active mailer plugin or a saved SMTP2GO API key. Installed but inactive SMTP plugins are not used until activated.
 - An inbound HMAC secret exists after the Cloudflare Worker setup is completed.
 - The outbound processing and delivery-event reconciliation events are scheduled.
 - At least one active inbox is enabled to receive.
