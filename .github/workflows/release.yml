@@ -1,4 +1,5 @@
 name: Publish WordPress plugin release
+# The tagged commit is built and published only for the explicitly marked release commit.
 
 on:
   push:
