@@ -6,6 +6,125 @@ if (!defined('ABSPATH')) { exit; }
  * Provider transport is deliberately outside this class.
  */
 final class HCCS_Threads {
+    /**
+     * Administrative queue for customer email conversations.
+     * Supervisors can review unassigned, active, closed, or all threads;
+     * regular agent access remains restricted to for_agent().
+     */
+    public static function for_admin(string $view = 'unassigned'): array {
+        global $wpdb;
+        $threads = $wpdb->prefix . 'hccs_threads';
+        $inboxes = $wpdb->prefix . 'hccs_inboxes';
+        $users = $wpdb->users;
+
+        $view = in_array($view, array('unassigned', 'open', 'closed', 'all'), true) ? $view : 'unassigned';
+        if ($view === 'unassigned') {
+            $where = "t.assigned_user_id IS NULL AND t.status NOT IN ('closed','archived')";
+        } elseif ($view === 'open') {
+            $where = "t.status NOT IN ('closed','archived')";
+        } elseif ($view === 'closed') {
+            $where = "t.status='closed'";
+        } else {
+            $where = '1=1';
+        }
+
+        $sql = "SELECT t.*, i.email_address AS inbox_email,
+                       u.display_name AS assigned_agent_name,
+                       u.user_email AS assigned_agent_email
+                FROM {$threads} t
+                INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+                LEFT JOIN {$users} u ON u.ID=t.assigned_user_id
+                WHERE {$where}
+                ORDER BY t.last_message_at DESC, t.thread_id DESC
+                LIMIT 200";
+        return $wpdb->get_results($sql, ARRAY_A) ?: array();
+    }
+
+    /**
+     * Supervisor-controlled assignment and reassignment.
+     * The thread row is locked so a concurrent change cannot silently
+     * overwrite a newer assignment. Passing 0 returns the thread to queue.
+     */
+    public static function assign_to_agent(int $thread_id, int $assigned_user_id) {
+        global $wpdb;
+        if (!HCCS_Authorization::can_manage_suite()) {
+            return new WP_Error('hccs_assignment_forbidden', __('Only Communication Suite supervisors can change conversation assignments.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if ($thread_id < 1 || $assigned_user_id < 0) {
+            return new WP_Error('hccs_assignment_invalid', __('Select a valid conversation and agent.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+
+        if ($assigned_user_id > 0) {
+            $agent = get_user_by('id', $assigned_user_id);
+            if (!$agent || !HCCS_Authorization::can_access_agent_workspace($agent)) {
+                return new WP_Error('hccs_assignment_agent_invalid', __('Select an existing HelpCenter support agent.', 'helpcenter-communication-suite'), array('status' => 400));
+            }
+        }
+
+        $table = $wpdb->prefix . 'hccs_threads';
+        $now = current_time('mysql', true);
+        $wpdb->query('START TRANSACTION');
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT thread_id, assigned_user_id, assigned_team_id, status
+             FROM {$table} WHERE thread_id=%d FOR UPDATE",
+            $thread_id
+        ), ARRAY_A);
+
+        if (!$thread) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_missing', __('The email conversation could not be found.', 'helpcenter-communication-suite'), array('status' => 404));
+        }
+        if (in_array((string) $thread['status'], array('closed', 'archived'), true)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_not_assignable', __('Closed or archived conversations cannot be assigned. Reopen the conversation first.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+
+        $previous_user_id = (int) ($thread['assigned_user_id'] ?? 0);
+        if ($previous_user_id === $assigned_user_id) {
+            $wpdb->query('COMMIT');
+            return array(
+                'changed' => false,
+                'thread_id' => $thread_id,
+                'previous_user_id' => $previous_user_id,
+                'assigned_user_id' => $assigned_user_id,
+            );
+        }
+
+        $updated = $wpdb->update(
+            $table,
+            array(
+                'assigned_user_id' => $assigned_user_id > 0 ? $assigned_user_id : null,
+                'updated_at' => $now,
+            ),
+            array('thread_id' => $thread_id),
+            array('%d', '%s'),
+            array('%d')
+        );
+        if ($updated !== 1) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_assignment_save', __('The conversation assignment could not be saved. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+
+        $wpdb->query('COMMIT');
+        HCCS_Inboxes::audit(
+            $assigned_user_id > 0 ? 'thread.manually_assigned' : 'thread.unassigned',
+            'thread',
+            $thread_id,
+            array(
+                'previous_user_id' => $previous_user_id ?: null,
+                'assigned_user_id' => $assigned_user_id ?: null,
+                'actor_user_id' => get_current_user_id(),
+            )
+        );
+
+        return array(
+            'changed' => true,
+            'thread_id' => $thread_id,
+            'previous_user_id' => $previous_user_id,
+            'assigned_user_id' => $assigned_user_id,
+        );
+    }
+
     public static function for_agent(int $user_id, string $view = 'assigned'): array {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
