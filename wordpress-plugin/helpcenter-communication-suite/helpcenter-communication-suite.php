@@ -14,6 +14,7 @@ define('HCCS_FILE', __FILE__);
 define('HCCS_DIR', plugin_dir_path(__FILE__));
 
 require_once HCCS_DIR . 'includes/class-hccs-installer.php';
+require_once HCCS_DIR . 'includes/class-hccs-sessions.php';
 require_once HCCS_DIR . 'includes/class-hccs-authorization.php';
 require_once HCCS_DIR . 'includes/class-hccs-inboxes.php';
 require_once HCCS_DIR . 'includes/class-hccs-teams.php';
