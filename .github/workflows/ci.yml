@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  wordpress-plugin:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          tools: phpunit:9.6
+      - name: Lint plugin PHP files
+        run: find wordpress-plugin/helpcenter-communication-suite -name "*.php" -print0 | xargs -0 -n1 php -l
+      - name: Run retention policy smoke tests
+        run: php wordpress-plugin/helpcenter-communication-suite/tests/retention-policy-smoke.php
+      - name: Install WordPress test suite
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/wp-cli/scaffold-command/master/templates/install-wp-tests.sh -o /tmp/install-wp-tests.sh
+          bash /tmp/install-wp-tests.sh wordpress_test root root 127.0.0.1:3306 latest
+      - name: Install PHPUnit Polyfills for WordPress tests
+        run: |
+          mkdir -p /tmp/wp-test-deps
+          composer require --working-dir=/tmp/wp-test-deps --no-interaction --no-progress yoast/phpunit-polyfills
+      - name: Run WordPress database integration tests
+        env:
+          WP_TESTS_DIR: /tmp/wordpress-tests-lib
+          WP_TESTS_PHPUNIT_POLYFILLS_PATH: /tmp/wp-test-deps/vendor/yoast/phpunit-polyfills
+        run: phpunit -c wordpress-plugin/helpcenter-communication-suite/phpunit.xml.dist
+
+  cloudflare:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
+  build-wordpress-plugin-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build installable WordPress plugin ZIP
+        run: |
+          cd wordpress-plugin
+          zip -r ../helpcenter-communication-suite.zip helpcenter-communication-suite
+      - name: Upload installable plugin ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: helpcenter-communication-suite
+          path: helpcenter-communication-suite.zip
+          if-no-files-found: error
+          retention-days: 14
