@@ -159,9 +159,9 @@ final class HCCS_Integrations {
         return self::secret_value('smtp2go_api_key');
     }
 
-    public static function inbound_secret(): string {
+    public static function inbound_secret(bool $create = true): string {
         $secret = self::secret_value('inbound_hmac_secret');
-        if (strlen($secret) >= 32) return $secret;
+        if (strlen($secret) >= 32 || !$create) return $secret;
         $settings = self::raw_settings();
         try {
             $secret = bin2hex(random_bytes(32));
@@ -172,9 +172,9 @@ final class HCCS_Integrations {
         return $secret;
     }
 
-    public static function smtp2go_webhook_token(): string {
+    public static function smtp2go_webhook_token(bool $create = true): string {
         $token = self::secret_value('smtp2go_webhook_token');
-        if (strlen($token) >= 32) return $token;
+        if (strlen($token) >= 32 || !$create) return $token;
         $settings = self::raw_settings();
         try {
             $token = bin2hex(random_bytes(32));
@@ -251,7 +251,7 @@ final class HCCS_Integrations {
             'reason' => $reason,
             'plugins' => $plugins,
             'smtp2go_configured' => $api_key !== '',
-            'smtp2go_webhook_configured' => strlen(self::smtp2go_webhook_token()) >= 32,
+            'smtp2go_webhook_configured' => strlen(self::smtp2go_webhook_token(false)) >= 32,
         );
     }
 
