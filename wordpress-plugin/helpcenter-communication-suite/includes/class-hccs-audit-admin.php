@@ -6,7 +6,7 @@ if (!defined('ABSPATH')) { exit; }
  */
 final class HCCS_Audit_Admin {
     public static function init(): void {
-        add_action('admin_menu', array(__CLASS__, 'menu'));
+        // Operational management is exposed through the standalone /control/ portal only.
         add_action('admin_post_hccs_export_audit', array(__CLASS__, 'export_csv'));
         add_action('admin_post_hccs_verify_audit', array(__CLASS__, 'verify_chain_action'));
     }
