@@ -15,6 +15,7 @@ define('HCCS_DIR', plugin_dir_path(__FILE__));
 
 require_once HCCS_DIR . 'includes/class-hccs-installer.php';
 require_once HCCS_DIR . 'includes/class-hccs-sessions.php';
+require_once HCCS_DIR . 'includes/class-hccs-session-auth.php';
 require_once HCCS_DIR . 'includes/class-hccs-authorization.php';
 require_once HCCS_DIR . 'includes/class-hccs-inboxes.php';
 require_once HCCS_DIR . 'includes/class-hccs-teams.php';
@@ -53,6 +54,7 @@ add_filter('cron_schedules', static function (array $schedules): array {
 add_action('plugins_loaded', static function (): void {
     HCCS_Installer::maybe_upgrade();
     HCCS_Sessions::init();
+    HCCS_Session_Auth::init();
     HCCS_REST::init();
     HCCS_Admin::init();
     add_action('hccs_reconcile_delivery_events', static function (): void {
