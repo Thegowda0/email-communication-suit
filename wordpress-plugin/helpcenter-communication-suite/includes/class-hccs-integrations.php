@@ -256,7 +256,14 @@ final class HCCS_Integrations {
             }
             // The official SMTP2GO plugin can use different bootstrap paths
             // across versions; detect its slug rather than reading its secrets.
-            if (stripos($plugin_file, 'smtp2go/') === 0 || stripos($plugin_file, 'smtp2go-') === 0) {
+            $smtp2go_detected = false;
+            foreach ($detected as $registered) {
+                if (($registered['file'] ?? '') === $plugin_file) {
+                    $smtp2go_detected = true;
+                    break;
+                }
+            }
+            if (!$smtp2go_detected && (stripos($plugin_file, 'smtp2go/') === 0 || stripos($plugin_file, 'smtp2go-') === 0)) {
                 $detected['smtp2go/' . md5($plugin_file)] = array('name' => 'SMTP2GO for WordPress', 'file' => $plugin_file);
             }
         }
