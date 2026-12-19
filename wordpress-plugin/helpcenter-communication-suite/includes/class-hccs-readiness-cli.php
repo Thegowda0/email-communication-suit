@@ -27,12 +27,14 @@ final class HCCS_Readiness_CLI {
             $exists = self::table_exists($prefix . $suffix);
             self::add($checks, 'Table ' . $suffix, $exists ? 'pass' : 'fail', $exists ? 'Required table exists.' : 'Missing; run the plugin database upgrade.');
         }
-        $api = defined('HCCS_SMTP2GO_API_KEY') && is_string(HCCS_SMTP2GO_API_KEY) && trim(HCCS_SMTP2GO_API_KEY) !== '';
-        self::add($checks, 'SMTP2GO API credential', $api ? 'pass' : 'fail', $api ? 'Credential is present; value hidden and connectivity not tested.' : 'Define HCCS_SMTP2GO_API_KEY in wp-config.php.');
-        $inbound = defined('HCCS_INBOUND_WEBHOOK_SECRET') && is_string(HCCS_INBOUND_WEBHOOK_SECRET) && strlen(trim(HCCS_INBOUND_WEBHOOK_SECRET)) >= 32;
-        self::add($checks, 'Inbound HMAC secret', $inbound ? 'pass' : 'fail', $inbound ? 'Secret length is acceptable.' : 'Define HCCS_INBOUND_WEBHOOK_SECRET with at least 32 characters.');
-        $token = defined('HCCS_SMTP2GO_WEBHOOK_TOKEN') && is_string(HCCS_SMTP2GO_WEBHOOK_TOKEN) && strlen(trim(HCCS_SMTP2GO_WEBHOOK_TOKEN)) >= 32;
-        self::add($checks, 'SMTP2GO webhook token', $token ? 'pass' : 'fail', $token ? 'Token length is acceptable.' : 'Define HCCS_SMTP2GO_WEBHOOK_TOKEN with at least 32 characters.');
+        $mail = HCCS_Integrations::mail_transport_status();
+        $mail_ready = ($mail['selected'] ?? 'unconfigured') !== 'unconfigured';
+        $mail_detail = $mail_ready ? (string) ($mail['reason'] ?? 'A mail transport is selected.') : (string) ($mail['reason'] ?? 'Connect a mail transport in the isolated Control Centre.');
+        self::add($checks, 'Outbound mail transport', $mail_ready ? 'pass' : 'fail', $mail_detail);
+        $inbound = strlen(HCCS_Integrations::inbound_secret(false)) >= 32;
+        self::add($checks, 'Inbound HMAC secret', $inbound ? 'pass' : 'fail', $inbound ? 'Encrypted secret is available to authenticate the inbound Worker.' : 'Inbound secret is not generated; complete the Cloudflare setup wizard.');
+        $token = strlen(HCCS_Integrations::smtp2go_webhook_token(false)) >= 32;
+        self::add($checks, 'SMTP2GO webhook secret', $token ? 'pass' : 'warning', $token ? 'Encrypted bearer token is available; provider webhook registration is tracked in Integrations.' : 'No SMTP2GO webhook token has been generated.');
         foreach (array('Outbound worker'=>'hccs_process_outbox','Delivery-event reconciliation'=>'hccs_reconcile_delivery_events') as $label=>$hook) {
             $scheduled = (bool) wp_next_scheduled($hook);
             self::add($checks, $label . ' schedule', $scheduled ? 'pass' : 'fail', $scheduled ? 'Scheduled event exists.' : 'No scheduled event for ' . $hook . '.');
@@ -50,6 +52,8 @@ final class HCCS_Readiness_CLI {
             self::add($checks, 'Sending inbox sender verification', 'fail', 'Could not inspect active sending-enabled inboxes.');
         } elseif (!$sending_inboxes) {
             self::add($checks, 'Sending inbox sender verification', 'fail', 'No active inbox is enabled to send outbound email.');
+        } elseif (($mail['selected'] ?? '') !== 'smtp2go') {
+            self::add($checks, 'Sending inbox sender verification', 'pass', 'The selected transport delegates sender authorization to the existing WordPress mailer/plugin.');
         } else {
             $unverified = 0;
             foreach ($sending_inboxes as $sender_email) {
