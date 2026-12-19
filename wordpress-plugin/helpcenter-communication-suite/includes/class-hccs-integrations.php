@@ -774,6 +774,24 @@ JS;
         return array('ok' => true, 'worker_url' => $worker_url, 'message' => __('Cloudflare inbound Worker is responding to health checks.', 'helpcenter-communication-suite'));
     }
 
+    public static function test_clamav() {
+        if (!class_exists('HCCS_Scanner') || !HCCS_Scanner::clamav_configured()) {
+            return new WP_Error('hccs_clamav_not_ready', __('A local ClamAV socket was not detected. Install/start clamd on the WordPress host and verify the socket path and PHP access permissions.', 'helpcenter-communication-suite'));
+        }
+        $eicar = 'X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
+        $result = HCCS_Scanner::clamav_scan('pending', $eicar, array(
+            'attachment_id' => 0,
+            'kind' => 'test',
+            'file_name' => 'eicar-test.txt',
+            'mime_type' => 'text/plain',
+            'file_size' => strlen($eicar),
+        ));
+        if ($result !== 'quarantined') {
+            return new WP_Error('hccs_clamav_test_failed', __('ClamAV did not return the expected malware-test verdict. Check the clamd socket, permissions, daemon logs and StreamMaxLength. The test file was not stored.', 'helpcenter-communication-suite'));
+        }
+        return array('ok' => true, 'message' => __('ClamAV connection test passed: the daemon detected the standard EICAR test signature. No attachment was stored.', 'helpcenter-communication-suite'));
+    }
+
     public static function cloudflare_mx_records(): array {
         $context = self::cloudflare_context();
         if ($context['zone_id'] === '') return array();
