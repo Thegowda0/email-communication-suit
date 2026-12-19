@@ -4,6 +4,7 @@
 
 - Added standalone control-centre delivery-event history with matched/unmatched filters and nonce-protected manual reconciliation.
 - Added standalone, paginated audit history with event, object and actor filters.
+- Added standalone audit-chain verification and filtered CSV export with spreadsheet-formula neutralization.
 - Added standalone integration settings for the dedicated HTTPS Cloudflare Worker URL and server-side credential readiness indicators; secret values are never displayed or stored in options.
 - Recorded integration URL changes in the operational audit trail.
 - Preserved existing WordPress admin screens and compatibility routes.
