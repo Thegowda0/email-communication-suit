@@ -1,12 +1,12 @@
 # Communication Suite session-auth migration map
 
-Status: implementation planning and route inventory; no authentication behavior is changed by this document.
+Status: scoped-session authentication is implemented on the feature branch. CI for the latest per-session CSRF test is still running; this is not a production release.
 
 ## Existing identity contract
 
 WordPress users remain the identity and credential source. Communication Suite sessions are separate, opaque bearer sessions stored as SHA-256 token digests in `hccs_sessions`. The existing `HCCS_Sessions` provider creates, resolves, and revokes those records and revalidates the relevant HelpCenter/HCK permission.
 
-The portal login currently authenticates with `wp_authenticate()`, then issues a WordPress auth cookie. This is a compatibility bridge, not independent portal authentication. Do not describe the portal as independently authenticated until the cookie and REST migration below is complete.
+The portal login authenticates with `wp_authenticate()` and issues only a scoped HttpOnly Communication Suite session cookie. It does not issue a WordPress auth cookie. The request bridge resolves admin, agent and staff-only routes by scope; protected REST mutations require a same-origin request and a CSRF nonce tied to that individual session. Password recovery UX and full production validation remain separate follow-up work.
 
 ## Route authorization inventory
 
@@ -24,14 +24,14 @@ The portal login currently authenticates with `wp_authenticate()`, then issues a
 
 The internal messaging routes intentionally live below the `/agent/` URL prefix while allowing supervisors as well as agents. Their effective scope must therefore be `staff` (either valid admin or agent session), not inferred solely from the URL prefix.
 
-## Required migration sequence
+## Migration status
 
-1. Add separate HttpOnly, Secure-when-HTTPS, SameSite=Lax cookies for admin and agent sessions. Cookie values are the one-time opaque tokens; never store the raw token in the database or expose it to page JavaScript.
-2. Add a session-authentication bridge that resolves the correct cookie for each route family and establishes the WordPress user context only for the duration of that request. Reject cross-scope use. For staff-only messaging routes, accept either scope but still run the existing internal-messaging authorization.
-3. Add a session-bound CSRF token for browser mutations. Compare it in constant time and validate the request Origin against the site origin. Do not treat a WordPress REST nonce as a substitute for a session-bound CSRF token.
-4. Convert portal page guards, sign-in, sign-out, and password-reset completion to use the scoped sessions. Do not call `wp_logout()` as a side effect of entering the wrong portal.
-5. Migrate REST and attachment authorization together. Preserve all existing assignment, group-membership, participant, attachment scan-status, and provider-signature checks.
-6. Add integration tests for cross-scope rejection, expiry, revocation, role removal, CSRF missing/invalid, foreign Origin, logout, and attachment authorization. Only then remove the WordPress-cookie dependency from the standalone portal.
+1. **Complete:** Separate HttpOnly, Secure-when-HTTPS, SameSite=Lax admin and agent cookies. Raw tokens are not stored in the database or exposed to page JavaScript.
+2. **Complete:** The request bridge resolves admin, agent and staff-only route scopes. Cross-scope cookies are rejected; internal staff routes accept either scope and retain their existing permission checks.
+3. **Complete:** REST mutations require same-origin Origin validation and a CSRF nonce derived from the active session ID. Portal REST clients now send the session-specific nonce.
+4. **Complete for sign-in/out and page guards:** Portal sign-in creates the scoped session; sign-out revokes it; the standalone workspace requires the matching scope. **Pending:** dedicated password-recovery UX and verification that reset completion revokes all active sessions in the live WordPress environment.
+5. **Complete in the request path:** Existing REST and attachment permission callbacks now receive the scoped user identity, while thread assignment, group membership, participant, scan-status and provider-signature checks remain in place.
+6. **Partially tested:** CI covers scope separation, internal staff scope, password-change revocation, and CSRF origin/nonce rejection. Add explicit expiry, role-removal, logout-cookie and attachment-download integration cases before release.
 
 ## Security invariants
 
