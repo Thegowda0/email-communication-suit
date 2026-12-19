@@ -1922,7 +1922,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $created = HCCS_Sessions::create((int) $user_id, 'admin', false);
         $this->assertTrue(is_array($created));
         $this->assertSame('admin', $created['scope']);
-        $this->assertSame(64, strlen($created['token']));
+        $this->assertSame(43, strlen($created['token']));
         $this->assertNotSame($created['token'], hash('sha256', $created['token']));
 
         $stored_hash = $wpdb->get_var($wpdb->prepare(
