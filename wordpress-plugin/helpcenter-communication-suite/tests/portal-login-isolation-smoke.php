@@ -3,7 +3,7 @@
  * Dependency-free regression checks for portal login side effects.
  *
  * These source-level guards ensure a rejected portal-area login cannot issue
- * an auth cookie or destroy an existing WordPress session.
+ * a suite cookie or destroy an existing WordPress session.
  */
 function hccs_portal_assert(bool $condition, string $message): void {
     if (!$condition) {
@@ -21,7 +21,7 @@ hccs_portal_assert($start !== false && $end !== false, 'login method boundaries 
 $login = substr($portal, $start, $end - $start);
 
 hccs_portal_assert(str_contains($login, 'wp_authenticate('), 'credentials are checked without signing in first');
-hccs_portal_assert(!str_contains($login, 'wp_signon('), 'login does not issue a cookie before area authorization');
+hccs_portal_assert(!str_contains($login, 'wp_signon('), 'login does not issue a WordPress cookie before area authorization');
 hccs_portal_assert(!str_contains($login, 'wp_logout('), 'rejected portal login never logs out an existing session');
 
 $auth_check = strpos($login, 'HCCS_Authorization::can_manage_suite($user)');
