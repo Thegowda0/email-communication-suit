@@ -113,7 +113,7 @@ The scanner is fail-closed. Until a trusted scanner is configured and returns a 
 - No antivirus engine or scanner vendor is bundled or provisioned. A real scanner adapter, credentials, timeout handling, and live malware/clean-file tests are still required before production use.
 
 ## Quarantined attachment disposal
-- The WordPress admin Attachment Security screen provides a permanent-delete action only for records whose scan status is `quarantined`.
+- The isolated Control Centre → Attachment Security screen provides a permanent-delete action only for records whose scan status is `quarantined`.
 - The operation rechecks the quarantined state under a database row lock, validates the private encrypted-object key and storage path, removes the encrypted object, deletes the matching attachment metadata, and writes an audit event in the same database transaction.
 - Pending and clean attachments cannot be removed through this action. Rescan returns a quarantined file to pending; administrators cannot manually clear it.
 - This is logical deletion of the encrypted file, not a guarantee of forensic media sanitization. Filesystem snapshots, backups and storage-level copies follow the hosting provider's retention policy and must be handled separately.
@@ -131,14 +131,14 @@ The scanner is fail-closed. Until a trusted scanner is configured and returns a 
 - Custom scanner providers can still integrate through the `hccs_scan_attachment` filter documented below. Only exact `clean`, `quarantined` or `pending` verdicts are accepted.
 
 ## Attachment lifecycle audit history
-- Communication Suite → Audit History is a supervisor-only, read-only view of plugin audit records, with filters for event text, object type and actor user ID.
+- Control Centre → Audit History is a supervisor-only, read-only view of plugin audit records, with filters for event text, object type and actor user ID.
 - Attachment lifecycle events now include inbound/customer and internal-message upload receipt, successful authorized download, scan start, scanner unavailable/decryption failure, definitive clean/quarantined verdict, rescan request and quarantined deletion.
 - Events store attachment identifiers, actor user ID (or System for background work), timestamps, file name/size where relevant, and scanner source metadata. File bytes, encryption keys and message bodies are never written to audit details.
 - The audit screen is an operational event view, not a complete forensic access log. Failed download attempts, all administrative page views, raw HTTP requests and filesystem/backup-level deletion are not currently recorded.
 - Audit records are read-only through the admin screen. Retention/automatic purge is not enabled; define an audit retention policy before adding automatic cleanup.
 
 ## Inbound processing log
-- Administrators can open **Communication Suite → Inbound Processing Log** to inspect the latest 100 inbound processing events, with outcome filters and 24-hour counts.
+- Administrators can open **Control Centre → Inbound log** to inspect the latest 100 inbound processing events, with outcome filters and 24-hour counts.
 - Events cover HMAC authentication success/failure, payload decoding, recipient and sender validation, duplicate Message-ID detection, MIME parsing, empty-body rejection, attachment storage and metadata persistence, message/thread persistence, successful acceptance, and automatic assignment results.
 - Each event records a request correlation ID, UTC timestamp, stage, outcome, reason code, sanitized diagnostic text, provider Message-ID where available, sender/recipient addresses, inbox/thread/message IDs, and attachment count. Raw MIME, message bodies, attachment bytes, webhook signatures and secrets are not logged.
 - A nested MIME parsing error now rejects the message rather than silently skipping the malformed part.
@@ -147,11 +147,11 @@ The scanner is fail-closed. Until a trusted scanner is configured and returns a 
 
 ## Integration diagnostics and readiness
 
-- Open **`/control/` → Integrations** for the current outbound transport, detected active mailer plugins, saved-secret indicators, SMTP2GO webhook registration state, Cloudflare connection/Worker status, current MX records and local ClamAV socket detection.
-- Use **Test SMTP2GO connection** for API authentication, **Send WordPress mailer test** for one addressed test message, **Verify Cloudflare account and domain** for the API token/zone lookup, **Test deployed Worker** for its health endpoint, and **Run ClamAV scanner self-test** for the local EICAR scan.
-- These tests are separate. A successful API check does not prove mail delivery, a Worker health response does not prove inbound email routing, and a saved scanner socket path does not prove that the daemon is running.
-- Run `wp hccs readiness` or `wp hccs readiness --format=json` after activation and setup for a read-only database and scheduler preflight. A scheduled cron timestamp is not proof that WP-Cron executes; inspect server cron logs.
-- The staging readiness command does not send email or alter settings. Use controlled mailboxes and an approved test recipient for end-to-end acceptance.
+- Open **Control Centre → System health** for a consolidated view of the selected outbound transport, WP-Cron scheduling, outbox counts, delivery reconciliation, Cloudflare Worker deployment, SMTP2GO webhook registration and ClamAV socket detection.
+- Open **Control Centre → Integrations** for the actual connection tests and setup actions: SMTP2GO API authentication, WordPress mailer test, Cloudflare token/zone verification, deployed Worker health test and local ClamAV self-test.
+- A successful API check does not prove customer email delivery; a Worker health response does not prove inbound routing; and a saved scanner socket path does not prove the daemon is running.
+- Run `wp hccs readiness` or `wp hccs readiness --format=json` for a read-only database and scheduler preflight. A scheduled cron timestamp is not proof that WP-Cron executes; inspect server cron logs.
+- These preflight and status views do not themselves send customer mail or modify provider/DNS configuration. Use controlled mailboxes and explicit approval for live acceptance tests.
 
 ## Audit integrity verification
 - New audit events are serialized with a MySQL advisory lock and receive an HMAC-SHA256 event hash linked to the previous hashed event.
@@ -167,7 +167,7 @@ The scanner is fail-closed. Until a trusted scanner is configured and returns a 
 - Spreadsheet formula-like cell prefixes are neutralized before CSV output. Treat exported audit files as sensitive operational records and store them according to the organization's access and retention rules.
 
 ## Retention policy configuration
-- Supervisors can configure audit-history, quarantined-attachment and inbound-processing-event retention windows in Communication Suite → Retention Policies.
+- Supervisors can configure audit-history, quarantined-attachment and inbound-processing-event retention windows in **Control Centre → Retention**.
 - Supported windows are disabled/retain indefinitely, 30, 90, 180 or 365 days. All policies default to disabled.
 - The screen provides a UTC expiry preview with separate counts for audit records, customer-email quarantined attachments, internal-chat quarantined attachments and inbound diagnostic events.
 - Saving a policy stores configuration and writes a policy-updated audit event; it does not itself delete data or schedule automatic cleanup.
