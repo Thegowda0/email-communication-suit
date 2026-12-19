@@ -32,8 +32,12 @@ final class HCCS_Session_Auth {
     }
 
     public static function clear_cookie(string $scope): void {
-        if (!in_array($scope, array('admin', 'agent'), true) || headers_sent()) return;
+        if (!in_array($scope, array('admin', 'agent'), true)) return;
         $name = $scope === 'admin' ? self::ADMIN_COOKIE : self::AGENT_COOKIE;
+        // Clear the in-request cookie state even when headers have already
+        // been sent (for example, during a test or a late logout handler).
+        unset($_COOKIE[$name]);
+        if (headers_sent()) return;
         setcookie($name, '', array(
             'expires' => time() - HOUR_IN_SECONDS,
             'path' => '/',
@@ -41,7 +45,6 @@ final class HCCS_Session_Auth {
             'httponly' => true,
             'samesite' => 'Lax',
         ));
-        unset($_COOKIE[$name]);
     }
 
     public static function has_session_for_scope(string $scope): bool {
