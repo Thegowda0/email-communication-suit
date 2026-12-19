@@ -179,7 +179,41 @@ final class HCCS_Portal {
                 wp_die(esc_html__('You cannot manage inboxes.', 'helpcenter-communication-suite'), '', array('response' => 403));
             }
             $action = sanitize_key(wp_unslash($_POST['hccs_portal_action']));
-            if ($action === 'retry_delivery') {
+            if ($action === 'save_thread_view' || $action === 'delete_thread_view') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_thread_saved_views')) {
+                    wp_die(esc_html__('The saved-view form expired. Refresh the queue and try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'conversations';
+                $_GET['queue'] = sanitize_key(wp_unslash($_POST['queue'] ?? 'unassigned'));
+                if ($action === 'save_thread_view') {
+                    $view_filters = array();
+                    foreach (array('q', 'priority', 'sort', 'date_from', 'date_to') as $filter_key) {
+                        $value = $_POST[$filter_key] ?? '';
+                        $view_filters[$filter_key] = is_scalar($value) ? sanitize_text_field(wp_unslash((string) $value)) : '';
+                    }
+                    $result = HCCS_Threads::save_thread_view(
+                        get_current_user_id(),
+                        'admin',
+                        is_scalar($_POST['saved_view_name'] ?? null) ? (string) wp_unslash($_POST['saved_view_name']) : '',
+                        $view_filters
+                    );
+                    if (is_wp_error($result)) {
+                        $notice = $result->get_error_message();
+                        $notice_type = 'error';
+                    } else {
+                        $notice = __('The conversation filter view has been saved to your account.', 'helpcenter-communication-suite');
+                    }
+                    $_GET = array_merge($_GET, $view_filters);
+                } else {
+                    $result = HCCS_Threads::delete_thread_view(get_current_user_id(), 'admin', sanitize_key(wp_unslash($_POST['saved_view_id'] ?? '')));
+                    if (is_wp_error($result)) {
+                        $notice = $result->get_error_message();
+                        $notice_type = 'error';
+                    } else {
+                        $notice = __('The saved conversation view has been deleted.', 'helpcenter-communication-suite');
+                    }
+                }
+            } elseif ($action === 'retry_delivery') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_delivery_retry')) {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
                 }
@@ -409,7 +443,11 @@ final class HCCS_Portal {
             'date_from' => isset($_GET['date_from']) && is_scalar($_GET['date_from']) ? sanitize_text_field(wp_unslash($_GET['date_from'])) : '',
             'date_to' => isset($_GET['date_to']) && is_scalar($_GET['date_to']) ? sanitize_text_field(wp_unslash($_GET['date_to'])) : '',
         );
-        $rows = HCCS_Threads::for_admin($filter, $list_filters);
+        $page = isset($_GET['page']) && is_scalar($_GET['page']) ? absint($_GET['page']) : 1;
+        $per_page = isset($_GET['per_page']) && is_scalar($_GET['per_page']) ? absint($_GET['per_page']) : 25;
+        $page_data = HCCS_Threads::for_admin_page($filter, $list_filters, $page, $per_page);
+        $rows = $page_data['items'];
+        $saved_views = HCCS_Threads::saved_thread_views(get_current_user_id(), 'admin');
         $agents = HCCS_Teams::agent_presence();
         $selected_thread_id = absint($_GET['thread'] ?? 0);
         $selected_detail = $selected_thread_id ? HCCS_Threads::get_for_admin($selected_thread_id) : null;
@@ -440,7 +478,28 @@ final class HCCS_Portal {
         }
         echo '</select></label><label>' . esc_html__('From date', 'helpcenter-communication-suite') . '<input type="date" name="date_from" value="' . esc_attr($list_filters['date_from']) . '"></label>';
         echo '<label>' . esc_html__('To date', 'helpcenter-communication-suite') . '<input type="date" name="date_to" value="' . esc_attr($list_filters['date_to']) . '"></label>';
+        echo '<label>' . esc_html__('Rows per page', 'helpcenter-communication-suite') . '<select name="per_page">';
+        foreach (array(10, 25, 50) as $size) echo '<option value="' . esc_attr((string) $size) . '" ' . selected($page_data['per_page'], $size, false) . '>' . esc_html((string) $size) . '</option>';
+        echo '</select></label>';
         echo '<div style="display:flex;gap:8px;align-items:end"><button class="hccs-button" type="submit">' . esc_html__('Apply filters', 'helpcenter-communication-suite') . '</button><a class="hccs-back" href="' . esc_url(add_query_arg(array('view'=>'conversations','queue'=>$filter), home_url('/control/'))) . '">' . esc_html__('Clear', 'helpcenter-communication-suite') . '</a></div></form></section>';
+        echo '<section class="hccs-panel" style="margin-bottom:16px"><form method="post" class="hccs-form" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap">';
+        echo '<input type="hidden" name="hccs_portal_action" value="save_thread_view"><input type="hidden" name="queue" value="' . esc_attr($filter) . '">';
+        foreach ($list_filters as $key => $value) echo '<input type="hidden" name="' . esc_attr($key) . '" value="' . esc_attr((string) $value) . '">';
+        wp_nonce_field('hccs_portal_thread_saved_views', 'hccs_portal_nonce');
+        echo '<label>' . esc_html__('Save current filters as', 'helpcenter-communication-suite') . '<input type="text" name="saved_view_name" maxlength="48" required placeholder="' . esc_attr__('e.g. Urgent customer emails', 'helpcenter-communication-suite') . '"></label>';
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Save view', 'helpcenter-communication-suite') . '</button></form>';
+        if ($saved_views) {
+            echo '<div class="hccs-saved-thread-views"><strong>' . esc_html__('Your saved views', 'helpcenter-communication-suite') . '</strong><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">';
+            foreach ($saved_views as $saved_view) {
+                $saved_url = add_query_arg(array_merge(array('view'=>'conversations','queue'=>$filter,'page'=>1), $saved_view['filters']), home_url('/control/'));
+                echo '<div class="hccs-saved-view-item"><a class="hccs-back" href="' . esc_url($saved_url) . '">' . esc_html($saved_view['name']) . '</a> <form method="post" style="display:inline">';
+                echo '<input type="hidden" name="hccs_portal_action" value="delete_thread_view"><input type="hidden" name="saved_view_id" value="' . esc_attr($saved_view['id']) . '"><input type="hidden" name="queue" value="' . esc_attr($filter) . '">';
+                wp_nonce_field('hccs_portal_thread_saved_views', 'hccs_portal_nonce');
+                echo '<button type="submit" class="hccs-link-button" aria-label="' . esc_attr(sprintf(__('Delete saved view %s', 'helpcenter-communication-suite'), $saved_view['name'])) . '">×</button></form></div>';
+            }
+            echo '</div></div>';
+        }
+        echo '</section>';
         if ($selected_thread_id) {
             if (is_wp_error($selected_detail)) {
                 echo '<div class="hccs-notice error">' . esc_html($selected_detail->get_error_message()) . '</div>';
@@ -550,7 +609,9 @@ final class HCCS_Portal {
             }
             echo '</td></tr>';
         }
-        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Manual assignment is a supervisor override and does not change the inbox routing rule or an agent’s availability setting. Closed conversations can be reopened by a supervisor; archived threads remain read-only.', 'helpcenter-communication-suite') . '</p></section>';
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Manual assignment is a supervisor override and does not change the inbox routing rule or an agent’s availability setting. Closed conversations can be reopened by a supervisor; archived threads remain read-only.', 'helpcenter-communication-suite') . '</p>';
+        self::render_thread_pagination($page_data, home_url('/control/'), array_merge(array('view'=>'conversations','queue'=>$filter), $list_filters, array('per_page'=>$page_data['per_page'])));
+        echo '</section>';
     }
 
     /**
@@ -941,6 +1002,47 @@ final class HCCS_Portal {
         $thread_id = absint($_GET['thread'] ?? 0);
         $presence_notice = '';
         $presence_error = '';
+        $saved_view_error = '';
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_saved_view_action'])) {
+            $nonce = isset($_POST['hccs_agent_saved_view_nonce']) && is_scalar($_POST['hccs_agent_saved_view_nonce'])
+                ? sanitize_text_field(wp_unslash($_POST['hccs_agent_saved_view_nonce']))
+                : '';
+            if (!wp_verify_nonce($nonce, 'hccs_agent_saved_views_' . $user_id)) {
+                wp_die(esc_html__('The saved-view form expired. Refresh the inbox and try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+            }
+            $saved_action = sanitize_key(wp_unslash($_POST['hccs_agent_saved_view_action']));
+            if ($saved_action === 'save') {
+                $view_filters = array();
+                foreach (array('q', 'priority', 'sort', 'date_from', 'date_to') as $filter_key) {
+                    $value = $_POST[$filter_key] ?? '';
+                    $view_filters[$filter_key] = is_scalar($value) ? sanitize_text_field(wp_unslash((string) $value)) : '';
+                }
+                $result = HCCS_Threads::save_thread_view(
+                    $user_id,
+                    'agent',
+                    is_scalar($_POST['saved_view_name'] ?? null) ? (string) wp_unslash($_POST['saved_view_name']) : '',
+                    $view_filters
+                );
+                if (is_wp_error($result)) {
+                    $saved_view_error = $result->get_error_message();
+                } else {
+                    wp_safe_redirect(add_query_arg(array_merge(array('tab' => $tab, 'saved_view' => 'saved', 'page' => 1), $result['filters']), home_url('/workspace/')));
+                    exit;
+                }
+            } elseif ($saved_action === 'delete') {
+                $result = HCCS_Threads::delete_thread_view(
+                    $user_id,
+                    'agent',
+                    is_scalar($_POST['saved_view_id'] ?? null) ? sanitize_key(wp_unslash($_POST['saved_view_id'])) : ''
+                );
+                if (is_wp_error($result)) {
+                    $saved_view_error = $result->get_error_message();
+                } else {
+                    wp_safe_redirect(add_query_arg('tab', $tab, home_url('/workspace/')));
+                    exit;
+                }
+            }
+        }
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_presence'])) {
             $nonce = sanitize_text_field(wp_unslash($_POST['hccs_presence_nonce'] ?? ''));
             if (!wp_verify_nonce($nonce, 'hccs_agent_presence_' . $user_id)) {
@@ -966,7 +1068,11 @@ final class HCCS_Portal {
             'date_from' => isset($_GET['date_from']) && is_scalar($_GET['date_from']) ? sanitize_text_field(wp_unslash($_GET['date_from'])) : '',
             'date_to' => isset($_GET['date_to']) && is_scalar($_GET['date_to']) ? sanitize_text_field(wp_unslash($_GET['date_to'])) : '',
         );
-        $rows = HCCS_Threads::for_agent($user_id, $tab, $list_filters);
+        $page = isset($_GET['page']) && is_scalar($_GET['page']) ? absint($_GET['page']) : 1;
+        $per_page = isset($_GET['per_page']) && is_scalar($_GET['per_page']) ? absint($_GET['per_page']) : 25;
+        $page_data = HCCS_Threads::for_agent_page($user_id, $tab, $list_filters, $page, $per_page);
+        $rows = $page_data['items'];
+        $saved_views = HCCS_Threads::saved_thread_views($user_id, 'agent');
         $email_notifications = HCCS_Thread_Notifications::unread_for_user($user_id, 12);
         $email_notification_count = HCCS_Thread_Notifications::unread_count($user_id);
         $email_notification_latest = HCCS_Thread_Notifications::latest_id($user_id);
@@ -1019,6 +1125,8 @@ final class HCCS_Portal {
         echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($tab === 'assigned' ? 'active' : '') . '" href="' . esc_url(home_url('/workspace/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a class="' . ($tab === 'closed' ? 'active' : '') . '" href="' . esc_url(add_query_arg('tab', 'closed', home_url('/workspace/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab', 'internal', home_url('/workspace/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
         if (isset($_GET['presence']) && sanitize_key(wp_unslash($_GET['presence'])) === 'saved') echo '<div class="hccs-notice">' . esc_html__('Your email availability has been updated.', 'helpcenter-communication-suite') . '</div>';
         if ($presence_error !== '') echo '<div class="hccs-notice error">' . esc_html($presence_error) . '</div>';
+        if (isset($_GET['saved_view']) && sanitize_key(wp_unslash($_GET['saved_view'])) === 'saved') echo '<div class="hccs-notice">' . esc_html__('The inbox filter view has been saved.', 'helpcenter-communication-suite') . '</div>';
+        if ($saved_view_error !== '') echo '<div class="hccs-notice error">' . esc_html($saved_view_error) . '</div>';
         echo '<section class="hccs-panel hccs-presence-panel"><form method="post" class="hccs-form"><input type="hidden" name="hccs_agent_presence" value="1">';
         wp_nonce_field('hccs_agent_presence_' . $user_id, 'hccs_presence_nonce');
         echo '<label>' . esc_html__('Email availability', 'helpcenter-communication-suite') . '<select name="availability_status"><option value="available" ' . selected($agent_presence['availability_status'], 'available', false) . '>' . esc_html__('Available for email', 'helpcenter-communication-suite') . '</option><option value="away" ' . selected($agent_presence['availability_status'], 'away', false) . '>' . esc_html__('Away', 'helpcenter-communication-suite') . '</option><option value="unavailable" ' . selected($agent_presence['availability_status'], 'unavailable', false) . '>' . esc_html__('Unavailable', 'helpcenter-communication-suite') . '</option></select></label><label>' . esc_html__('Maximum open email threads', 'helpcenter-communication-suite') . '<input type="number" name="max_open_threads" min="1" max="500" value="' . esc_attr((string) $agent_presence['max_open_threads']) . '"></label><button class="hccs-button" type="submit">' . esc_html__('Save availability', 'helpcenter-communication-suite') . '</button></form><p class="hccs-muted">' . esc_html__('This setting controls new Communication Suite email assignments only. It does not change your HCK ticket availability or existing assignments.', 'helpcenter-communication-suite') . '</p></section>';
@@ -1058,7 +1166,28 @@ final class HCCS_Portal {
         }
         echo '</select></label><label>' . esc_html__('From date', 'helpcenter-communication-suite') . '<input type="date" name="date_from" value="' . esc_attr($list_filters['date_from']) . '"></label>';
         echo '<label>' . esc_html__('To date', 'helpcenter-communication-suite') . '<input type="date" name="date_to" value="' . esc_attr($list_filters['date_to']) . '"></label>';
+        echo '<label>' . esc_html__('Rows per page', 'helpcenter-communication-suite') . '<select name="per_page">';
+        foreach (array(10, 25, 50) as $size) echo '<option value="' . esc_attr((string) $size) . '" ' . selected($page_data['per_page'], $size, false) . '>' . esc_html((string) $size) . '</option>';
+        echo '</select></label>';
         echo '<div style="display:flex;gap:8px;align-items:end"><button class="hccs-button" type="submit">' . esc_html__('Apply filters', 'helpcenter-communication-suite') . '</button><a class="hccs-back" href="' . esc_url(add_query_arg('tab', $tab, home_url('/workspace/'))) . '">' . esc_html__('Clear', 'helpcenter-communication-suite') . '</a></div></form>';
+        echo '<section class="hccs-saved-thread-views" style="margin:10px 0 18px"><form method="post" class="hccs-form" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">';
+        echo '<input type="hidden" name="hccs_agent_saved_view_action" value="save">';
+        foreach ($list_filters as $key => $value) echo '<input type="hidden" name="' . esc_attr($key) . '" value="' . esc_attr((string) $value) . '">';
+        wp_nonce_field('hccs_agent_saved_views_' . $user_id, 'hccs_agent_saved_view_nonce');
+        echo '<label>' . esc_html__('Save current filters as', 'helpcenter-communication-suite') . '<input type="text" name="saved_view_name" maxlength="48" required placeholder="' . esc_attr__('e.g. High priority replies', 'helpcenter-communication-suite') . '"></label>';
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Save view', 'helpcenter-communication-suite') . '</button></form>';
+        if ($saved_views) {
+            echo '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><strong>' . esc_html__('Saved views:', 'helpcenter-communication-suite') . '</strong>';
+            foreach ($saved_views as $saved_view) {
+                $saved_url = add_query_arg(array_merge(array('tab'=>$tab,'page'=>1), $saved_view['filters']), home_url('/workspace/'));
+                echo '<div class="hccs-saved-view-item"><a class="hccs-back" href="' . esc_url($saved_url) . '">' . esc_html($saved_view['name']) . '</a> <form method="post" style="display:inline">';
+                echo '<input type="hidden" name="hccs_agent_saved_view_action" value="delete"><input type="hidden" name="saved_view_id" value="' . esc_attr($saved_view['id']) . '">';
+                wp_nonce_field('hccs_agent_saved_views_' . $user_id, 'hccs_agent_saved_view_nonce');
+                echo '<button type="submit" class="hccs-link-button" aria-label="' . esc_attr(sprintf(__('Delete saved view %s', 'helpcenter-communication-suite'), $saved_view['name'])) . '">×</button></form></div>';
+            }
+            echo '</div>';
+        }
+        echo '</section>';
         if (!$rows) echo '<p class="hccs-muted">' . esc_html__('No conversations match these filters.', 'helpcenter-communication-suite') . '</p>';
         foreach ($rows as $row) {
             $id = absint($row['thread_id']);
@@ -1067,6 +1196,7 @@ final class HCCS_Portal {
             $unread_badge = !empty($row['unread_count']) ? ' <em class="hccs-unread">' . esc_html((string) $row['unread_count']) . '</em>' : '';
             echo '<a class="hccs-thread-row" href="' . esc_url($url) . '"><strong>' . esc_html($customer) . $unread_badge . '</strong><span>' . esc_html($row['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</span><small>#' . esc_html((string) $id) . ' · ' . esc_html($row['priority']) . ' · ' . esc_html($row['status']) . '</small></a>';
         }
+        self::render_thread_pagination($page_data, home_url('/workspace/'), array_merge(array('tab'=>$tab), $list_filters, array('per_page'=>$page_data['per_page'])));
         echo '</section><section class="hccs-panel hccs-thread-detail">';
         if ($thread_error !== '') {
             echo '<div class="hccs-notice error">' . esc_html($thread_error) . '</div>';
@@ -1334,6 +1464,40 @@ HCCSNOTICES;
             $conversation_id, $user_id
         ));
         return $other ? (string)$other : __('Direct message', 'helpcenter-communication-suite');
+    }
+
+    private static function render_thread_pagination(array $page_data, string $base_url, array $query_args): void {
+        $total = max(0, (int) ($page_data['total'] ?? 0));
+        $page = max(1, (int) ($page_data['page'] ?? 1));
+        $per_page = max(1, (int) ($page_data['per_page'] ?? 25));
+        $total_pages = max(0, (int) ($page_data['total_pages'] ?? 0));
+        $first = $total > 0 ? (($page - 1) * $per_page) + 1 : 0;
+        $last = min($total, $page * $per_page);
+        echo '<nav class="hccs-pagination" aria-label="' . esc_attr__('Conversation pages', 'helpcenter-communication-suite') . '" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:14px 0">';
+        echo '<span class="hccs-muted">' . esc_html(sprintf(__('Showing %1$d–%2$d of %3$d conversations', 'helpcenter-communication-suite'), $first, $last, $total)) . '</span>';
+        if ($total_pages > 1) {
+            echo '<div style="display:flex;gap:6px;align-items:center">';
+            if ($page > 1) {
+                $url = add_query_arg(array_merge($query_args, array('page'=>$page-1)), $base_url);
+                echo '<a class="hccs-button" href="' . esc_url($url) . '">' . esc_html__('Previous', 'helpcenter-communication-suite') . '</a>';
+            }
+            $start = max(1, $page - 2);
+            $end = min($total_pages, $page + 2);
+            for ($number = $start; $number <= $end; $number++) {
+                $url = add_query_arg(array_merge($query_args, array('page'=>$number)), $base_url);
+                if ($number === $page) {
+                    echo '<strong aria-current="page" class="hccs-button">' . esc_html((string) $number) . '</strong>';
+                } else {
+                    echo '<a class="hccs-button" href="' . esc_url($url) . '">' . esc_html((string) $number) . '</a>';
+                }
+            }
+            if ($page < $total_pages) {
+                $url = add_query_arg(array_merge($query_args, array('page'=>$page+1)), $base_url);
+                echo '<a class="hccs-button" href="' . esc_url($url) . '">' . esc_html__('Next', 'helpcenter-communication-suite') . '</a>';
+            }
+            echo '</div>';
+        }
+        echo '</nav>';
     }
 
     private static function portal_header(string $area): void {

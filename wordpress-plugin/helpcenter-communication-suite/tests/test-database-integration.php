@@ -2763,4 +2763,140 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     }
 
 
+
+    public function test_thread_pagination_and_saved_filter_views_are_user_scoped(): void {
+        global $wpdb;
+        $role = 'hccs_saved_view_agent';
+        add_role($role, 'Communication Suite Saved View Agent', array(
+            'read' => true,
+            'hc_agent_portal_access' => true,
+            'hck_reply_tickets' => true,
+        ));
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_id = self::factory()->user->create(array('role' => $role));
+        $other_agent_id = self::factory()->user->create(array('role' => $role));
+        $inbox_id = 0;
+        $thread_ids = array();
+
+        try {
+            wp_set_current_user($admin_id);
+            $address = 'saved-view-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => $address,
+                'display_name' => 'Pagination and saved-view integration test',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'manual',
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+            $now = current_time('mysql', true);
+
+            for ($index = 1; $index <= 11; $index++) {
+                $stamp = gmdate('Y-m-d H:i:s', time() - ($index * 60));
+                $this->assertSame(1, $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                    'customer_email' => 'pagination-' . $index . '@example.net',
+                    'customer_name' => 'Pagination Customer ' . $index,
+                    'subject' => 'Pagination saved view fixture ' . $index,
+                    'inbox_id' => $inbox_id,
+                    'assigned_user_id' => $agent_id,
+                    'assignment_locked' => 1,
+                    'status' => 'open',
+                    'priority' => $index === 1 ? 'urgent' : 'normal',
+                    'last_message_at' => $stamp,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                )));
+                $thread_ids[] = (int) $wpdb->insert_id;
+            }
+
+            $admin_page = HCCS_Threads::for_admin_page('open', array('q' => 'Pagination saved view fixture'), 1, 10);
+            $this->assertSame(11, (int) $admin_page['total']);
+            $this->assertSame(10, (int) $admin_page['per_page']);
+            $this->assertSame(2, (int) $admin_page['total_pages']);
+            $this->assertCount(10, $admin_page['items']);
+
+            wp_set_current_user($agent_id);
+            $agent_page_one = HCCS_Threads::for_agent_page($agent_id, 'assigned', array('q' => 'Pagination saved view fixture'), 1, 10);
+            $this->assertSame(11, (int) $agent_page_one['total']);
+            $this->assertSame(1, (int) $agent_page_one['page']);
+            $this->assertCount(10, $agent_page_one['items']);
+
+            $agent_page_two = HCCS_Threads::for_agent_page($agent_id, 'assigned', array('q' => 'Pagination saved view fixture'), 2, 10);
+            $this->assertSame(2, (int) $agent_page_two['page']);
+            $this->assertCount(1, $agent_page_two['items']);
+            $this->assertNotSame((int) $agent_page_one['items'][0]['thread_id'], (int) $agent_page_two['items'][0]['thread_id']);
+
+            $clamped_page = HCCS_Threads::for_agent_page($agent_id, 'assigned', array('q' => 'Pagination saved view fixture'), 999, 10);
+            $this->assertSame(2, (int) $clamped_page['page']);
+            $this->assertCount(1, $clamped_page['items']);
+
+            $agent_saved = HCCS_Threads::save_thread_view($agent_id, 'agent', 'My Urgent Replies', array(
+                'q' => 'pagination',
+                'priority' => 'urgent',
+                'sort' => 'priority',
+                'date_from' => '2026-01-01',
+                'date_to' => 'not-a-date',
+            ));
+            $this->assertIsArray($agent_saved);
+            $this->assertSame('urgent', $agent_saved['filters']['priority']);
+            $this->assertSame('priority', $agent_saved['filters']['sort']);
+            $this->assertSame('', $agent_saved['filters']['date_to']);
+
+            $agent_views = HCCS_Threads::saved_thread_views($agent_id, 'agent');
+            $this->assertCount(1, $agent_views);
+            $this->assertSame($agent_saved['id'], $agent_views[0]['id']);
+            $this->assertSame(array(), HCCS_Threads::saved_thread_views($admin_id, 'agent'));
+            $this->assertSame(array(), HCCS_Threads::saved_thread_views($agent_id, 'admin'));
+
+            wp_set_current_user($other_agent_id);
+            $this->assertSame(array(), HCCS_Threads::saved_thread_views($other_agent_id, 'agent'));
+            $this->assertWPError(HCCS_Threads::delete_thread_view($other_agent_id, 'agent', $agent_saved['id']));
+            $this->assertWPError(HCCS_Threads::delete_thread_view($other_agent_id, 'admin', 'supervisor-open-queue'));
+
+            wp_set_current_user($agent_id);
+            $this->assertWPError(HCCS_Threads::save_thread_view($agent_id, 'admin', 'Not Allowed', array()));
+            $this->assertWPError(HCCS_Threads::save_thread_view($other_agent_id, 'agent', 'Other User', array()));
+
+            for ($index = 2; $index <= 10; $index++) {
+                $saved = HCCS_Threads::save_thread_view($agent_id, 'agent', 'Saved View ' . $index, array('sort' => 'recent'));
+                $this->assertIsArray($saved);
+            }
+            $this->assertCount(10, HCCS_Threads::saved_thread_views($agent_id, 'agent'));
+            $limit_error = HCCS_Threads::save_thread_view($agent_id, 'agent', 'Eleventh View', array());
+            $this->assertWPError($limit_error);
+            $this->assertSame('hccs_saved_view_limit', $limit_error->get_error_code());
+
+            $this->assertTrue(HCCS_Threads::delete_thread_view($agent_id, 'agent', $agent_saved['id']));
+            $this->assertCount(9, HCCS_Threads::saved_thread_views($agent_id, 'agent'));
+            $missing_delete = HCCS_Threads::delete_thread_view($agent_id, 'agent', $agent_saved['id']);
+            $this->assertWPError($missing_delete);
+            $this->assertSame('hccs_saved_view_missing', $missing_delete->get_error_code());
+
+            wp_set_current_user($admin_id);
+            $admin_saved = HCCS_Threads::save_thread_view($admin_id, 'admin', 'Supervisor Open Queue', array(
+                'priority' => 'high',
+                'sort' => 'oldest',
+            ));
+            $this->assertIsArray($admin_saved);
+            $this->assertCount(1, HCCS_Threads::saved_thread_views($admin_id, 'admin'));
+            $this->assertSame(array(), HCCS_Threads::saved_thread_views($agent_id, 'admin'));
+        } finally {
+            wp_set_current_user(0);
+            foreach ($thread_ids as $thread_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_thread_notifications', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            wp_delete_user($admin_id);
+            wp_delete_user($agent_id);
+            wp_delete_user($other_agent_id);
+            remove_role($role);
+        }
+    }
+
+
 }

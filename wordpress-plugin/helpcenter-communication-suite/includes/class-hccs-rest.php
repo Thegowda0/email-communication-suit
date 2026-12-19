@@ -11,6 +11,8 @@ final class HCCS_REST {
             'callback' => array(__CLASS__, 'agent_threads'),
             'permission_callback' => array(__CLASS__, 'agent_permission'),
             'args' => array(
+                'page' => array('type' => 'integer', 'minimum' => 1, 'default' => 1),
+                'per_page' => array('type' => 'integer', 'enum' => array(10, 25, 50), 'default' => 25),
                 'view' => array('type' => 'string', 'enum' => array('assigned', 'closed'), 'default' => 'assigned'),
                 'q' => array('type' => 'string', 'maxLength' => 120, 'default' => ''),
                 'priority' => array('type' => 'string', 'enum' => array('all', 'low', 'normal', 'high', 'urgent'), 'default' => 'all'),
@@ -118,6 +120,8 @@ final class HCCS_REST {
             'callback' => array(__CLASS__, 'admin_threads'),
             'permission_callback' => array(__CLASS__, 'admin_permission'),
             'args' => array(
+                'page' => array('type' => 'integer', 'minimum' => 1, 'default' => 1),
+                'per_page' => array('type' => 'integer', 'enum' => array(10, 25, 50), 'default' => 25),
                 'view' => array('type' => 'string', 'enum' => array('unassigned', 'open', 'closed', 'all'), 'default' => 'unassigned'),
                 'q' => array('type' => 'string', 'maxLength' => 120, 'default' => ''),
                 'priority' => array('type' => 'string', 'enum' => array('all', 'low', 'normal', 'high', 'urgent'), 'default' => 'all'),
@@ -263,10 +267,23 @@ final class HCCS_REST {
         foreach (array('q', 'priority', 'sort', 'date_from', 'date_to', 'inbox_id') as $key) {
             $filters[$key] = $request->get_param($key);
         }
+        $page_data = HCCS_Threads::for_agent_page(
+            get_current_user_id(),
+            $view,
+            $filters,
+            absint($request->get_param('page') ?: 1),
+            absint($request->get_param('per_page') ?: 25)
+        );
         return new WP_REST_Response(array(
-            'items' => HCCS_Threads::for_agent(get_current_user_id(), $view, $filters),
+            'items' => $page_data['items'],
             'view' => $view,
             'filters' => $filters,
+            'pagination' => array(
+                'page' => $page_data['page'],
+                'per_page' => $page_data['per_page'],
+                'total' => $page_data['total'],
+                'total_pages' => $page_data['total_pages'],
+            ),
         ), 200);
     }
 
@@ -397,10 +414,22 @@ final class HCCS_REST {
         foreach (array('q', 'priority', 'sort', 'date_from', 'date_to', 'inbox_id', 'assigned_user_id') as $key) {
             $filters[$key] = $request->get_param($key);
         }
+        $page_data = HCCS_Threads::for_admin_page(
+            $view,
+            $filters,
+            absint($request->get_param('page') ?: 1),
+            absint($request->get_param('per_page') ?: 25)
+        );
         return new WP_REST_Response(array(
-            'items' => HCCS_Threads::for_admin($view, $filters),
+            'items' => $page_data['items'],
             'view' => $view,
             'filters' => $filters,
+            'pagination' => array(
+                'page' => $page_data['page'],
+                'per_page' => $page_data['per_page'],
+                'total' => $page_data['total'],
+                'total_pages' => $page_data['total_pages'],
+            ),
         ), 200);
     }
 

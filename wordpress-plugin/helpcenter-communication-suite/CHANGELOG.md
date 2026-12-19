@@ -1,11 +1,13 @@
 # Changelog
 
 ## 0.1.3 — Unreleased
+- Add bounded 10/25/50-row pagination to the agent inbox and supervisor conversation queue, including total counts, page clamping, result ranges and REST pagination metadata.
+- Add per-user saved conversation filter views in both workspaces. Saved views are separated by agent/admin context, limited to 10 per user per workspace, and support create, apply and delete without a schema migration.
+- Add integration coverage for pagination totals and boundaries, saved-view ownership, context permissions, sanitization, the 10-view limit and deletion.
 - Add agent and supervisor conversation-list search across customer name, customer email and subject, plus priority/date filters and safe sorting by activity, priority or customer; expose the same filters through the agent/admin thread-list REST endpoints.
 - Add supervisor bulk assignment and unassignment for up to 50 active conversations. Every selected thread is locked and validated before updates; the batch commits atomically, records per-thread audit events and sends recipient-scoped assignment notifications.
 - Add database integration coverage for filtered thread queries, date and priority filtering, result ordering, agent assignment visibility, supervisor-only bulk access and all-or-nothing bulk validation.
 
-## 0.1.3 — Unreleased
 - Add a supervisor-only customer-visible conversation detail view with chronological inbound/outbound history, sender/recipient metadata, delivery state and clean attachment downloads; internal staff chat remains excluded.
 - Add dedicated per-agent email-thread notifications for manual/automatic assignment, reassignment, reassignment removal, customer replies and reopen/close events. Add unread counts to the agent thread list, mark alerts read when the assigned agent opens the thread, and provide in-app polling, mark-all-read and optional desktop alerts.
 - Add database version 19 thread-notification storage and admin attachment REST authorization; register the existing private attachment routes with the REST router.

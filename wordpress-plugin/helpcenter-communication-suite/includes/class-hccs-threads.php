@@ -87,6 +87,10 @@ final class HCCS_Threads {
     }
 
     public static function for_admin(string $view = 'unassigned', array $filters = array()): array {
+        return self::for_admin_page($view, $filters, 1, 200)['items'];
+    }
+
+    public static function for_admin_page(string $view = 'unassigned', array $filters = array(), int $page = 1, int $per_page = 25): array {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
@@ -104,19 +108,35 @@ final class HCCS_Threads {
         }
         $list_filters = self::thread_list_filters($filters);
         $where = array_merge($where, $list_filters['clauses']);
+        $where_sql = implode(' AND ', $where);
+        $joins = " FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id ";
+        $count_sql = "SELECT COUNT(*)" . $joins . "WHERE {$where_sql}";
+        if (!empty($list_filters['params'])) $count_sql = $wpdb->prepare($count_sql, ...$list_filters['params']);
+        $total = (int) $wpdb->get_var($count_sql);
+        $page = max(1, $page);
+        $per_page = in_array($per_page, array(10, 25, 50, 200), true) ? $per_page : 25;
+        $total_pages = (int) ceil($total / $per_page);
+        if ($total_pages > 0) $page = min($page, $total_pages);
+        else $page = 1;
+        $offset = ($page - 1) * $per_page;
+
         $sql = "SELECT t.*, i.email_address AS inbox_email,
                        u.display_name AS assigned_agent_name,
                        u.user_email AS assigned_agent_email
-                FROM {$threads} t
-                INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+                {$joins}
                 LEFT JOIN {$users} u ON u.ID=t.assigned_user_id
-                WHERE " . implode(' AND ', $where) . "
+                WHERE {$where_sql}
                 ORDER BY {$list_filters['order_sql']}
-                LIMIT 200";
-        if (!empty($list_filters['params'])) {
-            $sql = $wpdb->prepare($sql, ...$list_filters['params']);
-        }
-        return $wpdb->get_results($sql, ARRAY_A) ?: array();
+                LIMIT %d OFFSET %d";
+        $params = array_merge($list_filters['params'], array($per_page, $offset));
+        $sql = $wpdb->prepare($sql, ...$params);
+        return array(
+            'items' => $wpdb->get_results($sql, ARRAY_A) ?: array(),
+            'page' => $page,
+            'per_page' => $per_page,
+            'total' => $total,
+            'total_pages' => $total_pages,
+        );
     }
 
     /**
@@ -449,36 +469,156 @@ final class HCCS_Threads {
     }
 
     public static function for_agent(int $user_id, string $view = 'assigned', array $filters = array()): array {
+        return self::for_agent_page($user_id, $view, $filters, 1, 200)['items'];
+    }
+
+    public static function for_agent_page(int $user_id, string $view = 'assigned', array $filters = array(), int $page = 1, int $per_page = 25): array {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
         $notifications = $wpdb->prefix . 'hccs_thread_notifications';
         $user = get_user_by('id', $user_id);
         $is_supervisor = $user && HCCS_Authorization::is_supervisor($user);
-        $unread = "(SELECT COUNT(*) FROM {$notifications} n WHERE n.thread_id=t.thread_id AND n.user_id=%d AND n.is_read=0) AS unread_count";
-
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
+            return array('items' => array(), 'page' => 1, 'per_page' => 25, 'total' => 0, 'total_pages' => 0);
+        }
+        $view = $view === 'closed' ? 'closed' : 'assigned';
+        $where = array();
+        $where_params = array();
         if ($is_supervisor) {
-            $where = array($view === 'closed' ? "t.status='closed'" : "t.status NOT IN ('closed','archived')");
-            $params = array();
+            $where[] = $view === 'closed' ? "t.status='closed'" : "t.status NOT IN ('closed','archived')";
         } elseif ($view === 'closed') {
-            $where = array('t.assigned_user_id=%d', "t.status='closed'");
-            $params = array($user_id);
+            $where[] = 't.assigned_user_id=%d';
+            $where_params[] = $user_id;
+            $where[] = "t.status='closed'";
         } else {
-            $where = array('t.assigned_user_id=%d', "t.status NOT IN ('closed','archived')");
-            $params = array($user_id);
+            $where[] = 't.assigned_user_id=%d';
+            $where_params[] = $user_id;
+            $where[] = "t.status NOT IN ('closed','archived')";
         }
 
         $list_filters = self::thread_list_filters($filters);
         $where = array_merge($where, $list_filters['clauses']);
-        $params = array_merge(array($user_id), $params, $list_filters['params']);
+        $where_params = array_merge($where_params, $list_filters['params']);
+        $where_sql = implode(' AND ', $where);
+        $joins = " FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id ";
+        $count_sql = "SELECT COUNT(*)" . $joins . "WHERE {$where_sql}";
+        if ($where_params) $count_sql = $wpdb->prepare($count_sql, ...$where_params);
+        $total = (int) $wpdb->get_var($count_sql);
+
+        $page = max(1, $page);
+        $per_page = in_array($per_page, array(10, 25, 50, 200), true) ? $per_page : 25;
+        $total_pages = (int) ceil($total / $per_page);
+        if ($total_pages > 0) $page = min($page, $total_pages);
+        else $page = 1;
+        $offset = ($page - 1) * $per_page;
+
+        $unread = "(SELECT COUNT(*) FROM {$notifications} n WHERE n.thread_id=t.thread_id AND n.user_id=%d AND n.is_read=0) AS unread_count";
         $sql = "SELECT t.*,i.email_address AS inbox_email,{$unread}
-                FROM {$threads} t
-                INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
-                WHERE " . implode(' AND ', $where) . "
+                {$joins}
+                WHERE {$where_sql}
                 ORDER BY {$list_filters['order_sql']}
-                LIMIT 200";
+                LIMIT %d OFFSET %d";
+        $params = array_merge(array($user_id), $where_params, array($per_page, $offset));
         $sql = $wpdb->prepare($sql, ...$params);
-        return $wpdb->get_results($sql, ARRAY_A) ?: array();
+        return array(
+            'items' => $wpdb->get_results($sql, ARRAY_A) ?: array(),
+            'page' => $page,
+            'per_page' => $per_page,
+            'total' => $total,
+            'total_pages' => $total_pages,
+        );
+    }
+
+    /** Return saved filter views belonging only to the signed-in user and context. */
+    public static function saved_thread_views(int $user_id, string $context): array {
+        if ($user_id < 1 || $user_id !== get_current_user_id() || !in_array($context, array('agent', 'admin'), true)) return array();
+        $user = get_user_by('id', $user_id);
+        if ($context === 'admin' && !HCCS_Authorization::can_manage_suite()) return array();
+        if ($context === 'agent' && (!$user || !HCCS_Authorization::can_access_agent_workspace($user))) return array();
+        $stored = get_user_meta($user_id, 'hccs_thread_saved_views_' . $context, true);
+        if (!is_array($stored)) return array();
+        $views = array();
+        foreach ($stored as $id => $row) {
+            if (!is_array($row)) continue;
+            $name_value = $row['name'] ?? '';
+            $name = is_scalar($name_value) ? sanitize_text_field((string) $name_value) : '';
+            if ($name === '') continue;
+            $filters = self::sanitize_saved_thread_view_filters((array) ($row['filters'] ?? array()));
+            $views[] = array('id' => sanitize_key((string) $id), 'name' => $name, 'filters' => $filters);
+        }
+        return array_slice($views, 0, 10);
+    }
+
+    private static function sanitize_saved_thread_view_filters(array $filters): array {
+        $source = $filters;
+        $priority_value = $source['priority'] ?? 'all';
+        $priority = is_scalar($priority_value) ? sanitize_key((string) $priority_value) : 'all';
+        if (!in_array($priority, array('all', 'low', 'normal', 'high', 'urgent'), true)) $priority = 'all';
+        $sort_value = $source['sort'] ?? 'recent';
+        $sort = is_scalar($sort_value) ? sanitize_key((string) $sort_value) : 'recent';
+        if (!in_array($sort, array('recent', 'oldest', 'priority', 'customer'), true)) $sort = 'recent';
+        $result = array(
+            'q' => is_scalar($source['q'] ?? '') ? substr(sanitize_text_field((string) ($source['q'] ?? '')), 0, 120) : '',
+            'priority' => $priority,
+            'sort' => $sort,
+            'date_from' => '',
+            'date_to' => '',
+        );
+        foreach (array('date_from', 'date_to') as $key) {
+            $date_value = $source[$key] ?? '';
+            $date = is_scalar($date_value) ? (string) $date_value : '';
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                $parts = array_map('intval', explode('-', $date));
+                if (count($parts) === 3 && checkdate($parts[1], $parts[2], $parts[0])) $result[$key] = $date;
+            }
+        }
+        return $result;
+    }
+
+    public static function save_thread_view(int $user_id, string $context, string $name, array $filters) {
+        if ($user_id < 1 || $user_id !== get_current_user_id() || !in_array($context, array('agent', 'admin'), true)) {
+            return new WP_Error('hccs_saved_view_forbidden', __('You cannot save a conversation view for another account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $user = get_user_by('id', $user_id);
+        if ($context === 'admin' && !HCCS_Authorization::can_manage_suite()) {
+            return new WP_Error('hccs_saved_view_forbidden', __('Only supervisors can save control-centre views.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if ($context === 'agent' && (!$user || !HCCS_Authorization::can_access_agent_workspace($user))) {
+            return new WP_Error('hccs_saved_view_forbidden', __('Your account cannot save agent inbox views.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $name = trim(sanitize_text_field($name));
+        $name = function_exists('mb_substr') ? mb_substr($name, 0, 48) : substr($name, 0, 48);
+        if ($name === '') return new WP_Error('hccs_saved_view_name', __('Enter a name for this saved view.', 'helpcenter-communication-suite'), array('status' => 400));
+        $id = sanitize_key(substr(sanitize_title($name), 0, 48));
+        if ($id === '') return new WP_Error('hccs_saved_view_name', __('Enter a valid name for this saved view.', 'helpcenter-communication-suite'), array('status' => 400));
+
+        $stored = get_user_meta($user_id, 'hccs_thread_saved_views_' . $context, true);
+        if (!is_array($stored)) $stored = array();
+        if (!isset($stored[$id]) && count($stored) >= 10) {
+            return new WP_Error('hccs_saved_view_limit', __('You can save up to 10 views in this workspace. Delete one before adding another.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+        $stored[$id] = array('name' => $name, 'filters' => self::sanitize_saved_thread_view_filters($filters));
+        update_user_meta($user_id, 'hccs_thread_saved_views_' . $context, $stored);
+        return array('id' => $id, 'name' => $name, 'filters' => $stored[$id]['filters']);
+    }
+
+    public static function delete_thread_view(int $user_id, string $context, string $view_id) {
+        if ($user_id < 1 || $user_id !== get_current_user_id() || !in_array($context, array('agent', 'admin'), true)) {
+            return new WP_Error('hccs_saved_view_forbidden', __('You cannot delete a conversation view for another account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $user = get_user_by('id', $user_id);
+        if (($context === 'admin' && !HCCS_Authorization::can_manage_suite()) || ($context === 'agent' && (!$user || !HCCS_Authorization::can_access_agent_workspace($user)))) {
+            return new WP_Error('hccs_saved_view_forbidden', __('Your account cannot manage saved views in this workspace.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $view_id = sanitize_key($view_id);
+        $stored = get_user_meta($user_id, 'hccs_thread_saved_views_' . $context, true);
+        if (!is_array($stored) || !isset($stored[$view_id])) {
+            return new WP_Error('hccs_saved_view_missing', __('The saved view could not be found.', 'helpcenter-communication-suite'), array('status' => 404));
+        }
+        unset($stored[$view_id]);
+        update_user_meta($user_id, 'hccs_thread_saved_views_' . $context, $stored);
+        return true;
     }
 
     public static function get_for_agent(int $thread_id, int $user_id) {

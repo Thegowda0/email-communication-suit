@@ -74,3 +74,15 @@ The REST list endpoints accept the same optional controls:
 In an active supervisor queue, select up to 50 open conversations and choose one agent or **Unassigned**. The server revalidates supervisor permission and agent eligibility, locks all selected rows in ascending thread-ID order, and verifies that every thread still exists and is active before it changes any row. If even one selected conversation is closed, archived or missing, the full batch is cancelled. Successful batches write per-thread audit entries and issue assignment/reassignment notifications only after the transaction commits.
 
 The REST equivalent is `POST /admin/threads/bulk-assignment` with JSON `{"thread_ids":[101,102],"assigned_user_id":123}`; use `0` for manual unassignment. The selected ID list is restricted to 1–50 entries and uses the same all-or-nothing validation as the standalone control centre.
+
+## Pagination
+
+The agent inbox and supervisor queue now show 10, 25 or 50 conversations per page. The list shows the displayed range and total number of matches, and page navigation retains the active queue and search filters. Requests for pages beyond the last page are clamped to the final available page. Existing internal callers of `for_agent()` and `for_admin()` retain their prior array return shape and 200-row ceiling; the portal and REST list endpoints use the new page-aware query methods.
+
+The REST list endpoints accept `page` (minimum 1) and `per_page` (10, 25 or 50), and return a `pagination` object containing `page`, `per_page`, `total` and `total_pages`.
+
+## Saved filter views
+
+Agents can save and reuse their own inbox filters from `/workspace/`; supervisors can do the same in `/control/?view=conversations`. A saved view captures search text, priority, sort order and the date range. Applying a saved view restores those filters and starts at the first page. Each user can save up to 10 views in each workspace; a view is updated when a new view is saved under the same normalized name.
+
+Saved views are held in WordPress user metadata, with separate `agent` and `admin` keys. They are not shared among agents, do not alter inbox routing or assignment, and require the corresponding existing agent-workspace or supervisor permission. No database schema change is required.
