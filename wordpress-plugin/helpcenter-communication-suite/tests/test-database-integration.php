@@ -1475,6 +1475,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $role->add_cap('hck_reply_tickets');
         }
         $agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        wp_update_user(array('ID' => $agent_id, 'display_name' => 'Private Note Agent'));
         $other_agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
         $admin_id = self::factory()->user->create(array('role' => 'administrator'));
         wp_set_current_user($agent_id);
