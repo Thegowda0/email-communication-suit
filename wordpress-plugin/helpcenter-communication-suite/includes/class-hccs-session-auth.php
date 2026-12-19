@@ -42,6 +42,12 @@ final class HCCS_Session_Auth {
         unset($_COOKIE[$name]);
     }
 
+    public static function has_session_for_scope(string $scope): bool {
+        if (!is_array(self::$resolved_session)) return false;
+        if ($scope === 'staff') return in_array(self::$resolved_session['scope'] ?? '', array('admin', 'agent'), true);
+        return ($self_scope = (string) (self::$resolved_session['scope'] ?? '')) === $scope;
+    }
+
     public static function current_cookie_token(string $scope): string {
         $name = $scope === 'admin' ? self::ADMIN_COOKIE : self::AGENT_COOKIE;
         $token = isset($_COOKIE[$name]) ? (string) wp_unslash($_COOKIE[$name]) : '';
@@ -63,10 +69,10 @@ final class HCCS_Session_Auth {
         $admin_token = self::current_cookie_token('admin');
         $agent_token = self::current_cookie_token('agent');
         if ($scope === 'admin') {
-            if ($admin_token === '') return ($agent_token !== '') ? 0 : $user_id;
+            if ($admin_token === '') return 0;
             $resolved = HCCS_Sessions::resolve($admin_token, 'admin');
         } elseif ($scope === 'agent') {
-            if ($agent_token === '') return ($admin_token !== '') ? 0 : $user_id;
+            if ($agent_token === '') return 0;
             $resolved = HCCS_Sessions::resolve($agent_token, 'agent');
         } else {
             if ($admin_token !== '') {
@@ -74,7 +80,7 @@ final class HCCS_Session_Auth {
             } elseif ($agent_token !== '') {
                 $resolved = HCCS_Sessions::resolve($agent_token, 'agent');
             } else {
-                return $user_id;
+                return 0;
             }
         }
 
