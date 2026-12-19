@@ -381,6 +381,10 @@ final class HCCS_Teams {
             $wpdb->query('COMMIT');
             return array('assigned' => false, 'reason' => 'manual');
         }
+        if (!empty($thread['assignment_locked'])) {
+            $wpdb->query('COMMIT');
+            return array('assigned' => false, 'reason' => 'manual_override');
+        }
         if (!in_array($mode, array('team', 'pool', 'shared_pool'), true)) {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_route_invalid', __('The inbox has an invalid routing mode.', 'helpcenter-communication-suite'));
@@ -515,6 +519,7 @@ final class HCCS_Teams {
              FROM {$threads} t
              INNER JOIN {$routes} r ON r.inbox_id=t.inbox_id AND r.status='active'
              WHERE t.assigned_user_id IS NULL
+               AND t.assignment_locked=0
                AND t.status NOT IN ('closed','archived')
                AND r.route_mode IN ('team','pool','shared_pool')
              ORDER BY t.last_message_at ASC, t.thread_id ASC
