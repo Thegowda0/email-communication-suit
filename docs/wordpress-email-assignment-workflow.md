@@ -19,13 +19,13 @@ Manual assignment and manual unassignment are deliberate overrides of inbox auto
 
 The inbox routing rule itself is not changed by a per-thread assignment. Agent availability and capacity continue to apply to automatic assignment; a supervisor's manual assignment is an administrative override.
 
-Closed and archived threads cannot be assigned. The supervisor must first use a supported status workflow to make a thread active again.
+Closed conversations can be reopened by a supervisor from the queue. Archived threads remain read-only and cannot be assigned or reopened through this workflow.
 
 ## Agent workspace
 
 Agents use \`/workspace/\` and the **Assigned to me** and **Closed conversations** views. Agent thread queries remain scoped to the authenticated agent's own assignments. The existing supervisor visibility rule does not grant supervisor-only accounts access to the agent workspace; the user must also have the agent capability.
 
-Agent reply persistence still rechecks the current assignment while holding the thread row lock. A reassigned agent therefore cannot continue to reply using a previously loaded page.
+Agents can close an active conversation from its detail view. The close operation locks the thread and rechecks ownership, so a stale page cannot close a conversation after it has been reassigned. A supervisor can reopen a closed conversation from the admin queue; reopening returns it to the open queue without discarding its assignment. Agent reply persistence also rechecks current ownership under the thread lock, so a reassigned agent cannot continue replying from a previously loaded page.
 
 ## REST endpoints
 
