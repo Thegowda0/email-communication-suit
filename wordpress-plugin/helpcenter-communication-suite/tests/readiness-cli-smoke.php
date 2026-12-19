@@ -70,6 +70,23 @@ namespace {
         }
     }
 
+    final class HCCS_Integrations {
+        public static string $selected = 'smtp2go';
+        public static function mail_transport_status(): array {
+            return array(
+                'selected' => self::$selected,
+                'reason' => 'Test mail transport selected.',
+                'smtp2go_webhook_configured' => true,
+            );
+        }
+        public static function inbound_secret(bool $create = true): string {
+            return defined('HCCS_INBOUND_WEBHOOK_SECRET') ? HCCS_INBOUND_WEBHOOK_SECRET : '';
+        }
+        public static function smtp2go_webhook_token(bool $create = true): string {
+            return defined('HCCS_SMTP2GO_WEBHOOK_TOKEN') ? HCCS_SMTP2GO_WEBHOOK_TOKEN : '';
+        }
+    }
+
     function wp_next_scheduled(string $hook) {
         return !empty($GLOBALS['hccs_readiness_scheduled'][$hook]) ? time() + 60 : false;
     }
@@ -92,6 +109,16 @@ namespace {
     hccs_readiness_assert($pass['failed'] === 0 && $pass['warnings'] === 1, 'only cron execution remains a warning');
     hccs_readiness_assert($GLOBALS['wpdb']->writes === 0, 'the command performs no database writes');
     hccs_readiness_assert(count(WP_CLI::$warnings) === 1, 'the cron caveat is surfaced as a warning');
+
+    HCCS_Integrations::$selected = 'wordpress';
+    HCCS_Sender_Verification::$verified_senders = array();
+    HCCS_Readiness_CLI::run(array(), array('format' => 'json'));
+    $wordpress_mail = json_decode(end(WP_CLI::$lines), true);
+    $wordpress_sender_check = array_values(array_filter($wordpress_mail['checks'], static function ($check) { return $check['check'] === 'Sending inbox sender verification'; }));
+    hccs_readiness_assert($wordpress_mail['ready'] === true, 'the existing WordPress SMTP plugin transport is accepted without SMTP2GO sender verification');
+    hccs_readiness_assert(count($wordpress_sender_check) === 1 && $wordpress_sender_check[0]['state'] === 'PASS', 'WordPress mailer transport delegates sender verification to its active provider');
+    HCCS_Integrations::$selected = 'smtp2go';
+    HCCS_Sender_Verification::$verified_senders = array('support@verified.example.test');
 
     HCCS_Readiness_CLI::run(array(), array('format' => 'table'));
     hccs_readiness_assert(isset($GLOBALS['hccs_readiness_table_output']), 'table output uses WP-CLI formatter');
@@ -124,5 +151,5 @@ namespace {
     }
     hccs_readiness_assert($GLOBALS['wpdb']->writes === 0, 'sender verification preflight remains read-only');
 
-    echo "Readiness CLI smoke tests passed (14 assertions).\\n";
+    echo "Readiness CLI smoke tests passed (16 assertions).\\n";
 }
