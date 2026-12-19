@@ -272,10 +272,10 @@ final class HCCS_Portal {
                     $notice_type = 'error';
                 } else {
                     HCCS_Inboxes::audit('integration.settings_saved', 'integration', 0, array(
-                        'mail_transport' => sanitize_key($input['mail_transport']),
-                        'smtp2go_key_submitted' => $input['smtp2go_api_key'] !== '',
-                        'cloudflare_token_submitted' => $input['cloudflare_api_token'] !== '',
-                        'cloudflare_domain' => sanitize_text_field($input['cloudflare_domain']),
+                        'mail_transport' => sanitize_key((string) ($input['mail_transport'] ?? HCCS_Integrations::settings()['mail_transport'] ?? 'auto')),
+                        'smtp2go_key_submitted' => !empty($input['smtp2go_api_key']),
+                        'cloudflare_token_submitted' => !empty($input['cloudflare_api_token']),
+                        'cloudflare_domain' => sanitize_text_field((string) ($input['cloudflare_domain'] ?? '')),
                     ));
                     $notice = __('Integration settings saved securely. Secret values are encrypted and never shown again.', 'helpcenter-communication-suite');
                 }
