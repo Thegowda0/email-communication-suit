@@ -22,6 +22,7 @@ function update_option($key, $value, $autoload = null) {
 }
 function get_site_option($key, $default = false) { return $GLOBALS['hccs_test_site_options'][$key] ?? $default; }
 function is_multisite() { return false; }
+function absint($value) { return abs((int) $value); }
 function sanitize_key($value) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $value)); }
 function sanitize_text_field($value) { return trim(strip_tags((string) $value)); }
 function sanitize_email($value) { return filter_var((string) $value, FILTER_SANITIZE_EMAIL); }
