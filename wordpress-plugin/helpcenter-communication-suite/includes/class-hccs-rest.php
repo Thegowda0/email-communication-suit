@@ -89,6 +89,23 @@ final class HCCS_REST {
                 return is_user_logged_in() && HCCS_Authorization::can_access_agent_workspace();
             },
         ));
+        register_rest_route('hccs/v1', '/admin/threads', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'admin_threads'),
+            'permission_callback' => array(__CLASS__, 'admin_permission'),
+            'args' => array(
+                'view' => array('type' => 'string', 'enum' => array('unassigned', 'open', 'closed', 'all'), 'default' => 'unassigned'),
+            ),
+        ));
+        register_rest_route('hccs/v1', '/admin/threads/(?P<thread_id>\d+)/assignment', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'admin_assign_thread'),
+            'permission_callback' => array(__CLASS__, 'admin_permission'),
+            'args' => array(
+                'thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+                'assigned_user_id' => array('type' => 'integer', 'required' => true, 'minimum' => 0),
+            ),
+        ));
         register_rest_route('hccs/v1', '/admin/pools', array(
             array('methods'=>WP_REST_Server::READABLE,'callback'=>array(__CLASS__,'admin_pools'),'permission_callback'=>array(__CLASS__,'admin_permission')),
             array('methods'=>WP_REST_Server::CREATABLE,'callback'=>array(__CLASS__,'admin_create_pool'),'permission_callback'=>array(__CLASS__,'admin_permission'),'args'=>array('pool_name'=>array('type'=>'string','required'=>true,'minLength'=>1,'maxLength'=>100),'pool_key'=>array('type'=>'string','maxLength'=>90))),
@@ -290,6 +307,26 @@ final class HCCS_REST {
 
     public static function admin_permission(): bool {
         return is_user_logged_in() && HCCS_Authorization::can_manage_suite();
+    }
+
+    public static function admin_threads(WP_REST_Request $request): WP_REST_Response {
+        $view = sanitize_key((string) $request->get_param('view'));
+        if (!in_array($view, array('unassigned', 'open', 'closed', 'all'), true)) $view = 'unassigned';
+        return new WP_REST_Response(array(
+            'items' => HCCS_Threads::for_admin($view),
+            'view' => $view,
+        ), 200);
+    }
+
+    public static function admin_assign_thread(WP_REST_Request $request) {
+        $thread_id = absint($request->get_param('thread_id'));
+        $assigned_user_id = (int) $request->get_param('assigned_user_id');
+        if ($thread_id < 1 || $assigned_user_id < 0) {
+            return new WP_Error('hccs_assignment_invalid', __('Select a valid conversation and agent.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $result = HCCS_Threads::assign_to_agent($thread_id, $assigned_user_id);
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result, 200);
     }
 
     public static function admin_pools(): WP_REST_Response {
