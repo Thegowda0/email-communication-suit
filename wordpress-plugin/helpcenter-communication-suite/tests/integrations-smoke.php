@@ -11,6 +11,8 @@ $GLOBALS['hccs_test_http'] = array();
 $GLOBALS['hccs_test_mail'] = array();
 $GLOBALS['hccs_test_cloudflare_mx'] = array();
 $GLOBALS['hccs_test_cloudflare_mx_error'] = false;
+$GLOBALS['hccs_test_cloudflare_routing_enabled'] = false;
+$GLOBALS['hccs_test_cloudflare_rules'] = array();
 
 function __($text, $domain = null) { return $text; }
 function wp_salt($scheme = 'auth') { return 'test-wordpress-salt-' . $scheme . '-that-is-long-enough'; }
@@ -79,10 +81,20 @@ function wp_remote_request($url, $args) {
         }
         return array('response' => array('code' => 200), 'body' => wp_json_encode(array('success' => true, 'result' => $GLOBALS['hccs_test_cloudflare_mx'])));
     }
+    if (str_ends_with($url, '/email/routing')) {
+        return array('response' => array('code' => 200), 'body' => wp_json_encode(array('success'=>true,'result'=>array('enabled'=>$GLOBALS['hccs_test_cloudflare_routing_enabled'],'status'=>$GLOBALS['hccs_test_cloudflare_routing_enabled'] ? 'ready' : 'unconfigured'))));
+    }
     if (strpos($url, '/email/routing/rules') !== false) {
-        return array('response' => array('code' => 200), 'body' => '{"success":true,"result":[]}');
+        if (strtoupper((string) ($args['method'] ?? 'GET')) === 'POST') {
+            $rule = json_decode((string) ($args['body'] ?? ''), true);
+            $rule['id'] = 'test-route-' . (count($GLOBALS['hccs_test_cloudflare_rules']) + 1);
+            $GLOBALS['hccs_test_cloudflare_rules'][] = $rule;
+            return array('response' => array('code' => 200), 'body' => wp_json_encode(array('success'=>true,'result'=>$rule)));
+        }
+        return array('response' => array('code' => 200), 'body' => wp_json_encode(array('success'=>true,'result'=>$GLOBALS['hccs_test_cloudflare_rules'])));
     }
     if (str_ends_with($url, '/email/routing/dns')) {
+        $GLOBALS['hccs_test_cloudflare_routing_enabled'] = true;
         return array('response' => array('code' => 200), 'body' => '{"success":true,"result":{"enabled":true,"status":"ready"}}');
     }
     if (strpos($url, '/workers/scripts/hccs-email-ingress') !== false) {
@@ -264,4 +276,14 @@ hccs_integrations_assert(count($route_calls) === 1, 'Cloudflare setup creates on
 $route_payload = json_decode((string) $route_calls[0]['args']['body'], true);
 hccs_integrations_assert(($route_payload['matchers'][0]['value'] ?? '') === 'support@example.test' && ($route_payload['actions'][0]['type'] ?? '') === 'worker', 'the receiving address is routed to the deployed Worker');
 
-echo "Integration smoke tests passed (39 assertions).\n";
+
+$dns_before_rerun = count($dns_changes);
+$routes_before_rerun = count($route_calls);
+$rerun = HCCS_Integrations::setup_cloudflare_email_routing(true);
+hccs_integrations_assert(!is_wp_error($rerun) && $rerun['already_configured'] === array('support@example.test'), 'rerunning Cloudflare setup recognises an already configured Worker route');
+$dns_after_rerun = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return str_ends_with($call['url'], '/email/routing/dns'); }));
+$route_posts_after_rerun = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return str_ends_with($call['url'], '/email/routing/rules') && strtoupper((string) ($call['args']['method'] ?? 'GET')) === 'POST'; }));
+hccs_integrations_assert(count($dns_after_rerun) === $dns_before_rerun, 'rerunning setup does not re-enable Email Routing or repeat MX changes');
+hccs_integrations_assert(count($route_posts_after_rerun) === $routes_before_rerun, 'rerunning setup does not create duplicate recipient rules');
+
+echo "Integration smoke tests passed (42 assertions).\n";
