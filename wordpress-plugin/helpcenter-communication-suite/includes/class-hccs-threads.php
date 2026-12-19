@@ -65,7 +65,7 @@ final class HCCS_Threads {
         $now = current_time('mysql', true);
         $wpdb->query('START TRANSACTION');
         $thread = $wpdb->get_row($wpdb->prepare(
-            "SELECT thread_id, assigned_user_id, assigned_team_id, status
+            "SELECT thread_id, assigned_user_id, assigned_team_id, assignment_locked, status
              FROM {$table} WHERE thread_id=%d FOR UPDATE",
             $thread_id
         ), ARRAY_A);
@@ -103,9 +103,18 @@ final class HCCS_Threads {
             array('%d', '%d', '%s'),
             array('%d')
         );
-        if ($updated !== 1) {
+        if ($updated === false) {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_assignment_save', __('The conversation assignment could not be saved. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $persisted = $wpdb->get_row($wpdb->prepare(
+            "SELECT assigned_user_id, assignment_locked FROM {$table} WHERE thread_id=%d",
+            $thread_id
+        ), ARRAY_A);
+        $persisted_user_id = (int) ($persisted['assigned_user_id'] ?? 0);
+        if (!$persisted || $persisted_user_id !== $assigned_user_id || empty($persisted['assignment_locked'])) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_assignment_save', __('The conversation assignment could not be verified after saving. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 500));
         }
 
         $wpdb->query('COMMIT');
