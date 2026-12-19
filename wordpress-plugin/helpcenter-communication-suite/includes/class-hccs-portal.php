@@ -170,7 +170,7 @@ final class HCCS_Portal {
 
     private static function admin_workspace(): void {
         $view = sanitize_key(wp_unslash($_GET['view'] ?? 'overview'));
-        if (!in_array($view, array('overview', 'conversations', 'inboxes', 'teams', 'delivery', 'delivery-events', 'audit', 'integration', 'senders', 'attachments'), true)) $view = 'overview';
+        if (!in_array($view, array('overview', 'conversations', 'inboxes', 'teams', 'delivery', 'delivery-events', 'audit', 'integration', 'senders', 'attachments', 'inbound-log', 'retention', 'health'), true)) $view = 'overview';
         $notice = '';
         $notice_type = 'success';
 
@@ -397,6 +397,33 @@ final class HCCS_Portal {
                         : __('The sender identity has been registered with SMTP2GO. Complete the displayed DNS/email verification with your provider, then refresh its status here.', 'helpcenter-communication-suite');
                     if (!$verified) $notice_type = 'warning';
                 }
+            } elseif ($action === 'save_retention_policy') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_retention')) {
+                    wp_die(esc_html__('The retention policy form expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'retention';
+                $input = is_array($_POST['retention'] ?? null) ? wp_unslash($_POST['retention']) : array();
+                $retention = array();
+                foreach (array('audit_days', 'quarantine_days', 'inbound_event_days') as $key) {
+                    $value = absint($input[$key] ?? 0);
+                    $retention[$key] = in_array($value, array(0, 30, 90, 180, 365), true) ? $value : 0;
+                }
+                update_option('hccs_retention_policy', $retention, false);
+                HCCS_Inboxes::audit('retention.policy_updated', 'retention_policy', 0, $retention);
+                $notice = __('Retention policy settings saved.', 'helpcenter-communication-suite');
+            } elseif ($action === 'cleanup_inbound_events') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_retention_cleanup')) {
+                    wp_die(esc_html__('The cleanup request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'retention';
+                $result = HCCS_Retention_Admin::cleanup_events_for_portal(get_current_user_id());
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $notice = sprintf(__('Deleted %1$d old inbound diagnostic event(s).', 'helpcenter-communication-suite'), (int) $result['deleted']);
+                    if (!empty($result['remaining_batch'])) $notice .= ' ' . __('The 1,000-row batch limit was reached; review the updated preview before running cleanup again.', 'helpcenter-communication-suite');
+                }
             } elseif ($action === 'rescan_attachment') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_attachment_rescan')) {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
@@ -523,7 +550,7 @@ final class HCCS_Portal {
 
         self::html_start(__('Communication Suite administration', 'helpcenter-communication-suite'));
         self::portal_header('admin');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'conversations' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'conversations', home_url('/control/'))) . '">' . esc_html__('Conversations', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery-events' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery-events', home_url('/control/'))) . '">' . esc_html__('Delivery events', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'audit' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'audit', home_url('/control/'))) . '">' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'integration' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'integration', home_url('/control/'))) . '">' . esc_html__('Integration', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'senders' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'senders', home_url('/control/'))) . '">' . esc_html__('Sender verification', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'conversations' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'conversations', home_url('/control/'))) . '">' . esc_html__('Conversations', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery-events' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery-events', home_url('/control/'))) . '">' . esc_html__('Delivery events', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'audit' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'audit', home_url('/control/'))) . '">' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'integration' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'integration', home_url('/control/'))) . '">' . esc_html__('Integration', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'senders' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'senders', home_url('/control/'))) . '">' . esc_html__('Sender verification', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inbound-log' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inbound-log', home_url('/control/'))) . '">' . esc_html__('Inbound log', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'retention' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'retention', home_url('/control/'))) . '">' . esc_html__('Retention', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'health' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'health', home_url('/control/'))) . '">' . esc_html__('System health', 'helpcenter-communication-suite') . '</a></nav>';
         if ($notice !== '') echo '<div class="hccs-notice ' . esc_attr($notice_type) . '">' . esc_html($notice) . '</div>';
 
         if ($view === 'conversations') {
@@ -544,6 +571,12 @@ final class HCCS_Portal {
             self::admin_senders_screen();
         } elseif ($view === 'attachments') {
             self::admin_attachment_security_screen();
+        } elseif ($view === 'inbound-log') {
+            self::admin_inbound_log_screen();
+        } elseif ($view === 'retention') {
+            self::admin_retention_screen();
+        } elseif ($view === 'health') {
+            self::admin_health_screen();
         } else {
             global $wpdb;
             $table = $wpdb->prefix . 'hccs_inboxes';
