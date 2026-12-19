@@ -1082,9 +1082,12 @@ final class HCCS_Portal {
         $webhook_ready = !empty($settings['smtp2go_webhook_configured']);
         $cloudflare_token_ready = !empty($settings['cloudflare_api_token_configured']);
         $cloudflare_connected = !empty($settings['cloudflare_zone_id']) && $cloudflare_token_ready;
-        $mx_records = $cloudflare_connected ? HCCS_Integrations::cloudflare_mx_records() : array();
+        $mx_result = $cloudflare_connected ? HCCS_Integrations::cloudflare_mx_records() : array();
+        $mx_error = is_wp_error($mx_result) ? $mx_result->get_error_message() : '';
+        $mx_records = is_array($mx_result) ? $mx_result : array();
         $external_mx = array_values(array_filter($mx_records, static function ($record) {
-            return stripos((string) ($record['target'] ?? ''), '.mx.cloudflare.net') === false;
+            $target = rtrim(strtolower((string) ($record['target'] ?? '')), '.');
+            return $target !== '' && substr($target, -strlen('.mx.cloudflare.net')) !== '.mx.cloudflare.net';
         }));
         $worker_status = sanitize_key((string) ($settings['cloudflare_worker_status'] ?? 'not_deployed'));
         echo '<h1>' . esc_html__('Integrations & setup', 'helpcenter-communication-suite') . '</h1>';
@@ -1172,15 +1175,18 @@ final class HCCS_Portal {
             } else {
                 echo '<p class="hccs-muted">' . esc_html__('No MX records were returned by Cloudflare, or the zone has not been configured for email routing.', 'helpcenter-communication-suite') . '</p>';
             }
-            if ($external_mx) {
-                echo '<div class="hccs-notice error"><strong>' . esc_html__('Existing external mail routing detected.', 'helpcenter-communication-suite') . '</strong> ' . esc_html__('Enabling Cloudflare Email Routing changes inbound MX routing for the whole domain, not just these inboxes. If Google Workspace, Microsoft 365 or another provider currently receives email for this domain, stop and plan the migration before continuing.', 'helpcenter-communication-suite') . '</div>';
+            if ($mx_error !== '') {
+                echo '<div class="hccs-notice error"><strong>' . esc_html__('MX preflight could not be completed.', 'helpcenter-communication-suite') . '</strong> ' . esc_html($mx_error) . ' ' . esc_html__('The setup action is disabled until DNS records can be read.', 'helpcenter-communication-suite') . '</div>';
+            } elseif ($external_mx) {
+                echo '<div class="hccs-notice error"><strong>' . esc_html__('Existing external mail routing detected — setup blocked.', 'helpcenter-communication-suite') . '</strong> ' . esc_html__('Cloudflare Email Routing onboarding does not accept non-Cloudflare MX records. This plugin will not remove or overwrite them. Keep your current inbound provider, use a dedicated receiving subdomain, or complete a planned migration before trying again.', 'helpcenter-communication-suite') . '</div>';
+            } else {
+                echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" class="hccs-form" style="margin-top:18px">';
+                echo '<input type="hidden" name="hccs_portal_action" value="setup_cloudflare_inbound">';
+                wp_nonce_field('hccs_portal_cloudflare_setup', 'hccs_portal_nonce');
+                echo '<label class="hccs-checks"><input type="checkbox" name="confirm_cloudflare_dns_change" value="1" required> ' . esc_html__('I reviewed the MX records above and approve Cloudflare Email Routing to add and lock its MX/SPF records for this domain. This may affect every inbound address at the domain.', 'helpcenter-communication-suite') . '</label>';
+                echo '<button class="hccs-button" type="submit">' . esc_html__('Deploy Worker and configure receiving inbox routes', 'helpcenter-communication-suite') . '</button></form>';
+                echo '<p class="hccs-muted">' . esc_html__('The setup wizard creates routes only for active receiving inboxes on the domain above. Existing non-Worker routing rules are not overwritten; conflicts are reported for review.', 'helpcenter-communication-suite') . '</p>';
             }
-            echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" class="hccs-form" style="margin-top:18px">';
-            echo '<input type="hidden" name="hccs_portal_action" value="setup_cloudflare_inbound">';
-            wp_nonce_field('hccs_portal_cloudflare_setup', 'hccs_portal_nonce');
-            echo '<label class="hccs-checks"><input type="checkbox" name="confirm_cloudflare_dns_change" value="1" required> ' . esc_html__('I understand that enabling Cloudflare Email Routing may change MX records and affect all inbound email addresses on this domain. I have checked the current MX records and approve the change.', 'helpcenter-communication-suite') . '</label>';
-            echo '<button class="hccs-button" type="submit">' . esc_html__('Deploy Worker and configure receiving inbox routes', 'helpcenter-communication-suite') . '</button></form>';
-            echo '<p class="hccs-muted">' . esc_html__('The setup wizard creates routes only for active receiving inboxes on the domain above. Existing non-Worker routing rules are not overwritten; conflicts are reported for review.', 'helpcenter-communication-suite') . '</p>';
         }
         echo '</section>';
 
