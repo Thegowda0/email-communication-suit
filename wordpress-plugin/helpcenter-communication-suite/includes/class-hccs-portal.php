@@ -151,7 +151,12 @@ final class HCCS_Portal {
         echo '<label>' . esc_html__('Username or email', 'helpcenter-communication-suite') . '<input name="log" type="text" autocomplete="username" required></label>';
         echo '<label>' . esc_html__('Password', 'helpcenter-communication-suite') . '<input name="pwd" type="password" autocomplete="current-password" required></label>';
         echo '<label class="hccs-remember"><input name="rememberme" type="checkbox" value="1"> ' . esc_html__('Remember me', 'helpcenter-communication-suite') . '</label>';
-        echo '<button type="submit">' . esc_html__('Sign in', 'helpcenter-communication-suite') . '</button></form></main>';
+        echo '<button type="submit">' . esc_html__('Sign in', 'helpcenter-communication-suite') . '</button></form>';
+        // Use WordPress's existing password-reset flow; reset completion runs
+        // the normal password hooks that revoke every scoped suite session.
+        $recovery_url = wp_lostpassword_url(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/login/'));
+        echo '<p class="hccs-password-recovery"><a href="' . esc_url($recovery_url) . '">' . esc_html__('Forgot your password?', 'helpcenter-communication-suite') . '</a></p>';
+        echo '</main>';
         self::html_end();
     }
 
