@@ -405,7 +405,7 @@ final class HCCS_Internal_Messaging {
 
     private static function eligible_agent(int $user_id): bool {
         $user = get_user_by('id', $user_id);
-        return $user instanceof WP_User && HCCS_Authorization::can_access_agent_workspace($user);
+        return $user instanceof WP_User && HCCS_Authorization::can_access_internal_messaging($user);
     }
 
     private static function is_participant(int $conversation_id, int $user_id): bool {
