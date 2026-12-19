@@ -32,6 +32,8 @@
 - [x] Locked From address from the original receiving inbox.
 - [ ] Delivery/bounce/complaint status webhooks and reconciliation.
 - [x] Standalone control-centre delivery-event history, matched/unmatched filtering and manual reconciliation.
+- [x] Standalone control centre is the sole Communication Suite management UI; legacy wp-admin page links redirect there.
+- [x] Administrator/supervisor privileges are separated from agent email-desk access; internal staff messaging remains separately authorized.
 - [ ] Admin CRUD for teams, agents, pools and routes.
 - [ ] Availability, workload and fair round-robin assignment tests.
 
