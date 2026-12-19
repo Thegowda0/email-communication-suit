@@ -2,6 +2,9 @@
 
 ## 0.1.3 — Unreleased
 
+- Add a password-recovery link to both standalone portal sign-in pages, reusing WordPress's existing reset flow so password changes continue to invalidate scoped sessions.
+- Fix scoped logout cookie cleanup so request-local cookie state is cleared even after response headers have been sent.
+
 - Add scoped HttpOnly admin and agent session cookies and a request-identity bridge for standalone portal pages and protected REST routes; enforce route-scope isolation and same-origin plus per-session CSRF nonce checks on session-authenticated REST mutations.
 - Switch portal sign-in/sign-out to issue and revoke scoped sessions without issuing or clearing WordPress authentication cookies.
 - Add integration coverage for admin/agent route separation and supervisor access to internal staff messaging.
