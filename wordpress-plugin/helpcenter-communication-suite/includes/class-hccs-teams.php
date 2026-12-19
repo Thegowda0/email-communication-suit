@@ -367,6 +367,10 @@ final class HCCS_Teams {
             $wpdb->query('COMMIT');
             return array('assigned' => false, 'reason' => 'not_open');
         }
+        if (!empty($thread['assignment_locked'])) {
+            $wpdb->query('COMMIT');
+            return array('assigned' => false, 'reason' => 'manual_override');
+        }
 
         $route = $wpdb->get_row($wpdb->prepare(
             "SELECT * FROM {$routes} WHERE inbox_id=%d AND status='active' ORDER BY route_id DESC LIMIT 1 FOR UPDATE",
@@ -380,10 +384,6 @@ final class HCCS_Teams {
         if ($mode === 'manual') {
             $wpdb->query('COMMIT');
             return array('assigned' => false, 'reason' => 'manual');
-        }
-        if (!empty($thread['assignment_locked'])) {
-            $wpdb->query('COMMIT');
-            return array('assigned' => false, 'reason' => 'manual_override');
         }
         if (!in_array($mode, array('team', 'pool', 'shared_pool'), true)) {
             $wpdb->query('ROLLBACK');
