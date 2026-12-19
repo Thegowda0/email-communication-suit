@@ -2021,7 +2021,8 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/admin/inboxes';
             $_SERVER['REQUEST_METHOD'] = 'POST';
             $_SERVER['HTTP_ORIGIN'] = home_url('/');
-            $_SERVER['HTTP_X_WP_NONCE'] = wp_create_nonce('wp_rest');
+            $this->assertSame((int) $user_id, HCCS_Session_Auth::determine_current_user(0));
+            $_SERVER['HTTP_X_WP_NONCE'] = HCCS_Session_Auth::create_rest_nonce();
 
             $accepted = HCCS_Session_Auth::authenticate_rest_session(null);
             $this->assertTrue($accepted === true);
