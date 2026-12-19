@@ -103,13 +103,11 @@ final class HCCS_Sessions {
     public static function revoke(string $token): bool {
         if (!preg_match('/^[A-Za-z0-9_-]{40,64}$/', $token)) return false;
         global $wpdb;
-        $updated = $wpdb->update(
-            $wpdb->prefix . 'hccs_sessions',
-            array('revoked_at' => gmdate('Y-m-d H:i:s')),
-            array('session_token_hash' => hash('sha256', $token), 'revoked_at' => null),
-            array('%s'),
-            array('%s', '%s')
-        );
+        $updated = $wpdb->query($wpdb->prepare(
+            "UPDATE {$wpdb->prefix}hccs_sessions SET revoked_at=%s WHERE session_token_hash=%s AND revoked_at IS NULL",
+            gmdate('Y-m-d H:i:s'),
+            hash('sha256', $token)
+        ));
         return $updated === 1;
     }
 
@@ -117,25 +115,23 @@ final class HCCS_Sessions {
         if ($user_id < 1 || ($scope !== null && !in_array($scope, array('admin', 'agent'), true))) return 0;
         global $wpdb;
         $table = $wpdb->prefix . 'hccs_sessions';
-        $where = array('user_id' => $user_id, 'revoked_at' => null);
-        $formats = array('%d', '%s');
+        $sql = "UPDATE {$table} SET revoked_at=%s WHERE user_id=%d AND revoked_at IS NULL";
+        $args = array(gmdate('Y-m-d H:i:s'), $user_id);
         if ($scope !== null) {
-            $where['session_scope'] = $scope;
-            $formats[] = '%s';
+            $sql .= " AND session_scope=%s";
+            $args[] = $scope;
         }
-        return max(0, (int) $wpdb->update($table, array('revoked_at' => gmdate('Y-m-d H:i:s')), $where, array('%s'), $formats));
+        return max(0, (int) $wpdb->query($wpdb->prepare($sql, $args)));
     }
 
     private static function revoke_id(int $session_id): void {
         if ($session_id < 1) return;
         global $wpdb;
-        $wpdb->update(
-            $wpdb->prefix . 'hccs_sessions',
-            array('revoked_at' => gmdate('Y-m-d H:i:s')),
-            array('session_id' => $session_id, 'revoked_at' => null),
-            array('%s'),
-            array('%d', '%s')
-        );
+        $wpdb->query($wpdb->prepare(
+            "UPDATE {$wpdb->prefix}hccs_sessions SET revoked_at=%s WHERE session_id=%d AND revoked_at IS NULL",
+            gmdate('Y-m-d H:i:s'),
+            $session_id
+        ));
     }
 
     private static function user_can_scope($user, string $scope): bool {
