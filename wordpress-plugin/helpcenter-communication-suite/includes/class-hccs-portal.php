@@ -260,7 +260,10 @@ final class HCCS_Portal {
                 $view = 'integration';
                 $input = array();
                 foreach (array('mail_transport', 'smtp2go_api_key', 'cloudflare_api_token', 'cloudflare_account_id', 'cloudflare_domain', 'cloudflare_worker_name', 'clamav_enabled', 'clamav_socket', 'clamav_timeout') as $field) {
-                    $value = $_POST[$field] ?? '';
+                    if (!array_key_exists($field, $_POST)) {
+                        continue;
+                    }
+                    $value = $_POST[$field];
                     $input[$field] = is_scalar($value) ? (string) wp_unslash($value) : '';
                 }
                 $saved = HCCS_Integrations::save_from_admin($input);
