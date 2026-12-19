@@ -4,9 +4,9 @@ if (!defined('ABSPATH')) { exit; }
 /**
  * Opaque, revocable Communication Suite session primitives.
  *
- * This class deliberately does not set cookies or replace WordPress request
- * identity yet. Portal, REST and attachment integration is performed as one
- * coordinated follow-up so a partially migrated request cannot bypass checks.
+ * This class owns token creation, persistence, resolution and revocation.
+ * Cookie handling and WordPress request identity bridging live in
+ * HCCS_Session_Auth so session storage remains independent of transport.
  */
 final class HCCS_Sessions {
     public const TOKEN_BYTES = 32;
