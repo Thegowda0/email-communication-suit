@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           PLUGIN_FILE="wordpress-plugin/helpcenter-communication-suite/helpcenter-communication-suite.php"
-          VERSION="$(awk -F': ' '/^[[:space:]]*\\* Version:/ {print $2; exit}' "$PLUGIN_FILE" | tr -d '\r')"
+          VERSION="$(awk -F': ' '/Version:/ {print $2; exit}' "$PLUGIN_FILE" | tr -d '\r')"
           test -n "$VERSION"
           TAG_NAME="${TAG_NAME_INPUT:-v$VERSION}"
           TARGET_REF="${TARGET_REF_INPUT:-$GITHUB_SHA}"
