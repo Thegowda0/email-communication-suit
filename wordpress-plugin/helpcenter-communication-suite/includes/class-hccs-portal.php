@@ -332,11 +332,11 @@ final class HCCS_Portal {
             ));
         }
         $customer = $wpdb->get_results(
-            "SELECT attachment_id,file_name,mime_type,file_size,scan_status,created_at,'customer email' AS attachment_kind FROM {$customer_table} ORDER BY attachment_id DESC LIMIT 50",
+            "SELECT attachment_id,file_name,mime_type,file_size,scan_status,created_at,'customer' AS attachment_kind FROM {$customer_table} ORDER BY attachment_id DESC LIMIT 50",
             ARRAY_A
         );
         $internal = $wpdb->get_results(
-            "SELECT attachment_id,file_name,mime_type,file_size,scan_status,created_at,'internal chat' AS attachment_kind FROM {$internal_table} ORDER BY attachment_id DESC LIMIT 50",
+            "SELECT attachment_id,file_name,mime_type,file_size,scan_status,created_at,'internal' AS attachment_kind FROM {$internal_table} ORDER BY attachment_id DESC LIMIT 50",
             ARRAY_A
         );
         $rows = array_merge($customer ?: array(), $internal ?: array());
@@ -357,7 +357,8 @@ final class HCCS_Portal {
         if (!$rows) echo '<tr><td colspan="6">' . esc_html__('No attachments have been uploaded.', 'helpcenter-communication-suite') . '</td></tr>';
         foreach ($rows as $row) {
             echo '<tr><td>' . esc_html((string) $row['file_name']) . '<small>#' . esc_html((string) $row['attachment_id']) . '</small></td>';
-            echo '<td>' . esc_html((string) $row['attachment_kind']) . '</td><td>' . esc_html((string) $row['mime_type']) . '<small>' . esc_html(size_format((int) $row['file_size'])) . '</small></td>';
+            $source_label = $row['attachment_kind'] === 'customer' ? __('Customer email', 'helpcenter-communication-suite') : __('Internal chat', 'helpcenter-communication-suite');
+            echo '<td>' . esc_html($source_label) . '</td><td>' . esc_html((string) $row['mime_type']) . '<small>' . esc_html(size_format((int) $row['file_size'])) . '</small></td>';
             echo '<td>' . esc_html(ucfirst((string) $row['scan_status'])) . '</td><td>' . esc_html((string) $row['created_at']) . '</td><td>';
             echo '<form method="post" action="' . esc_url(home_url('/control/')) . '"><input type="hidden" name="hccs_portal_action" value="rescan_attachment"><input type="hidden" name="attachment_id" value="' . esc_attr((string) $row['attachment_id']) . '"><input type="hidden" name="attachment_kind" value="' . esc_attr((string) $row['attachment_kind']) . '">';
             wp_nonce_field('hccs_portal_attachment_rescan', 'hccs_portal_nonce');
