@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3 — Unreleased
+
+- Removed the embedded Communication Suite menu from wp-admin; the standalone `/control/` portal is the only supported management UI.
+- Redirected legacy Communication Suite wp-admin page URLs to `/control/` after administrator authorization.
+- Separated agent email-desk access from administrator/supervisor permissions; supervisor status alone no longer grants access to agent thread APIs or `/workspace/`.
+- Preserved supervisor access to internal staff conversations, group membership management and internal attachment downloads through a distinct staff-messaging permission.
+- Added integration coverage for administrator/agent route and REST permission separation.
+
 ## 0.1.2 — Unreleased
 
 - Added standalone control-centre delivery-event history with matched/unmatched filters and nonce-protected manual reconciliation.
@@ -7,7 +15,7 @@
 - Added standalone audit-chain verification and filtered CSV export with spreadsheet-formula neutralization.
 - Added standalone integration settings for the dedicated HTTPS Cloudflare Worker URL and server-side credential readiness indicators; secret values are never displayed or stored in options.
 - Recorded integration URL changes in the operational audit trail.
-- Preserved existing WordPress admin screens and compatibility routes.
+- Preserved existing route aliases and backend action compatibility; the management UI is moving to the standalone control centre.
 
 - Added canonical standalone agent workspace routes: `/workspace/` and `/workspace/login/`.
 - Added canonical standalone administrator control-centre routes: `/control/` and `/control/login/`.
