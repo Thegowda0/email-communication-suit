@@ -2900,6 +2900,88 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
 
 
 
+    public function test_smtp2go_message_id_webhook_matches_before_provider_email_id_is_known(): void {
+        global $wpdb;
+        $now = current_time('mysql', true);
+        $inbox_address = 'early-webhook-' . strtolower(wp_generate_password(10, false, false)) . '@example.net';
+        $customer_address = 'early-webhook-customer@example.org';
+        $provider_message_id = '<early-webhook-' . wp_generate_uuid4() . '@example.net>';
+        $provider_event_id = 'early-webhook-event-' . wp_generate_uuid4();
+
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $inbox_address,
+            'display_name' => 'Early SMTP2GO webhook test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+            'customer_email' => $customer_address,
+            'customer_name' => 'Early webhook customer',
+            'subject' => 'Webhook before send response',
+            'inbox_id' => $inbox_id,
+            'status' => 'open',
+            'priority' => 'normal',
+            'last_message_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ));
+        $thread_id = (int) $wpdb->insert_id;
+        $wpdb->insert($wpdb->prefix . 'hccs_messages', array(
+            'thread_id' => $thread_id,
+            'provider_message_id' => $provider_message_id,
+            'sender_email' => $inbox_address,
+            'recipient_email' => $customer_address,
+            'subject' => 'Webhook before send response',
+            'text_body' => 'Test outbound message.',
+            'direction' => 'outbound',
+            'visibility' => 'customer',
+            'delivery_status' => 'queued',
+            'provider_delivery_status' => 'unknown',
+            'created_at' => $now,
+        ));
+        $message_id = (int) $wpdb->insert_id;
+
+        try {
+            $request = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $request->set_header('content-type', 'application/json');
+            $request->set_body(wp_json_encode(array(
+                'event' => 'delivered',
+                'id' => $provider_event_id,
+                'message-id' => $provider_message_id,
+                'rcpt' => $customer_address,
+                'message' => 'SMTP2GO reported delivery before the send API response was stored.',
+            )));
+
+            $response = HCCS_Delivery_Webhook::receive($request);
+            $this->assertSame(200, $response->get_status());
+            $this->assertTrue($response->get_data()['matched']);
+            $this->assertSame($message_id, (int) $response->get_data()['message_id']);
+
+            $event = $wpdb->get_row($wpdb->prepare(
+                "SELECT message_id,provider_message_id,provider_email_id FROM {$wpdb->prefix}hccs_delivery_events WHERE provider_event_id=%s",
+                $provider_event_id
+            ), ARRAY_A);
+            $this->assertSame($message_id, (int) $event['message_id']);
+            $this->assertSame($provider_message_id, $event['provider_message_id']);
+            $this->assertNull($event['provider_email_id']);
+
+            $message = $wpdb->get_row($wpdb->prepare(
+                "SELECT delivery_status,provider_delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ), ARRAY_A);
+            $this->assertSame('delivered', $message['delivery_status']);
+            $this->assertSame('delivered', $message['provider_delivery_status']);
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_delivery_events', array('provider_event_id' => $provider_event_id), array('%s'));
+            if ($message_id) $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            if ($thread_id) $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+        }
+    }
+
     public function test_end_to_end_inbound_agent_reply_smtp_delivery_customer_reply_and_closure(): void {
         global $wpdb;
         if (!defined('HCCS_SMTP2GO_API_KEY')) {

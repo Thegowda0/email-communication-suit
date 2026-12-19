@@ -145,6 +145,19 @@ final class HCCS_Delivery_Webhook {
         ), array('message_id' => $message_id), array('%s','%s'), array('%d')) !== false;
     }
 
+    /**
+     * Preserve the RFC Message-ID delimiters used by outbound messages.
+     * sanitize_text_field() strips angle-bracketed values as HTML tags, which
+     * prevents an early SMTP2GO webhook from matching before email_id is saved.
+     */
+    private static function normalize_provider_message_id(string $value): string {
+        $value = (string) preg_replace('/[\\x00-\\x20\\x7f]/', '', trim($value));
+        if ($value === '' || !preg_match('/<[^<>]{1,253}>/', $value, $match)) {
+            return '';
+        }
+        return substr($match[0], 0, 255);
+    }
+
     public static function receive(WP_REST_Request $request): WP_REST_Response {
         global $wpdb;
         $payload = $request->get_json_params();
@@ -160,7 +173,7 @@ final class HCCS_Delivery_Webhook {
         }
         $provider_event_id = sanitize_text_field((string) ($payload['id'] ?? ''));
         $provider_email_id = sanitize_text_field((string) ($payload['email_id'] ?? ''));
-        $provider_message_id = sanitize_text_field((string) ($payload['message-id'] ?? $payload['message_id'] ?? ''));
+        $provider_message_id = self::normalize_provider_message_id((string) ($payload['message-id'] ?? $payload['message_id'] ?? ''));
         $recipient = sanitize_email((string) ($payload['rcpt'] ?? ''));
         $detail = sanitize_textarea_field((string) ($payload['message'] ?? ''));
         $event_time_raw = sanitize_text_field((string) ($payload['time'] ?? ''));

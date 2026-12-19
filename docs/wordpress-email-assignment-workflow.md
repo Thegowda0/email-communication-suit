@@ -99,3 +99,6 @@ The WordPress database integration suite includes `test_end_to_end_inbound_agent
 6. The agent closes the thread, a supervisor reopens it, and the agent closes it again.
 
 This is an automated integration test rather than a live-provider acceptance test. It validates the WordPress workflow, worker state transitions, webhook authentication and email threading without sending real customer messages. Live SMTP2GO account verification, provider-side delivery and actual mailbox receipt still require a separately controlled staging test with approved test addresses.
+
+
+The delivery-event regression coverage also verifies the early-webhook case: SMTP2GO may report a delivery using the RFC `Message-ID` before the send API response (and its provider `email_id`) has been persisted. The webhook receiver preserves the angle-bracketed identifier, correlates the event to the queued message, and applies the provider state without waiting for the second identifier. This remains a mocked integration test; it does not contact SMTP2GO or send live mail.
