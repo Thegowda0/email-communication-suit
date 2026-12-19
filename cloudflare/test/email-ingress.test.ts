@@ -29,7 +29,9 @@ afterEach(() => {
 
 describe("Cloudflare inbound email transport", () => {
   it("forwards untouched raw MIME as base64 with the WordPress HMAC contract", async () => {
-    const raw = "From: customer@example.net\r\nTo: contact@example.com\r\nSubject: Hello\r\n\r\nOriginal body.";
+    const raw = "Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\n"
+      + "Authentication-Results: sender.example; dmarc=fail\r\n"
+      + "From: customer@example.net\r\nTo: contact@example.com\r\nSubject: Hello\r\n\r\nOriginal body.";
     const { message, setReject } = emailMessage(raw);
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers);

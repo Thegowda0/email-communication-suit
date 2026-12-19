@@ -16,7 +16,7 @@
 - [x] Store attachment bytes in private R2.
 - [x] Reject sender-only addresses and unconfigured/disabled receiving inboxes.
 - [ ] End-to-end Email Worker runtime tests with D1 and R2 bindings.
-- [ ] Authentication-Results/DMARC policy enforcement using the first Cloudflare Authentication-Results header only.
+- [x] Read only the first top-level Authentication-Results header, trust it only for `mx.cloudflare.net`, and audit SPF/DKIM/DMARC verdicts without falling through to sender-supplied duplicate fields. Cloudflare Email Routing remains responsible for applying each sender domain's published DMARC policy.
 - [ ] Queue-based post-ingress processing, retries, and orphan-object cleanup.
 
 ## Phase 3 — Outbound email and routing

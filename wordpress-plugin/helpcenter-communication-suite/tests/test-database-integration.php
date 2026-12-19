@@ -1067,7 +1067,10 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertNotWPError($inbox);
             $inbox_id = (int) $inbox['inbox_id'];
 
-            $raw = "From: Lifecycle Customer <lifecycle-customer@example.org>\r\n"
+            $raw = "Authentication-Results: mx.cloudflare.net;\r\n"
+                . "\tspf=pass; dkim=pass; dmarc=pass\r\n"
+                . "Authentication-Results: sender.example; spf=fail; dmarc=fail\r\n"
+                . "From: Lifecycle Customer <lifecycle-customer@example.org>\r\n"
                 . "To: {$address}\r\n"
                 . "Message-ID: {$provider_id}\r\n"
                 . "Subject: Inbound lifecycle verification\r\n"
@@ -1130,6 +1133,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $event_keys = array();
             foreach ($events as $event) $event_keys[] = $event['stage'] . ':' . $event['outcome'] . ':' . $event['reason_code'];
             $this->assertContains('authentication:authenticated:hmac_valid', $event_keys);
+            $this->assertContains('sender_authentication:passed:cloudflare_dmarc_pass', $event_keys, 'The first Cloudflare Authentication-Results field must be trusted even when a later duplicate conflicts.');
             $this->assertContains('persistence:accepted:message_stored', $event_keys);
             $this->assertContains('assignment:assigned:assigned', $event_keys);
 
@@ -3360,6 +3364,63 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $wpdb->delete($wpdb->prefix . 'hccs_sender_verifications', array('sender_type' => 'domain', 'sender_value' => $sender_domain), array('%s', '%s'));
             wp_delete_user($agent_id);
             wp_delete_user($admin_id);
+        }
+    }
+
+
+
+    public function test_inbound_authentication_ignores_later_cloudflare_header_when_first_header_is_untrusted(): void {
+        global $wpdb;
+        $address = 'auth-' . str_replace('-', '', wp_generate_uuid4()) . '@example.net';
+        $provider_id = '<' . wp_generate_uuid4() . '@example.net>';
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => $address,
+            'display_name' => 'Authentication header order test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $thread_id = 0;
+        $message_id = 0;
+
+        try {
+            $raw = "Authentication-Results: attacker.example; spf=pass; dkim=pass; dmarc=pass\r\n"
+                . "Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass\r\n"
+                . "From: Header Order Customer <header-order@example.org>\r\n"
+                . "To: {$address}\r\n"
+                . "Message-ID: {$provider_id}\r\n"
+                . "Subject: Authentication header order\r\n"
+                . "MIME-Version: 1.0\r\n"
+                . "Content-Type: text/plain; charset=UTF-8\r\n\r\n"
+                . "Please check authentication header order.";
+            $request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+            $request->set_body(wp_json_encode(array(
+                'raw_mime' => base64_encode($raw),
+                'envelope_recipient' => $address,
+            )));
+
+            $response = HCCS_Inbound::receive($request);
+            $this->assertInstanceOf(WP_REST_Response::class, $response);
+            $this->assertSame(201, $response->get_status());
+            $data = $response->get_data();
+            $thread_id = (int) $data['thread_id'];
+            $message_id = (int) $data['message_id'];
+
+            $event = $wpdb->get_row($wpdb->prepare(
+                "SELECT outcome, reason_code, detail_message FROM {$wpdb->prefix}hccs_inbound_events WHERE provider_message_id=%s AND stage='sender_authentication' ORDER BY inbound_event_id DESC LIMIT 1",
+                $provider_id
+            ), ARRAY_A);
+            $this->assertIsArray($event);
+            $this->assertSame('unavailable', $event['outcome']);
+            $this->assertSame('first_auth_results_not_cloudflare', $event['reason_code']);
+            $this->assertStringContainsString('later duplicate fields were ignored', $event['detail_message']);
+        } finally {
+            $wpdb->delete($wpdb->prefix . 'hccs_inbound_events', array('provider_message_id' => $provider_id), array('%s'));
+            if ($message_id) $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            if ($thread_id) $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
         }
     }
 

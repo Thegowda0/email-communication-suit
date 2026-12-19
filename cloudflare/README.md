@@ -14,6 +14,8 @@ The native Cloudflare Email Worker is a transport bridge only. For inbound messa
 
 Cloudflare does not parse MIME, inspect inbox configuration, deduplicate Message-IDs, create threads, store message bodies or attachments, or assign agents in this Email Worker path. WordPress performs those operations and remains the system of record.
 
+WordPress also reads sender-authentication metadata from the original top-level MIME header block. It trusts only the first `Authentication-Results` field, and only when its authentication service identifier is exactly `mx.cloudflare.net`. A missing, malformed, or differently identified first field is recorded as unavailable; later duplicate fields are never searched. The event log records SPF, DKIM and DMARC verdicts without storing the full authentication header. Cloudflare Email Routing remains responsible for applying the sender domain's published DMARC policy before invoking the Worker; the plugin does not independently reject every DMARC failure (for example, domains publishing `p=none`).
+
 The former `POST /v1/inbound/email` JSON/D1 ingestion route is retired and returns HTTP 410. It must not be used as an alternate inbound path.
 
 ### Inbound configuration
@@ -43,7 +45,7 @@ npm run typecheck
 npm test
 ```
 
-The Worker tests verify byte-preserving MIME forwarding, the WordPress HMAC contract, oversized-message rejection, permanent validation handling, retry behavior for transient failures, and HTTP 410 responses for retired D1 management, agent, sender-verification and inbound endpoints.
+The Worker tests verify byte-preserving MIME forwarding (including repeated Authentication-Results fields), the WordPress HMAC contract, oversized-message rejection, permanent validation handling, retry behavior for transient failures, and HTTP 410 responses for retired D1 management, agent, sender-verification and inbound endpoints. WordPress database tests verify trusted-first-header handling and rejection of a later Cloudflare-looking duplicate when the first field is untrusted.
 
 ## Deployment status
 

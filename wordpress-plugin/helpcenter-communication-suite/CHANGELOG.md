@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2 — 2026-12-19
+
+- Read sender authentication from the original top-level MIME headers and trust only the first `Authentication-Results` field when its authserv-id is `mx.cloudflare.net`; later duplicate fields are never used as a fallback.
+- Record trusted SPF, DKIM and DMARC verdicts in the inbound event log, and mark absent, malformed or non-Cloudflare first fields as unavailable without exposing the full authentication header.
+- Preserve the original authentication headers unchanged in the Cloudflare-to-WordPress transport and add regression coverage for folded headers, conflicting duplicates and forged first headers.
+- Keep DMARC policy enforcement at Cloudflare Email Routing, which evaluates the sender domain's published policy before delivering to the Worker; do not blanket-reject DMARC failures that are allowed by a sender's `p=none` policy.
+
+
 ## 0.2.1 — 2026-12-19
 
 - Make SMTP2GO webhook setup repeat-safe by reusing the saved provider webhook ID and updating the existing endpoint; read provider state before creating a new webhook and verify the ID after registration.

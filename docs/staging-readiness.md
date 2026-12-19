@@ -41,7 +41,7 @@ Only after the preflight has no blockers:
 1. Use a dedicated staging WordPress site, staging inbox and approved sender domain/address.
 2. Send one explicitly approved outbound test message to an operator-controlled mailbox and confirm actual receipt.
 3. Confirm the outbox status, provider email ID and provider delivery event.
-4. Send a message from an external controlled mailbox to an enabled receiving inbox and confirm the Worker forwards it into the correct WordPress thread.
+4. Send a message from an external controlled mailbox to an enabled receiving inbox and confirm the Worker forwards it into the correct WordPress thread. Confirm the inbound log records a `sender_authentication` event; a trusted verdict must come only from the first top-level `Authentication-Results` field with authserv-id `mx.cloudflare.net`. A missing or untrusted first field is reported as unavailable rather than replaced by a later duplicate.
 5. Reply from the controlled mailbox and confirm that reply is appended to the original conversation.
 6. Test clean and quarantined attachment verdicts using the scanner's documented test procedure.
 7. Record UTC timestamps, provider event IDs and message/thread IDs; redact addresses and all credentials from shared logs.

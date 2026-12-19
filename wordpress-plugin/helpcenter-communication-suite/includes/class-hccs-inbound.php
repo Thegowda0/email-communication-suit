@@ -89,6 +89,8 @@ final class HCCS_Inbound {
 
         $message_id = self::normalize_message_id($headers['message-id'] ?? '');
         if ($message_id === '') $message_id = '<' . hash('sha256', $raw) . '@hccs.local>';
+        $sender_authentication = self::cloudflare_authentication_results($raw);
+        self::log_cloudflare_authentication($sender_authentication, $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id']);
         if ($message_id !== '') {
             global $wpdb;
             $duplicate = $wpdb->get_var($wpdb->prepare(
@@ -270,6 +272,116 @@ final class HCCS_Inbound {
             'attachment_count' => max(0, $attachment_count),
             'created_at' => current_time('mysql', true),
         ));
+    }
+
+    /**
+     * Read only the first Authentication-Results field from the original RFC 5322
+     * header block. Cloudflare prepends its own result when it is the receiving MX.
+     * Later fields are sender-controlled and must never be used as a fallback.
+     */
+    private static function cloudflare_authentication_results(string $raw): array {
+        if (!preg_match("/\\A(.*?)(?:\\r?\\n\\r?\\n)/s", $raw, $header_match)) {
+            return array('status' => 'unavailable', 'reason' => 'authentication_results_missing', 'spf' => 'unknown', 'dkim' => 'unknown', 'dmarc' => 'unknown');
+        }
+
+        $lines = preg_split("/\\r\\n|\\n|\\r/", $header_match[1]);
+        $unfolded = array();
+        foreach ((array) $lines as $line) {
+            $line = (string) $line;
+            if (($line !== '') && ($line[0] === ' ' || $line[0] === "\t") && $unfolded) {
+                $last = array_key_last($unfolded);
+                $unfolded[$last] .= ' ' . trim($line);
+            } else {
+                $unfolded[] = $line;
+            }
+        }
+
+        $first_value = null;
+        foreach ($unfolded as $line) {
+            $separator = strpos($line, ':');
+            if ($separator === false) continue;
+            $name = trim(substr($line, 0, $separator));
+            if (strcasecmp($name, 'Authentication-Results') !== 0) continue;
+            $first_value = trim(substr($line, $separator + 1));
+            break;
+        }
+
+        if ($first_value === null || $first_value === '') {
+            return array('status' => 'unavailable', 'reason' => 'authentication_results_missing', 'spf' => 'unknown', 'dkim' => 'unknown', 'dmarc' => 'unknown');
+        }
+        $semicolon = strpos($first_value, ';');
+        if ($semicolon === false) {
+            return array('status' => 'untrusted', 'reason' => 'first_auth_results_malformed', 'spf' => 'unknown', 'dkim' => 'unknown', 'dmarc' => 'unknown');
+        }
+
+        $authserv_id = trim(substr($first_value, 0, $semicolon));
+        if (!preg_match('/^mx\\.cloudflare\\.net(?:\\s+[0-9]+)?$/i', $authserv_id)) {
+            return array('status' => 'untrusted', 'reason' => 'first_auth_results_not_cloudflare', 'spf' => 'unknown', 'dkim' => 'unknown', 'dmarc' => 'unknown');
+        }
+
+        $values = array('spf' => array(), 'dkim' => array(), 'dmarc' => array());
+        $result_text = substr($first_value, $semicolon + 1);
+        if (preg_match_all('/(?:^|;)\\s*(spf|dkim|dmarc)\\s*=\\s*(pass|fail|softfail|neutral|none|temperror|permerror)\\b/i', $result_text, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $match) {
+                $method = strtolower($match[1]);
+                $values[$method][] = strtolower($match[2]);
+            }
+        }
+
+        $selected = array();
+        foreach ($values as $method => $method_values) {
+            // When several DKIM signatures or SPF identities are present, retain
+            // a passing result if any authenticated identity passed. DMARC remains
+            // the alignment verdict for the visible From domain.
+            $selected[$method] = 'unknown';
+            foreach (array('pass', 'fail', 'softfail', 'temperror', 'permerror', 'neutral', 'none') as $candidate) {
+                if (in_array($candidate, $method_values, true)) {
+                    $selected[$method] = $candidate;
+                    break;
+                }
+            }
+        }
+
+        return array(
+            'status' => 'trusted',
+            'reason' => 'cloudflare_auth_results_trusted',
+            'authserv_id' => 'mx.cloudflare.net',
+            'spf' => $selected['spf'],
+            'dkim' => $selected['dkim'],
+            'dmarc' => $selected['dmarc'],
+        );
+    }
+
+    private static function log_cloudflare_authentication(array $result, string $message_id, string $sender, string $recipient, int $inbox_id): void {
+        if (($result['status'] ?? '') === 'trusted') {
+            $dmarc = (string) ($result['dmarc'] ?? 'unknown');
+            if ($dmarc === 'pass') {
+                $outcome = 'passed';
+                $reason = 'cloudflare_dmarc_pass';
+            } elseif ($dmarc === 'fail') {
+                $outcome = 'failed';
+                $reason = 'cloudflare_dmarc_fail';
+            } else {
+                $outcome = 'incomplete';
+                $reason = 'cloudflare_dmarc_unavailable';
+            }
+            $detail = sprintf(
+                'First Authentication-Results trusted from mx.cloudflare.net: SPF %s, DKIM %s, DMARC %s. Cloudflare applies sender policy.',
+                (string) ($result['spf'] ?? 'unknown'),
+                (string) ($result['dkim'] ?? 'unknown'),
+                $dmarc
+            );
+        } elseif (($result['status'] ?? '') === 'untrusted') {
+            $outcome = 'unavailable';
+            $reason = (string) ($result['reason'] ?? 'first_auth_results_untrusted');
+            $detail = 'The first Authentication-Results field was malformed or not from Cloudflare; later duplicate fields were ignored.';
+        } else {
+            $outcome = 'unavailable';
+            $reason = 'authentication_results_missing';
+            $detail = 'No usable first Authentication-Results field was present in the original message headers.';
+        }
+
+        self::log_event('sender_authentication', $outcome, $reason, $detail, $message_id, $sender, $recipient, $inbox_id);
     }
 
     private static function parse_entity(string $raw, int $depth) {
