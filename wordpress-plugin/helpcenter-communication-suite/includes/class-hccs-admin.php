@@ -3,7 +3,9 @@ if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Admin {
     public static function init(): void {
-        add_action('admin_menu', array(__CLASS__, 'menu'));
+        // The Communication Suite has its own /control/ interface. Do not
+        // register a second, embedded copy inside wp-admin.
+        add_action('admin_init', array(__CLASS__, 'redirect_legacy_admin_pages'), 1);
         add_action('admin_post_hccs_create_inbox', array(__CLASS__, 'create_inbox'));
         add_action('admin_post_hccs_update_inbox_route', array(__CLASS__, 'update_inbox_route'));
         add_action('admin_post_hccs_sender_action', array(__CLASS__, 'sender_action'));
@@ -12,7 +14,22 @@ final class HCCS_Admin {
         add_action('admin_post_hccs_reconcile_delivery_events', array(__CLASS__, 'reconcile_delivery_events'));
         add_action('admin_post_hccs_rescan_attachment', array(__CLASS__, 'rescan_attachment'));
         add_action('admin_post_hccs_delete_quarantined_attachment', array(__CLASS__, 'delete_quarantined_attachment'));
-        add_action('admin_init', array(__CLASS__, 'register_settings'));
+        // Integration settings are managed by the standalone /control/ portal.
+    }
+
+    /**
+     * Keep old bookmarked plugin-admin URLs from becoming a second admin UI.
+     * The standalone control centre is the only supported management surface.
+     */
+    public static function redirect_legacy_admin_pages(): void {
+        if (!is_admin() || wp_doing_ajax()) return;
+        $page = sanitize_key(wp_unslash($_GET['page'] ?? ''));
+        if ($page === '' || strpos($page, 'hccs-') !== 0) return;
+        if (!HCCS_Authorization::can_manage_suite()) {
+            wp_die(esc_html__('You do not have permission to manage the Communication Suite.', 'helpcenter-communication-suite'), esc_html__('Access denied', 'helpcenter-communication-suite'), array('response' => 403));
+        }
+        wp_safe_redirect(home_url('/control/'));
+        exit;
     }
 
     public static function register_settings(): void {
