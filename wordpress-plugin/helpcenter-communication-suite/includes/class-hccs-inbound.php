@@ -21,7 +21,7 @@ final class HCCS_Inbound {
 
     public static function authenticate(WP_REST_Request $request): bool {
         self::$request_id = wp_generate_uuid4();
-        $hmac_secret = HCCS_Integrations::inbound_secret();
+        $hmac_secret = HCCS_Integrations::inbound_secret(false);
         if (strlen($hmac_secret) < 32) {
             self::log_event('authentication', 'rejected', 'secret_not_configured', 'Inbound webhook secret is missing or invalid.');
             return false;
