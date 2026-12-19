@@ -175,6 +175,24 @@ final class HCCS_Portal {
                     (int) ($result['failed'] ?? 0)
                 );
                 if (!empty($result['failed'])) $notice_type = 'error';
+            } elseif ($action === 'verify_audit_chain') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_audit_verify')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'audit';
+                $result = HCCS_Audit_Admin::verify_chain();
+                $notice = sprintf(
+                    __('Audit verification: %1$d verified links, %2$d legacy records, %3$d integrity issues.', 'helpcenter-communication-suite'),
+                    (int) ($result['checked'] ?? 0),
+                    (int) ($result['legacy'] ?? 0),
+                    (int) ($result['issues'] ?? 0)
+                );
+                if (($result['status'] ?? '') !== 'ok') $notice_type = 'error';
+            } elseif ($action === 'export_audit_csv') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_audit_export')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                self::export_audit_csv();
             } elseif ($action === 'save_integration') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_integration')) {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
@@ -426,6 +444,14 @@ final class HCCS_Portal {
         $rows = $wpdb->get_results($wpdb->prepare($rows_sql, array_merge($args, array($per_page, ($page - 1) * $per_page))), ARRAY_A) ?: array();
         echo '<h1>' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</h1>';
         echo '<p class="hccs-muted">' . esc_html__('Read-only record of security and operational events emitted by the Communication Suite. This is not a complete access log.', 'helpcenter-communication-suite') . '</p>';
+        echo '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:14px 0">';
+        echo '<form method="post" action="' . esc_url(home_url('/control/')) . '"><input type="hidden" name="hccs_portal_action" value="verify_audit_chain">';
+        wp_nonce_field('hccs_portal_audit_verify', 'hccs_portal_nonce');
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Verify audit integrity', 'helpcenter-communication-suite') . '</button></form>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/')) . '"><input type="hidden" name="hccs_portal_action" value="export_audit_csv">';
+        wp_nonce_field('hccs_portal_audit_export', 'hccs_portal_nonce');
+        echo '<input type="hidden" name="event" value="' . esc_attr($event) . '"><input type="hidden" name="object" value="' . esc_attr($object) . '"><input type="hidden" name="actor" value="' . esc_attr((string) $actor) . '">';
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Export filtered CSV (up to 10,000 rows)', 'helpcenter-communication-suite') . '</button></form></div>';
         echo '<form method="get" action="' . esc_url(home_url('/control/')) . '" class="hccs-form"><input type="hidden" name="view" value="audit">';
         echo '<label>' . esc_html__('Event contains', 'helpcenter-communication-suite') . '<input type="search" name="event" value="' . esc_attr($event) . '" placeholder="attachment.scan"></label>';
         echo '<label>' . esc_html__('Object type', 'helpcenter-communication-suite') . '<select name="object"><option value="">' . esc_html__('All objects', 'helpcenter-communication-suite') . '</option>';
@@ -469,6 +495,42 @@ final class HCCS_Portal {
         echo '<p>' . esc_html__('SMTP2GO API key', 'helpcenter-communication-suite') . ': <strong>' . esc_html($smtp_key_ready ? __('Configured', 'helpcenter-communication-suite') : __('Not configured', 'helpcenter-communication-suite')) . '</strong></p>';
         echo '<p>' . esc_html__('SMTP2GO webhook token (32+ characters)', 'helpcenter-communication-suite') . ': <strong>' . esc_html($webhook_ready ? __('Configured', 'helpcenter-communication-suite') : __('Not configured', 'helpcenter-communication-suite')) . '</strong></p>';
         echo '<p class="hccs-muted">' . esc_html__('Set credentials in wp-config.php or the appropriate secret store. Do not paste provider secrets into this page.', 'helpcenter-communication-suite') . '</p></section>';
+    }
+
+    /** Export a bounded audit snapshot with spreadsheet-formula neutralization. */
+    private static function export_audit_csv(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_audit';
+        $event = sanitize_text_field(wp_unslash($_POST['event'] ?? ''));
+        $object = sanitize_key(wp_unslash($_POST['object'] ?? ''));
+        $actor = absint($_POST['actor'] ?? 0);
+        $where = array('1=1');
+        $args = array();
+        if ($event !== '') { $where[] = 'event_type LIKE %s'; $args[] = '%' . $wpdb->esc_like($event) . '%'; }
+        if ($object !== '') { $where[] = 'object_type=%s'; $args[] = $object; }
+        if ($actor > 0) { $where[] = 'actor_user_id=%d'; $args[] = $actor; }
+        $sql = "SELECT audit_id,created_at,event_type,object_type,object_id,actor_user_id,details_json
+                FROM {$table} WHERE " . implode(' AND ', $where) . " ORDER BY audit_id DESC LIMIT 10000";
+        $rows = $args ? $wpdb->get_results($wpdb->prepare($sql, $args), ARRAY_A) : $wpdb->get_results($sql, ARRAY_A);
+        if (!is_array($rows)) wp_die(esc_html__('Could not export audit history.', 'helpcenter-communication-suite'));
+        nocache_headers();
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="communication-suite-audit-' . gmdate('Y-m-d-His') . '.csv"');
+        $output = fopen('php://output', 'w');
+        if (!$output) wp_die(esc_html__('Could not open the export stream.', 'helpcenter-communication-suite'));
+        fwrite($output, "\xEF\xBB\xBF");
+        fputcsv($output, array('Audit ID','Created At UTC','Event','Object Type','Object ID','Actor User ID','Details JSON'));
+        foreach ($rows as $row) {
+            $values = array_values($row);
+            foreach ($values as &$value) {
+                $value = (string) $value;
+                if (preg_match('/^[\\s]*[=+@\\-]/u', $value)) $value = "'" . $value;
+            }
+            unset($value);
+            fputcsv($output, $values);
+        }
+        fclose($output);
+        exit;
     }
 
     /**
