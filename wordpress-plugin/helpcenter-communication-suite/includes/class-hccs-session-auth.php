@@ -83,13 +83,13 @@ final class HCCS_Session_Auth {
             if ($agent_token === '') return 0;
             $resolved = HCCS_Sessions::resolve($agent_token, 'agent');
         } else {
-            if ($admin_token !== '') {
-                $resolved = HCCS_Sessions::resolve($admin_token, 'admin');
-            } elseif ($agent_token !== '') {
+            // Staff-only routes accept either authorized staff scope. Try the
+            // agent session if an admin cookie is present but stale/revoked.
+            $resolved = $admin_token !== '' ? HCCS_Sessions::resolve($admin_token, 'admin') : false;
+            if (!$resolved && $agent_token !== '') {
                 $resolved = HCCS_Sessions::resolve($agent_token, 'agent');
-            } else {
-                return 0;
             }
+            if (!$resolved) return 0;
         }
 
         if (!$resolved) {
