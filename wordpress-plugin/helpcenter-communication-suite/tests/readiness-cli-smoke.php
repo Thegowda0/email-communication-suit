@@ -48,7 +48,7 @@ namespace {
             if (strpos($query, 'SELECT email_address FROM wp_hccs_inboxes') === 0) {
                 return in_array('wp_hccs_inboxes', $this->tables, true) ? $this->sending_inboxes : null;
             }
-            throw new \\RuntimeException('Unexpected column query in readiness test: ' . $query);
+            throw new \RuntimeException('Unexpected column query in readiness test: ' . $query);
         }
         public function get_var(string $query) {
             if (preg_match("/SHOW TABLES LIKE '([^']+)'/", $query, $match)) {
@@ -117,12 +117,12 @@ namespace {
     try {
         HCCS_Readiness_CLI::run(array(), array('format' => 'json'));
         hccs_readiness_assert(false, 'an active inbox with an unverified sending domain must block readiness');
-    } catch (\\RuntimeException $error) {
+    } catch (\RuntimeException $error) {
         $sender_fail = json_decode(end(WP_CLI::$lines), true);
         $sender_check = array_values(array_filter($sender_fail['checks'], static function ($check) { return $check['check'] === 'Sending inbox sender verification'; }));
         hccs_readiness_assert(count($sender_check) === 1 && $sender_check[0]['state'] === 'FAIL', 'an unrelated verified record cannot mask an unverified sending inbox');
     }
     hccs_readiness_assert($GLOBALS['wpdb']->writes === 0, 'sender verification preflight remains read-only');
 
-    echo "Readiness CLI smoke tests passed (11 assertions).\\n";
+    echo "Readiness CLI smoke tests passed (14 assertions).\\n";
 }
