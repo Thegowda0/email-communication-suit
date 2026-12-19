@@ -1655,7 +1655,12 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertGreaterThan(0, $shared_thread_id);
             $thread_ids[] = $shared_thread_id;
             $shared_assignment = HCCS_Teams::assign_thread($shared_thread_id);
-            $this->assertIsArray($shared_assignment);
+            $this->assertIsArray(
+                $shared_assignment,
+                is_wp_error($shared_assignment)
+                    ? $shared_assignment->get_error_code() . ': ' . $shared_assignment->get_error_message()
+                    : 'Shared Pool assignment should return a result array.'
+            );
             $this->assertFalse($shared_assignment['assigned']);
             $this->assertSame('no_available_capacity', $shared_assignment['reason'], 'Inactive-team members must not be selected through Shared Pool routing.');
 
