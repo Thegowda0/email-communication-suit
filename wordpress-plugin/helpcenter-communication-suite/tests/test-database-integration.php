@@ -2113,6 +2113,144 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         wp_delete_user((int) $user_id);
     }
 
+    public function test_attachment_download_permissions_enforce_assignment_and_internal_participation(): void {
+        global $wpdb;
+        add_role('hccs_attachment_test_agent', 'Attachment Test Agent', array('read' => true, 'hc_agent_portal_access' => true));
+        $agent_one = self::factory()->user->create(array('role' => 'hccs_attachment_test_agent'));
+        $agent_two = self::factory()->user->create(array('role' => 'hccs_attachment_test_agent'));
+        $outsider = self::factory()->user->create(array('role' => 'hccs_attachment_test_agent'));
+        $inbox = HCCS_Inboxes::create(array(
+            'email_address' => 'attachment-permission-' . strtolower(wp_generate_password(10, false, false)) . '@example.test',
+            'display_name' => 'Attachment permission test',
+            'receiving_enabled' => true,
+            'sending_enabled' => true,
+            'routing_mode' => 'manual',
+        ));
+        $this->assertNotWPError($inbox);
+        $inbox_id = (int) $inbox['inbox_id'];
+        $thread_id = 0;
+        $message_id = 0;
+        $attachment_id = 0;
+        $conversation_id = 0;
+        $internal_attachment_id = 0;
+        try {
+            $now = current_time('mysql', true);
+            $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                'customer_email' => 'customer@example.test',
+                'customer_name' => 'Test Customer',
+                'subject' => 'Attachment access test',
+                'inbox_id' => $inbox_id,
+                'assigned_user_id' => $agent_one,
+                'status' => 'open',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ));
+            $thread_id = (int) $wpdb->insert_id;
+            $this->assertGreaterThan(0, $thread_id);
+            $wpdb->insert($wpdb->prefix . 'hccs_messages', array(
+                'thread_id' => $thread_id,
+                'sender_email' => 'customer@example.test',
+                'recipient_email' => $inbox['email_address'],
+                'subject' => 'Attachment access test',
+                'text_body' => 'Please see attachment.',
+                'direction' => 'inbound',
+                'visibility' => 'customer',
+                'delivery_status' => 'received',
+                'created_at' => $now,
+            ));
+            $message_id = (int) $wpdb->insert_id;
+            $wpdb->insert($wpdb->prefix . 'hccs_attachments', array(
+                'message_id' => $message_id,
+                'object_key' => 'local:enc1:' . str_repeat('a', 32) . '.enc',
+                'file_name' => 'invoice.pdf',
+                'mime_type' => 'application/pdf',
+                'file_size' => 20,
+                'scan_status' => 'clean',
+                'created_at' => $now,
+            ));
+            $attachment_id = (int) $wpdb->insert_id;
+            $request = new WP_REST_Request('GET', '/hccs/v1/agent/attachments/' . $attachment_id);
+            $request['attachment_id'] = $attachment_id;
+
+            wp_set_current_user($agent_one);
+            $this->assertTrue(HCCS_Attachments::can_download($request), 'The assigned agent can download the customer attachment.');
+            wp_set_current_user($agent_two);
+            $this->assertFalse(HCCS_Attachments::can_download($request), 'A different agent cannot download an attachment from an unassigned thread.');
+            wp_set_current_user($outsider);
+            $this->assertFalse(HCCS_Attachments::can_download($request), 'A non-participant cannot download the customer attachment.');
+
+            $wpdb->insert($wpdb->prefix . 'hccs_internal_conversations', array(
+                'conversation_type' => 'group',
+                'title' => 'Private attachment access test',
+                'created_by' => $agent_one,
+                'status' => 'active',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ));
+            $conversation_id = (int) $wpdb->insert_id;
+            $wpdb->insert($wpdb->prefix . 'hccs_internal_participants', array(
+                'conversation_id' => $conversation_id,
+                'user_id' => $agent_one,
+                'role' => 'owner',
+                'status' => 'active',
+                'joined_at' => $now,
+            ));
+            $wpdb->insert($wpdb->prefix . 'hccs_internal_participants', array(
+                'conversation_id' => $conversation_id,
+                'user_id' => $agent_two,
+                'role' => 'member',
+                'status' => 'active',
+                'joined_at' => $now,
+            ));
+            $wpdb->insert($wpdb->prefix . 'hccs_internal_messages', array(
+                'conversation_id' => $conversation_id,
+                'sender_user_id' => $agent_one,
+                'message_body' => 'Internal attachment',
+                'created_at' => $now,
+            ));
+            $internal_message_id = (int) $wpdb->insert_id;
+            $wpdb->insert($wpdb->prefix . 'hccs_internal_attachments', array(
+                'message_id' => $internal_message_id,
+                'conversation_id' => $conversation_id,
+                'object_key' => 'local:enc1:' . str_repeat('b', 32) . '.enc',
+                'file_name' => 'staff-note.pdf',
+                'mime_type' => 'application/pdf',
+                'file_size' => 20,
+                'scan_status' => 'clean',
+                'created_at' => $now,
+            ));
+            $internal_attachment_id = (int) $wpdb->insert_id;
+            $internal_request = new WP_REST_Request('GET', '/hccs/v1/agent/internal-attachments/' . $internal_attachment_id);
+            $internal_request['attachment_id'] = $internal_attachment_id;
+
+            wp_set_current_user($agent_one);
+            $this->assertTrue(HCCS_Attachments::can_download_internal($internal_request), 'An active internal conversation participant can download its attachment.');
+            wp_set_current_user($agent_two);
+            $this->assertTrue(HCCS_Attachments::can_download_internal($internal_request), 'Every active participant can download the internal attachment.');
+            wp_set_current_user($outsider);
+            $this->assertFalse(HCCS_Attachments::can_download_internal($internal_request), 'A non-participant cannot download private staff attachments.');
+
+            $wpdb->update($wpdb->prefix . 'hccs_internal_participants', array('status' => 'removed'), array('conversation_id' => $conversation_id, 'user_id' => $agent_two), array('%s'), array('%d','%d'));
+            wp_set_current_user($agent_two);
+            $this->assertFalse(HCCS_Attachments::can_download_internal($internal_request), 'A removed participant immediately loses internal attachment access.');
+        } finally {
+            wp_set_current_user(0);
+            if ($attachment_id) $wpdb->delete($wpdb->prefix . 'hccs_attachments', array('attachment_id' => $attachment_id), array('%d'));
+            if ($message_id) $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            if ($thread_id) $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            if ($inbox_id) $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            if ($internal_attachment_id) $wpdb->delete($wpdb->prefix . 'hccs_internal_attachments', array('attachment_id' => $internal_attachment_id), array('%d'));
+            if ($conversation_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_internal_messages', array('conversation_id' => $conversation_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_internal_participants', array('conversation_id' => $conversation_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_internal_conversations', array('conversation_id' => $conversation_id), array('%d'));
+            }
+            wp_delete_user($agent_one);
+            wp_delete_user($agent_two);
+            wp_delete_user($outsider);
+        }
+    }
+
     public function test_scoped_logout_revokes_only_selected_session_and_clears_its_cookie(): void {
         global $wpdb;
         $user_id = self::factory()->user->create(array('role' => 'administrator'));
