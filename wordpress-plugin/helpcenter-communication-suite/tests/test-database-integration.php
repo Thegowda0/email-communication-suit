@@ -2050,4 +2050,77 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     }
 
 
+
+
+    public function test_expired_scoped_session_is_rejected(): void {
+        global $wpdb;
+        $user_id = self::factory()->user->create(array('role' => 'administrator'));
+        $session = HCCS_Sessions::create((int) $user_id, 'admin', false);
+        $this->assertIsArray($session);
+
+        $wpdb->update(
+            $wpdb->prefix . 'hccs_sessions',
+            array('expires_at' => gmdate('Y-m-d H:i:s', time() - 60)),
+            array('session_id' => (int) $session['session_id']),
+            array('%s'),
+            array('%d')
+        );
+
+        $this->assertFalse(HCCS_Sessions::resolve($session['token'], 'admin'));
+
+        $wpdb->delete($wpdb->prefix . 'hccs_sessions', array('session_id' => (int) $session['session_id']), array('%d'));
+        wp_delete_user((int) $user_id);
+    }
+
+    public function test_session_is_revoked_when_scope_permission_is_removed(): void {
+        global $wpdb;
+        $user_id = self::factory()->user->create(array('role' => 'administrator'));
+        $user = get_user_by('id', $user_id);
+        $user->add_cap('hc_agent_portal_access');
+        $admin = HCCS_Sessions::create((int) $user_id, 'admin', false);
+        $agent = HCCS_Sessions::create((int) $user_id, 'agent', false);
+        $this->assertIsArray($admin);
+        $this->assertIsArray($agent);
+
+        $user->remove_cap('hc_agent_portal_access');
+
+        $this->assertIsArray(HCCS_Sessions::resolve($admin['token'], 'admin'));
+        $this->assertFalse(HCCS_Sessions::resolve($agent['token'], 'agent'));
+        $revoked_at = $wpdb->get_var($wpdb->prepare(
+            "SELECT revoked_at FROM {$wpdb->prefix}hccs_sessions WHERE session_id=%d",
+            (int) $agent['session_id']
+        ));
+        $this->assertNotEmpty($revoked_at);
+
+        $wpdb->delete($wpdb->prefix . 'hccs_sessions', array('user_id' => (int) $user_id), array('%d'));
+        wp_delete_user((int) $user_id);
+    }
+
+    public function test_scoped_logout_revokes_only_selected_session_and_clears_its_cookie(): void {
+        global $wpdb;
+        $user_id = self::factory()->user->create(array('role' => 'administrator'));
+        $user = get_user_by('id', $user_id);
+        $user->add_cap('hc_agent_portal_access');
+        $admin = HCCS_Sessions::create((int) $user_id, 'admin', false);
+        $agent = HCCS_Sessions::create((int) $user_id, 'agent', false);
+        $this->assertIsArray($admin);
+        $this->assertIsArray($agent);
+
+        $old_cookies = $_COOKIE;
+        try {
+            $_COOKIE['hccs_admin_session'] = $admin['token'];
+            $_COOKIE['hccs_agent_session'] = $agent['token'];
+
+            $this->assertTrue(HCCS_Session_Auth::revoke_current('agent'));
+            $this->assertArrayHasKey('hccs_admin_session', $_COOKIE);
+            $this->assertArrayNotHasKey('hccs_agent_session', $_COOKIE);
+            $this->assertIsArray(HCCS_Sessions::resolve($admin['token'], 'admin'));
+            $this->assertFalse(HCCS_Sessions::resolve($agent['token'], 'agent'));
+        } finally {
+            $_COOKIE = $old_cookies;
+            $wpdb->delete($wpdb->prefix . 'hccs_sessions', array('user_id' => (int) $user_id), array('%d'));
+            wp_delete_user((int) $user_id);
+        }
+    }
+
 }
