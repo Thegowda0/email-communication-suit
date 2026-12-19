@@ -3013,14 +3013,23 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $outbox_id = 0;
         $provider_email_id = 'smtp2go-e2e-' . wp_generate_uuid4();
         $provider_event_id = 'smtp2go-event-e2e-' . wp_generate_uuid4();
+        $early_provider_event_id = 'smtp2go-event-early-e2e-' . wp_generate_uuid4();
         $first_provider_message_id = '<e2e-inbound-' . wp_generate_uuid4() . '@example.org>';
         $second_provider_message_id = '<e2e-customer-reply-' . wp_generate_uuid4() . '@example.org>';
         $sender_domain = 'hccs-' . strtolower(wp_generate_password(12, false, false)) . '.example.net';
         $inbox_address = 'support@' . $sender_domain;
         $customer_address = 'lifecycle-customer@example.org';
         $smtp_requests = array();
+        $early_webhook_results = array();
 
-        $smtp_mock = static function ($preempt, $args, $url) use (&$smtp_requests, $provider_email_id) {
+        $smtp_mock = static function ($preempt, $args, $url) use (
+            &$smtp_requests,
+            &$early_webhook_results,
+            &$outbound_message_id,
+            $provider_email_id,
+            $early_provider_event_id,
+            $customer_address
+        ) {
             if ((string) $url !== 'https://api.smtp2go.com/v3/email/send') {
                 return $preempt;
             }
@@ -3029,6 +3038,28 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 'headers' => $args['headers'] ?? array(),
                 'payload' => json_decode((string) ($args['body'] ?? ''), true),
             );
+
+            // Simulate SMTP2GO notifying delivery before its send API response
+            // has returned and before provider_email_id can be persisted.
+            global $wpdb;
+            $stable_message_id = (string) $wpdb->get_var($wpdb->prepare(
+                "SELECT provider_message_id FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $outbound_message_id
+            ));
+            $early_webhook = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $early_webhook->set_header('content-type', 'application/json');
+            $early_webhook->set_body(wp_json_encode(array(
+                'event' => 'delivered',
+                'id' => $early_provider_event_id,
+                'message-id' => $stable_message_id,
+                'rcpt' => $customer_address,
+                'message' => 'Early delivered event before the send API response.',
+            )));
+            $early_webhook_results[] = array(
+                'message_id' => $stable_message_id,
+                'response' => HCCS_Delivery_Webhook::receive($early_webhook),
+            );
+
             return array(
                 'headers' => array(),
                 'body' => wp_json_encode(array(
@@ -3162,6 +3193,13 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             add_filter('pre_http_request', $smtp_mock, 10, 3);
             HCCS_Outbound::process_batch();
             $this->assertCount(1, $smtp_requests, 'The worker should issue one SMTP2GO send request for this fixture.');
+            $this->assertCount(1, $early_webhook_results, 'The mocked provider should deliver an event while the send request is in flight.');
+            $this->assertSame($outbound_message_id, (int) $early_webhook_results[0]['response']->get_data()['message_id']);
+            $this->assertTrue($early_webhook_results[0]['response']->get_data()['matched']);
+            $this->assertSame($outbound_message_id, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT message_id FROM {$wpdb->prefix}hccs_delivery_events WHERE provider_event_id=%s",
+                $early_provider_event_id
+            )));
             $smtp_payload = $smtp_requests[0]['payload'];
             $this->assertSame($customer_address, $smtp_payload['to'][0]);
             $this->assertSame($inbox_address, (string) preg_replace('/^.*<([^>]+)>.*$/', '$1', $smtp_payload['sender']));
@@ -3184,8 +3222,10 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             ), ARRAY_A);
             $this->assertNotEmpty($sent_message['provider_message_id']);
             $this->assertSame($provider_email_id, $sent_message['provider_email_id']);
-            $this->assertSame('sent', $sent_message['delivery_status']);
-            $this->assertSame('processed', $sent_message['provider_delivery_status']);
+            // The worker's later API-acceptance update must not overwrite the
+            // delivery event that was committed while the HTTP request was in flight.
+            $this->assertSame('delivered', $sent_message['delivery_status']);
+            $this->assertSame('delivered', $sent_message['provider_delivery_status']);
             $outbox = $wpdb->get_row($wpdb->prepare(
                 "SELECT status,attempts FROM {$wpdb->prefix}hccs_outbox WHERE outbox_id=%d",
                 $outbox_id
@@ -3296,6 +3336,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('outbox_id' => $outbox_id), array('%d'));
             }
             $wpdb->delete($wpdb->prefix . 'hccs_delivery_events', array('provider_event_id' => $provider_event_id), array('%s'));
+            $wpdb->delete($wpdb->prefix . 'hccs_delivery_events', array('provider_event_id' => $early_provider_event_id), array('%s'));
             $inbound_request_ids = $wpdb->get_col($wpdb->prepare(
                 "SELECT DISTINCT request_id FROM {$wpdb->prefix}hccs_inbound_events WHERE provider_message_id IN (%s,%s)",
                 $first_provider_message_id,
