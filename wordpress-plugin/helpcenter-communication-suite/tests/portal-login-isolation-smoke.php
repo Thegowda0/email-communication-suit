@@ -24,8 +24,8 @@ hccs_portal_assert(str_contains($login, 'wp_authenticate('), 'credentials are ch
 hccs_portal_assert(!str_contains($login, 'wp_signon('), 'login does not issue a cookie before area authorization');
 hccs_portal_assert(!str_contains($login, 'wp_logout('), 'rejected portal login never logs out an existing session');
 
-$auth_check = strpos($login, "HCCS_Authorization::can_manage_suite($user)");
-$agent_check = strpos($login, "HCCS_Authorization::can_access_agent_workspace($user)");
+$auth_check = strpos($login, 'HCCS_Authorization::can_manage_suite($user)');
+$agent_check = strpos($login, 'HCCS_Authorization::can_access_agent_workspace($user)');
 $cookie_issue = strpos($login, 'wp_set_auth_cookie(');
 hccs_portal_assert($auth_check !== false && $agent_check !== false, 'admin and agent area permissions are both checked');
 hccs_portal_assert($cookie_issue !== false, 'successful login issues the WordPress compatibility cookie');
