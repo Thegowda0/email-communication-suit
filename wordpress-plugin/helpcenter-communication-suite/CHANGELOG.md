@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 — Unreleased
+## 0.2.0 — 2026-12-19
 
 - Replace the placeholder integration URL setting with a dedicated, isolated Control Centre setup centre for outbound mail, inbound Cloudflare email, sender verification and attachment scanning.
 - Add encrypted-at-rest SMTP2GO API, webhook bearer, inbound HMAC and Cloudflare API credentials with legacy wp-config.php constant compatibility; plaintext credentials are never returned to the browser.
