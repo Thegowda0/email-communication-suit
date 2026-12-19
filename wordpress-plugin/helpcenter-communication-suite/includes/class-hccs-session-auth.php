@@ -50,6 +50,11 @@ final class HCCS_Session_Auth {
         return ($self_scope = (string) (self::$resolved_session['scope'] ?? '')) === $scope;
     }
 
+    public static function create_rest_nonce(): string {
+        if (!is_array(self::$resolved_session) || empty(self::$resolved_session['session_id'])) return '';
+        return wp_create_nonce('hccs_session_' . (int) self::$resolved_session['session_id']);
+    }
+
     public static function current_cookie_token(string $scope): string {
         $name = $scope === 'admin' ? self::ADMIN_COOKIE : self::AGENT_COOKIE;
         $token = isset($_COOKIE[$name]) ? (string) wp_unslash($_COOKIE[$name]) : '';
@@ -111,7 +116,8 @@ final class HCCS_Session_Auth {
                 return new WP_Error('hccs_csrf_origin', __('The request origin could not be verified.', 'helpcenter-communication-suite'), array('status' => 403));
             }
             $nonce = (string) ($_SERVER['HTTP_X_WP_NONCE'] ?? ($_REQUEST['_wpnonce'] ?? ''));
-            if ($nonce === '' || !wp_verify_nonce($nonce, 'wp_rest')) {
+            $nonce_action = 'hccs_session_' . (int) self::$resolved_session['session_id'];
+            if ($nonce === '' || !wp_verify_nonce($nonce, $nonce_action)) {
                 return new WP_Error('hccs_csrf_nonce', __('The security token is missing or expired. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 403));
             }
         }
