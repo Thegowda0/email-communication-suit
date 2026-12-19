@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '17';
+    public const DB_VERSION = '18';
 
     public static function activate(): void {
         self::install_schema();
@@ -139,6 +139,7 @@ final class HCCS_Installer {
             inbox_id bigint(20) unsigned NOT NULL,
             assigned_user_id bigint(20) unsigned NULL,
             assigned_team_id bigint(20) unsigned NULL,
+            assignment_locked tinyint(1) NOT NULL DEFAULT 0,
             status varchar(24) NOT NULL DEFAULT 'open',
             priority varchar(16) NOT NULL DEFAULT 'normal',
             last_message_at datetime NULL,
@@ -147,6 +148,7 @@ final class HCCS_Installer {
             PRIMARY KEY  (thread_id),
             UNIQUE KEY provider_thread_key (provider_thread_key),
             KEY assigned_status (assigned_user_id,status),
+            KEY assignment_retry (assignment_locked,status,assigned_user_id),
             KEY inbox_status (inbox_id,status),
             KEY customer_email (customer_email)
         ) {$charset} ENGINE=InnoDB;";
