@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4 — 2026-12-19
+
+- Add staff-only internal notes to email conversations in the agent workspace. Notes are stored as internal-visibility message records and are never enqueued for customer email delivery.
+- Add assigned-agent and supervisor authorization, row-locked writes, thread activity updates, audit events, a separate authenticated REST action and a clearly distinguished private-note composer in the agent conversation view.
+- Expose internal notes only in the agent workspace thread detail; preserve customer-visible filtering in the supervisor conversation-history view.
+- Add WordPress database integration coverage for REST creation, assigned-agent restrictions, staff-only visibility and absence of customer-delivery outbox events.
+
+
 ## 0.2.3 — 2026-12-19
 
 - Complete the isolated /control/ team and pool management workflow with safe rename and Active/Inactive controls. Deactivation preserves memberships, stable pool keys and inbox route references; inactive routes pause automatic assignment until reactivated.

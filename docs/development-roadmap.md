@@ -39,7 +39,8 @@
 - [ ] Availability, workload and fair round-robin assignment tests.
 
 ## Phase 4 — Agent workspace and internal communications
-- [ ] Responsive agent email inbox, conversation view, notes, drafts, attachments and follow-ups.
+- [x] Staff-only internal notes in the agent conversation view, with assigned-agent checks, a distinct REST action, audit history, and tests proving notes never enter the customer email outbox or customer-visible history.
+- [ ] Responsive agent email inbox, conversation view, drafts, attachments and follow-ups.
 - [ ] Server-side read/reply authorization.
 - [ ] Direct messages, group chats, channels, moderators, mentions and search.
 - [ ] Durable internal chat messages and outbox-based notifications.

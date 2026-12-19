@@ -645,10 +645,12 @@ final class HCCS_Threads {
             return new WP_Error('hccs_thread_forbidden', __('This conversation is not assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
         }
         $messages = $wpdb->get_results($wpdb->prepare(
-            "SELECT message_id, sender_email, recipient_email, subject, text_body, direction, visibility, delivery_status, created_at
-             FROM {$wpdb->prefix}hccs_messages
-             WHERE thread_id=%d AND visibility='customer'
-             ORDER BY created_at ASC, message_id ASC LIMIT 1000",
+            "SELECT m.message_id, m.sender_email, m.recipient_email, m.subject, m.text_body, m.direction, m.visibility,
+                    m.delivery_status, m.created_at, m.actor_user_id, u.display_name AS actor_name
+             FROM {$wpdb->prefix}hccs_messages m
+             LEFT JOIN {$wpdb->users} u ON u.ID=m.actor_user_id
+             WHERE m.thread_id=%d AND m.visibility IN ('customer','internal')
+             ORDER BY m.created_at ASC, m.message_id ASC LIMIT 1000",
             $thread_id
         ), ARRAY_A) ?: array();
         foreach ($messages as &$message) {
@@ -661,6 +663,91 @@ final class HCCS_Threads {
         unset($message);
         HCCS_Thread_Notifications::mark_thread_read($user_id, $thread_id);
         return array('thread' => $thread, 'messages' => $messages);
+    }
+
+    /**
+     * Save a private staff note on an assigned email conversation.
+     * Notes use the existing message table but are never queued for email delivery.
+     */
+    public static function add_internal_note(int $thread_id, int $user_id, string $body) {
+        global $wpdb;
+        $body = trim(sanitize_textarea_field($body));
+        if ($thread_id < 1 || $body === '' || (function_exists('mb_strlen') ? mb_strlen($body) : strlen($body)) > 20000) {
+            return new WP_Error('hccs_note_invalid', __('Enter an internal note of up to 20,000 characters.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
+            return new WP_Error('hccs_note_forbidden', __('Your account cannot add internal notes in the agent workspace.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $is_supervisor = HCCS_Authorization::is_supervisor($user);
+        if (!$is_supervisor && !user_can($user, 'hck_reply_tickets')) {
+            return new WP_Error('hccs_note_forbidden', __('Your HCK account does not have permission to update email conversations.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+
+        $threads_table = $wpdb->prefix . 'hccs_threads';
+        $messages_table = $wpdb->prefix . 'hccs_messages';
+        if ($wpdb->query('START TRANSACTION') === false) {
+            return new WP_Error('hccs_note_transaction', __('Could not start the internal note transaction. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT thread_id, assigned_user_id, subject, customer_email, status
+             FROM {$threads_table} WHERE thread_id=%d FOR UPDATE",
+            $thread_id
+        ), ARRAY_A);
+        if (!$thread || (!$is_supervisor && (int) $thread['assigned_user_id'] !== $user_id)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_note_assignment', __('You can add notes only to conversations assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if (in_array((string) $thread['status'], array('closed', 'archived'), true)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_note_closed', __('Reopen this conversation before adding an internal note.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+
+        $now = current_time('mysql', true);
+        $inserted = $wpdb->insert($messages_table, array(
+            'thread_id' => $thread_id,
+            'provider_message_id' => null,
+            'provider_email_id' => null,
+            'in_reply_to' => null,
+            'references_header' => null,
+            'sender_email' => sanitize_email((string) $user->user_email),
+            'recipient_email' => sanitize_email((string) $user->user_email),
+            'subject' => sanitize_text_field((string) $thread['subject']),
+            'text_body' => $body,
+            'html_body' => null,
+            'direction' => 'internal',
+            'visibility' => 'internal',
+            'delivery_status' => 'not_applicable',
+            'actor_user_id' => $user_id,
+            'created_at' => $now,
+        ));
+        if (!$inserted) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_note_save_failed', __('The internal note could not be saved. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $message_id = (int) $wpdb->insert_id;
+        $updated = $wpdb->update(
+            $threads_table,
+            array('last_message_at' => $now, 'updated_at' => $now),
+            array('thread_id' => $thread_id),
+            array('%s', '%s'),
+            array('%d')
+        );
+        if ($updated === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_note_thread_update_failed', __('The note was not saved because the conversation could not be updated.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        if ($wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_note_commit_failed', __('The internal note could not be committed. Please refresh before retrying.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+
+        HCCS_Inboxes::audit('thread.internal_note_added', 'message', $message_id, array(
+            'thread_id' => $thread_id,
+            'actor_user_id' => $user_id,
+        ));
+        return array('message_id' => $message_id, 'thread_id' => $thread_id, 'visibility' => 'internal');
     }
 
     public static function queue_reply(int $thread_id, int $user_id, string $body, array $file = array()) {

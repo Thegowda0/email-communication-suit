@@ -1462,6 +1462,141 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_agent_internal_notes_are_private_assigned_and_not_queued_for_email(): void {
+        global $wpdb;
+        $role = get_role('hc_support_agent');
+        if (!$role) {
+            add_role('hc_support_agent', 'HelpCenter Support Agent', array(
+                'hc_agent_portal_access' => true,
+                'hck_reply_tickets' => true,
+            ));
+        } else {
+            $role->add_cap('hc_agent_portal_access');
+            $role->add_cap('hck_reply_tickets');
+        }
+        $agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $other_agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        wp_set_current_user($agent_id);
+
+        $inbox_id = 0;
+        $thread_id = 0;
+        $note_message_ids = array();
+        $customer_message_id = 0;
+        try {
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'internal-note-' . strtolower(wp_generate_password(10, false, false)) . '@example.net',
+                'display_name' => 'Internal note QA',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'manual',
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+            $now = current_time('mysql', true);
+            $inserted = $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                'customer_email' => 'note-customer@example.org',
+                'customer_name' => 'Private Note Customer',
+                'subject' => 'Private note visibility test',
+                'inbox_id' => $inbox_id,
+                'assigned_user_id' => $agent_id,
+                'status' => 'open',
+                'priority' => 'normal',
+                'last_message_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ));
+            $this->assertNotFalse($inserted);
+            $thread_id = (int) $wpdb->insert_id;
+
+            $customer_inserted = $wpdb->insert($wpdb->prefix . 'hccs_messages', array(
+                'thread_id' => $thread_id,
+                'sender_email' => 'note-customer@example.org',
+                'recipient_email' => 'internal-note@example.net',
+                'subject' => 'Private note visibility test',
+                'text_body' => 'Customer-visible original message.',
+                'direction' => 'inbound',
+                'visibility' => 'customer',
+                'delivery_status' => 'received',
+                'created_at' => $now,
+            ));
+            $this->assertNotFalse($customer_inserted);
+            $customer_message_id = (int) $wpdb->insert_id;
+
+            do_action('rest_api_init', rest_get_server());
+            $rest_note = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/notes');
+            $rest_note->set_header('content-type', 'application/json');
+            $rest_note->set_body(wp_json_encode(array('body' => 'A private handoff note from the agent.')));
+            $rest_response = rest_get_server()->dispatch($rest_note);
+            $this->assertSame(201, $rest_response->get_status(), wp_json_encode($rest_response->get_data()));
+            $note_message_ids[] = (int) $rest_response->get_data()['message_id'];
+
+            $second_note = HCCS_Threads::add_internal_note($thread_id, $agent_id, 'A second private note for the next shift.');
+            $this->assertNotWPError($second_note);
+            $note_message_ids[] = (int) $second_note['message_id'];
+
+            foreach ($note_message_ids as $note_id) {
+                $note_row = $wpdb->get_row($wpdb->prepare(
+                    "SELECT direction,visibility,delivery_status,actor_user_id FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                    $note_id
+                ), ARRAY_A);
+                $this->assertSame('internal', $note_row['direction']);
+                $this->assertSame('internal', $note_row['visibility']);
+                $this->assertSame('not_applicable', $note_row['delivery_status']);
+                $this->assertSame($agent_id, (int) $note_row['actor_user_id']);
+                $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                    "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_outbox WHERE aggregate_id=%d AND event_type='email.send'",
+                    $note_id
+                )), 'Internal notes must never create customer email outbox events.');
+            }
+
+            $agent_detail = HCCS_Threads::get_for_agent($thread_id, $agent_id);
+            $this->assertNotWPError($agent_detail);
+            $this->assertCount(3, $agent_detail['messages']);
+            $visible_notes = array_values(array_filter($agent_detail['messages'], static function (array $message): bool {
+                return (string) $message['visibility'] === 'internal';
+            }));
+            $this->assertCount(2, $visible_notes);
+            $this->assertSame('A private handoff note from the agent.', $visible_notes[0]['text_body']);
+            $this->assertSame('A second private note for the next shift.', $visible_notes[1]['text_body']);
+            $this->assertSame('Private Note Agent', $visible_notes[0]['actor_name'] ?? '');
+
+            $wrong_agent_note = HCCS_Threads::add_internal_note($thread_id, $other_agent_id, 'This must not be stored.');
+            $this->assertWPError($wrong_agent_note);
+            $wrong_agent_detail = HCCS_Threads::get_for_agent($thread_id, $other_agent_id);
+            $this->assertWPError($wrong_agent_detail);
+            $this->assertSame(2, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE thread_id=%d AND visibility='internal'",
+                $thread_id
+            )));
+
+            wp_set_current_user($admin_id);
+            $supervisor_history = HCCS_Threads::get_for_admin($thread_id);
+            $this->assertNotWPError($supervisor_history);
+            $this->assertCount(1, $supervisor_history['messages'], 'The control-centre customer history must not include staff-only notes.');
+            $this->assertSame($customer_message_id, (int) $supervisor_history['messages'][0]['message_id']);
+            $this->assertSame('Customer-visible original message.', $supervisor_history['messages'][0]['text_body']);
+        } finally {
+            foreach ($note_message_ids as $note_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $note_id), array('%d'));
+            }
+            if ($customer_message_id) $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $customer_message_id), array('%d'));
+            if ($thread_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_thread_notifications', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $agent_id), array('%d'));
+            wp_delete_user($agent_id);
+            wp_delete_user($other_agent_id);
+            wp_delete_user($admin_id);
+            wp_set_current_user(0);
+        }
+    }
+
     public function test_named_pool_membership_and_inbox_routing_are_wordpress_native(): void {
         global $wpdb;
         $role = get_role('hc_support_agent');
