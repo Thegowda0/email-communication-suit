@@ -298,7 +298,7 @@ final class HCCS_Portal {
                     $notice = $result->get_error_message();
                     $notice_type = 'error';
                 } else {
-                    $notice = __('SMTP2GO delivery webhook registered. Delivery events will be sent to this site's authenticated webhook endpoint.', 'helpcenter-communication-suite');
+                    $notice = __('SMTP2GO delivery webhook registered. Delivery events will be sent to this site’s authenticated webhook endpoint.', 'helpcenter-communication-suite');
                 }
             } elseif ($action === 'test_wordpress_mailer') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_mailer_test')) {
