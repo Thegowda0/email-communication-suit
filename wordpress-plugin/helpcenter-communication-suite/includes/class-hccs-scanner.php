@@ -23,12 +23,12 @@ final class HCCS_Scanner {
     }
 
     public static function clamav_configured(): bool {
-        if (!defined('HCCS_CLAMAV_SOCKET') || !is_string(HCCS_CLAMAV_SOCKET)) return false;
-        $socket = HCCS_CLAMAV_SOCKET;
+        if (!class_exists('HCCS_Integrations')) return false;
+        $socket = HCCS_Integrations::clamav_socket();
         return $socket !== '' && (
             strpos($socket, '/run/clamav/') === 0 ||
             strpos($socket, '/var/run/clamav/') === 0
-        ) && function_exists('stream_socket_client');
+        ) && file_exists($socket) && function_exists('stream_socket_client');
     }
 
     /**
@@ -37,12 +37,12 @@ final class HCCS_Scanner {
      */
     public static function clamav_scan($status, string $bytes, array $metadata) {
         if (!self::clamav_configured()) return 'pending';
-        $timeout = defined('HCCS_CLAMAV_TIMEOUT') ? absint(HCCS_CLAMAV_TIMEOUT) : 15;
+        $timeout = HCCS_Integrations::clamav_timeout();
         $timeout = max(3, min(60, $timeout));
         $errno = 0;
         $errstr = '';
         $socket = @stream_socket_client(
-            'unix://' . HCCS_CLAMAV_SOCKET,
+            'unix://' . HCCS_Integrations::clamav_socket(),
             $errno,
             $errstr,
             $timeout,
