@@ -129,6 +129,108 @@ final class HCCS_Threads {
         );
     }
 
+    /**
+     * Close a conversation from the assigned agent workspace.
+     * The ownership check is repeated under a row lock to prevent stale pages
+     * from closing a thread after it has been reassigned.
+     */
+    public static function close_for_agent(int $thread_id, int $user_id) {
+        global $wpdb;
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
+            return new WP_Error('hccs_close_forbidden', __('Your account cannot close email conversations.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $is_supervisor = HCCS_Authorization::is_supervisor($user);
+        if (!$is_supervisor && !user_can($user, 'hck_reply_tickets')) {
+            return new WP_Error('hccs_close_forbidden', __('Your HCK account does not have permission to manage email conversations.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if ($thread_id < 1) {
+            return new WP_Error('hccs_thread_missing', __('The email conversation could not be found.', 'helpcenter-communication-suite'), array('status' => 404));
+        }
+
+        $table = $wpdb->prefix . 'hccs_threads';
+        $wpdb->query('START TRANSACTION');
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT thread_id, assigned_user_id, status FROM {$table} WHERE thread_id=%d FOR UPDATE",
+            $thread_id
+        ), ARRAY_A);
+        if (!$thread) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_missing', __('The email conversation could not be found.', 'helpcenter-communication-suite'), array('status' => 404));
+        }
+        if (!$is_supervisor && (int) $thread['assigned_user_id'] !== $user_id) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_close_forbidden', __('You can close only conversations assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if ((string) $thread['status'] === 'archived') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_archived', __('Archived conversations cannot be closed from the agent workspace.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+        if ((string) $thread['status'] === 'closed') {
+            $wpdb->query('COMMIT');
+            return array('changed' => false, 'thread_id' => $thread_id, 'status' => 'closed');
+        }
+
+        $updated = $wpdb->update(
+            $table,
+            array('status' => 'closed', 'updated_at' => current_time('mysql', true)),
+            array('thread_id' => $thread_id),
+            array('%s', '%s'),
+            array('%d')
+        );
+        if ($updated !== 1) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_close_failed', __('The conversation could not be closed. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $wpdb->query('COMMIT');
+        HCCS_Inboxes::audit('thread.closed', 'thread', $thread_id, array('actor_user_id' => $user_id));
+        return array('changed' => true, 'thread_id' => $thread_id, 'status' => 'closed');
+    }
+
+    /**
+     * Reopen a closed conversation from the supervisor control centre.
+     * Archived records remain immutable through this workflow.
+     */
+    public static function reopen_for_admin(int $thread_id) {
+        global $wpdb;
+        if (!HCCS_Authorization::can_manage_suite()) {
+            return new WP_Error('hccs_reopen_forbidden', __('Only Communication Suite supervisors can reopen conversations.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if ($thread_id < 1) {
+            return new WP_Error('hccs_thread_missing', __('The email conversation could not be found.', 'helpcenter-communication-suite'), array('status' => 404));
+        }
+
+        $table = $wpdb->prefix . 'hccs_threads';
+        $wpdb->query('START TRANSACTION');
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT thread_id, status FROM {$table} WHERE thread_id=%d FOR UPDATE",
+            $thread_id
+        ), ARRAY_A);
+        if (!$thread) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_missing', __('The email conversation could not be found.', 'helpcenter-communication-suite'), array('status' => 404));
+        }
+        if ((string) $thread['status'] !== 'closed') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_not_reopenable', __('Only closed conversations can be reopened. Archived conversations remain read-only.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+
+        $updated = $wpdb->update(
+            $table,
+            array('status' => 'open', 'updated_at' => current_time('mysql', true)),
+            array('thread_id' => $thread_id),
+            array('%s', '%s'),
+            array('%d')
+        );
+        if ($updated !== 1) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_thread_reopen_failed', __('The conversation could not be reopened. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $wpdb->query('COMMIT');
+        HCCS_Inboxes::audit('thread.reopened', 'thread', $thread_id, array('actor_user_id' => get_current_user_id()));
+        return array('changed' => true, 'thread_id' => $thread_id, 'status' => 'open');
+    }
+
     public static function for_agent(int $user_id, string $view = 'assigned'): array {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
