@@ -109,15 +109,21 @@ final class HCCS_Portal {
             $credentials = array(
                 'user_login' => sanitize_text_field(wp_unslash($_POST['log'] ?? '')),
                 'user_password' => (string) wp_unslash($_POST['pwd'] ?? ''),
-                'remember' => !empty($_POST['rememberme']),
             );
-            $user = wp_signon($credentials, is_ssl());
+
+            // Authenticate without issuing a WordPress auth cookie. A portal
+            // must not log a user out merely because they chose the wrong area.
+            $user = wp_authenticate($credentials['user_login'], $credentials['user_password']);
             if (is_wp_error($user)) {
                 $error = __('The username or password is incorrect.', 'helpcenter-communication-suite');
             } elseif (!($area === 'admin' ? HCCS_Authorization::can_manage_suite($user) : HCCS_Authorization::can_access_agent_workspace($user))) {
-                wp_logout();
                 $error = __('This account is not authorized for this sign-in area.', 'helpcenter-communication-suite');
             } else {
+                // Preserve WordPress identity compatibility for the current
+                // release, but issue the cookie only after area authorization.
+                wp_set_current_user((int) $user->ID);
+                wp_set_auth_cookie((int) $user->ID, !empty($_POST['rememberme']), is_ssl());
+                do_action('wp_login', $user->user_login, $user);
                 wp_safe_redirect(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/'));
                 exit;
             }
