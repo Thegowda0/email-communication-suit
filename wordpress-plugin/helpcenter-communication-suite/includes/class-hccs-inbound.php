@@ -21,7 +21,8 @@ final class HCCS_Inbound {
 
     public static function authenticate(WP_REST_Request $request): bool {
         self::$request_id = wp_generate_uuid4();
-        if (!defined('HCCS_INBOUND_WEBHOOK_SECRET') || !is_string(HCCS_INBOUND_WEBHOOK_SECRET) || strlen(HCCS_INBOUND_WEBHOOK_SECRET) < 32) {
+        $hmac_secret = HCCS_Integrations::inbound_secret();
+        if (strlen($hmac_secret) < 32) {
             self::log_event('authentication', 'rejected', 'secret_not_configured', 'Inbound webhook secret is missing or invalid.');
             return false;
         }
@@ -32,7 +33,7 @@ final class HCCS_Inbound {
             return false;
         }
         $body = $request->get_body();
-        $expected = 'sha256=' . hash_hmac('sha256', $timestamp . '.' . $body, HCCS_INBOUND_WEBHOOK_SECRET);
+        $expected = 'sha256=' . hash_hmac('sha256', $timestamp . '.' . $body, $hmac_secret);
         $valid = $signature !== '' && hash_equals($expected, $signature);
         if (!$valid) self::log_event('authentication', 'rejected', 'signature_mismatch', 'Webhook HMAC signature was missing or did not match.');
         else self::log_event('authentication', 'authenticated', 'hmac_valid', 'Inbound webhook HMAC and timestamp validated.');
