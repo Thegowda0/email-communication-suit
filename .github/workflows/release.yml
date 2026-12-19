@@ -1,6 +1,8 @@
 name: Publish WordPress plugin release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag_name:
@@ -23,17 +25,18 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-release-${{ inputs.tag_name }}
+  group: publish-release-${{ github.event.inputs.tag_name || 'v0.1.1' }}
   cancel-in-progress: false
 
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-release]')
     runs-on: ubuntu-latest
     steps:
       - name: Validate release inputs
         env:
-          TAG_NAME: ${{ inputs.tag_name }}
-          TARGET_REF: ${{ inputs.target_ref }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || 'v0.1.1' }}
+          TARGET_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.target_ref || '42db78a4dc4000db8e03dd7e09471623040f1617' }}
         run: |
           set -euo pipefail
           [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
@@ -48,7 +51,7 @@ jobs:
       - name: Check out release source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.target_ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.target_ref || '42db78a4dc4000db8e03dd7e09471623040f1617' }}
           fetch-depth: 0
 
       - name: Build installable WordPress plugin ZIP
@@ -62,9 +65,9 @@ jobs:
       - name: Publish GitHub Release and attach plugin ZIP
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ inputs.tag_name }}
-          TARGET_REF: ${{ inputs.target_ref }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || 'v0.1.1' }}
+          TARGET_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.target_ref || '42db78a4dc4000db8e03dd7e09471623040f1617' }}
+          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
         run: |
           set -euo pipefail
           args=(release create "$TAG_NAME" helpcenter-communication-suite.zip
