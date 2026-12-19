@@ -1991,6 +1991,14 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/agent/threads';
             $this->assertSame(0, HCCS_Session_Auth::determine_current_user(0));
 
+            // Customer-facing agent attachment downloads must resolve only
+            // through an agent-scoped session, not an administrator cookie.
+            $_COOKIE = array('hccs_admin_session' => $admin['token']);
+            $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/agent/attachments/123';
+            $this->assertSame(0, HCCS_Session_Auth::determine_current_user(0));
+            $_COOKIE = array('hccs_agent_session' => $agent['token']);
+            $this->assertSame((int) $user_id, HCCS_Session_Auth::determine_current_user(0));
+
             $_COOKIE = array('hccs_admin_session' => $admin['token']);
             $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/agent/internal-updates';
             $this->assertSame((int) $user_id, HCCS_Session_Auth::determine_current_user(0));
