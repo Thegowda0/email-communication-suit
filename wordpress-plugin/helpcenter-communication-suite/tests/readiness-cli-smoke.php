@@ -2,7 +2,7 @@
 /**
  * Dependency-free behavioral coverage for the staging readiness WP-CLI command.
  */
-namespace WP_CLI\\Utils {
+namespace WP_CLI\Utils {
     function format_items($format, $items, $fields): void {
         $GLOBALS['hccs_readiness_table_output'] = array($format, $items, $fields);
     }
@@ -21,7 +21,7 @@ namespace {
         public static array $warnings = array();
         public static function add_command(string $name, $callback): void { self::$commands[$name] = $callback; }
         public static function line(string $line): void { self::$lines[] = $line; }
-        public static function error(string $message): void { self::$errors[] = $message; throw new \\RuntimeException($message); }
+        public static function error(string $message): void { self::$errors[] = $message; throw new \RuntimeException($message); }
         public static function warning(string $message): void { self::$warnings[] = $message; }
     }
 
@@ -51,7 +51,7 @@ namespace {
                 if ($match[1] === 'wp_hccs_sender_verifications') return $this->verified_count;
                 return 0;
             }
-            throw new \\RuntimeException('Unexpected query in read-only readiness test: ' . $query);
+            throw new \RuntimeException('Unexpected query in read-only readiness test: ' . $query);
         }
         public function query(string $query): int { $this->writes++; return 1; }
     }
@@ -89,7 +89,7 @@ namespace {
     try {
         HCCS_Readiness_CLI::run(array(), array('format' => 'json'));
         hccs_readiness_assert(false, 'blocking prerequisites cause a non-zero WP-CLI error');
-    } catch (\\RuntimeException $error) {
+    } catch (\RuntimeException $error) {
         $fail = json_decode(end(WP_CLI::$lines), true);
         hccs_readiness_assert(is_array($fail) && $fail['ready'] === false, 'missing tables/inbox/sender are reported as not ready');
         hccs_readiness_assert($fail['failed'] >= 3, 'all blocking conditions are counted');
