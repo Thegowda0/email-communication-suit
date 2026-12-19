@@ -33,7 +33,7 @@ final class HCCS_REST {
         register_rest_route('hccs/v1', '/agent/internal-updates', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'internal_updates'),
-            'permission_callback' => array(__CLASS__, 'internal_updates_permission'),
+            'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
             'args' => array(
                 'conversation_id' => array('type'=>'integer','default'=>0,'minimum'=>0),
                 'after_message_id' => array('type'=>'integer','default'=>0,'minimum'=>0),
@@ -43,26 +43,26 @@ final class HCCS_REST {
             array(
                 'methods' => WP_REST_Server::READABLE,
                 'callback' => array(__CLASS__, 'notification_history'),
-                'permission_callback' => array(__CLASS__, 'agent_permission'),
+                'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
                 'args' => array('page'=>array('type'=>'integer','default'=>1,'minimum'=>1),'per_page'=>array('type'=>'integer','default'=>20,'minimum'=>5,'maximum'=>50)),
             ),
         ));
         register_rest_route('hccs/v1', '/agent/notification-read', array(
             'methods' => WP_REST_Server::CREATABLE,
             'callback' => array(__CLASS__, 'mark_notifications_read'),
-            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
             'args' => array('notification_ids'=>array('type'=>'array','items'=>array('type'=>'integer'),'default'=>array()),'all'=>array('type'=>'boolean','default'=>false)),
         ));
         register_rest_route('hccs/v1', '/agent/notification-preferences', array(
             array(
                 'methods' => WP_REST_Server::READABLE,
                 'callback' => array(__CLASS__, 'get_notification_preferences'),
-                'permission_callback' => array(__CLASS__, 'agent_permission'),
+                'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
             ),
             array(
                 'methods' => WP_REST_Server::EDITABLE,
                 'callback' => array(__CLASS__, 'save_notification_preferences'),
-                'permission_callback' => array(__CLASS__, 'agent_permission'),
+                'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
                 'args' => array('internal_in_app'=>array('type'=>'boolean'),'desktop'=>array('type'=>'boolean')),
             ),
         ));
@@ -251,8 +251,8 @@ final class HCCS_REST {
         return new WP_REST_Response(HCCS_Internal_Messaging::save_notification_preferences(get_current_user_id(), $params), 200);
     }
 
-    public static function internal_updates_permission(WP_REST_Request $request): bool {
-        return is_user_logged_in() && HCCS_Authorization::can_access_agent_workspace();
+    public static function internal_messaging_permission(): bool {
+        return is_user_logged_in() && HCCS_Authorization::can_access_internal_messaging();
     }
 
     public static function internal_updates(WP_REST_Request $request) {
