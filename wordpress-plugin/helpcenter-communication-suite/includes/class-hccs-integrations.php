@@ -33,6 +33,9 @@ final class HCCS_Integrations {
             'last_smtp2go_test_at' => '',
             'last_cloudflare_test_at' => '',
             'last_mail_test_at' => '',
+            'clamav_enabled' => true,
+            'clamav_socket' => '/run/clamav/clamd.ctl',
+            'clamav_timeout' => 15,
         );
     }
 
@@ -145,6 +148,23 @@ final class HCCS_Integrations {
         $settings['cloudflare_domain'] = $domain;
         $settings['cloudflare_worker_name'] = $worker_name;
 
+        if (array_key_exists('clamav_enabled', $input)) {
+            $settings['clamav_enabled'] = (string) $input['clamav_enabled'] === '1';
+        }
+        $clamav_socket = trim((string) ($input['clamav_socket'] ?? $settings['clamav_socket']));
+        if ($clamav_socket !== '' && strpos($clamav_socket, '/run/clamav/') !== 0 && strpos($clamav_socket, '/var/run/clamav/') !== 0) {
+            return new WP_Error('hccs_invalid_clamav_socket', __('The ClamAV socket must be under /run/clamav/ or /var/run/clamav/.', 'helpcenter-communication-suite'));
+        }
+        if ($clamav_socket !== '' && preg_match('/[\\r\\n\\0]/', $clamav_socket)) {
+            return new WP_Error('hccs_invalid_clamav_socket', __('The ClamAV socket path contains invalid characters.', 'helpcenter-communication-suite'));
+        }
+        $clamav_timeout = absint($input['clamav_timeout'] ?? $settings['clamav_timeout']);
+        if ($clamav_timeout < 3 || $clamav_timeout > 60) {
+            return new WP_Error('hccs_invalid_clamav_timeout', __('The ClamAV timeout must be between 3 and 60 seconds.', 'helpcenter-communication-suite'));
+        }
+        $settings['clamav_socket'] = $clamav_socket !== '' ? $clamav_socket : '/run/clamav/clamd.ctl';
+        $settings['clamav_timeout'] = $clamav_timeout;
+
         $cf_token = trim((string) ($input['cloudflare_api_token'] ?? ''));
         if ($cf_token !== '') {
             if (strlen($cf_token) < 20 || !self::store_secret($settings, 'cloudflare_api_token', $cf_token)) {
@@ -161,6 +181,21 @@ final class HCCS_Integrations {
     public static function smtp2go_api_key(): string {
         return self::secret_value('smtp2go_api_key');
     }
+
+    public static function clamav_socket(): string {
+        if (defined('HCCS_CLAMAV_SOCKET') && is_string(HCCS_CLAMAV_SOCKET) && trim(HCCS_CLAMAV_SOCKET) !== '') {
+            return trim(HCCS_CLAMAV_SOCKET);
+        }
+        $settings = self::raw_settings();
+        return !empty($settings['clamav_enabled']) ? (string) $settings['clamav_socket'] : '';
+    }
+
+    public static function clamav_timeout(): int {
+        if (defined('HCCS_CLAMAV_TIMEOUT')) return max(3, min(60, absint(HCCS_CLAMAV_TIMEOUT)));
+        $settings = self::raw_settings();
+        return max(3, min(60, absint($settings['clamav_timeout'] ?? 15)));
+    }
+
 
     public static function inbound_secret(bool $create = true): string {
         $secret = self::secret_value('inbound_hmac_secret');
