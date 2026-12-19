@@ -253,6 +253,19 @@ final class HCCS_Portal {
                 $result = HCCS_Attachments::delete_quarantined(absint($_POST['attachment_id'] ?? 0), sanitize_key(wp_unslash($_POST['attachment_kind'] ?? '')));
                 $notice = is_wp_error($result) ? __('The quarantined attachment could not be deleted.', 'helpcenter-communication-suite') : __('The quarantined attachment and encrypted file were deleted.', 'helpcenter-communication-suite');
                 if (is_wp_error($result)) $notice_type = 'error';
+            } elseif ($action === 'reopen_thread') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_thread_reopen')) {
+                    wp_die(esc_html__('The reopen form expired. Refresh and try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'conversations';
+                $_GET['queue'] = 'open';
+                $result = HCCS_Threads::reopen_for_admin(absint($_POST['thread_id'] ?? 0));
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $notice = __('The conversation has been reopened and returned to the open queue.', 'helpcenter-communication-suite');
+                }
             } elseif ($action === 'assign_thread') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_thread_assignment')) {
                     wp_die(esc_html__('The assignment form expired. Refresh and try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
@@ -416,12 +429,16 @@ final class HCCS_Portal {
                     echo '<option value="' . esc_attr((string) $assigned_id) . '" selected>' . esc_html($assigned_name !== '' ? $assigned_name . ' — ' . __('no longer eligible', 'helpcenter-communication-suite') : __('Current agent account unavailable', 'helpcenter-communication-suite')) . '</option>';
                 }
                 echo '</select><button class="hccs-button" type="submit">' . esc_html($assigned_id ? __('Update assignment', 'helpcenter-communication-suite') : __('Assign', 'helpcenter-communication-suite')) . '</button></form>';
+            } elseif ((string) $row['status'] === 'closed') {
+                echo '<form method="post" class="hccs-form"><input type="hidden" name="hccs_portal_action" value="reopen_thread"><input type="hidden" name="thread_id" value="' . esc_attr((string) $thread_id) . '">';
+                wp_nonce_field('hccs_portal_thread_reopen', 'hccs_portal_nonce');
+                echo '<button class="hccs-button" type="submit">' . esc_html__('Reopen conversation', 'helpcenter-communication-suite') . '</button></form>';
             } else {
                 echo '<span class="hccs-muted">—</span>';
             }
             echo '</td></tr>';
         }
-        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Manual assignment is a supervisor override and does not change the inbox routing rule or an agent’s availability setting. Closed and archived threads remain read-only in this queue.', 'helpcenter-communication-suite') . '</p></section>';
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Manual assignment is a supervisor override and does not change the inbox routing rule or an agent’s availability setting. Closed conversations can be reopened by a supervisor; archived threads remain read-only.', 'helpcenter-communication-suite') . '</p></section>';
     }
 
     /**
@@ -843,6 +860,20 @@ final class HCCS_Portal {
                 $thread = $detail['thread'];
                 $thread_messages = $detail['messages'];
             }
+            if ($thread && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_close'])) {
+                $nonce = sanitize_text_field(wp_unslash($_POST['hccs_close_nonce'] ?? ''));
+                if (!wp_verify_nonce($nonce, 'hccs_close_' . $thread_id)) {
+                    $thread_error = __('The close form expired. Refresh the conversation and try again.', 'helpcenter-communication-suite');
+                } else {
+                    $result = HCCS_Threads::close_for_agent($thread_id, $user_id);
+                    if (is_wp_error($result)) {
+                        $thread_error = $result->get_error_message();
+                    } else {
+                        wp_safe_redirect(add_query_arg(array('tab' => 'closed', 'thread' => $thread_id, 'closed' => '1'), home_url('/workspace/')));
+                        exit;
+                    }
+                }
+            }
             if ($thread && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_reply'])) {
                 $nonce = sanitize_text_field(wp_unslash($_POST['hccs_reply_nonce'] ?? ''));
                 if (!wp_verify_nonce($nonce, 'hccs_reply_' . $thread_id)) {
@@ -870,6 +901,7 @@ final class HCCS_Portal {
         wp_nonce_field('hccs_agent_presence_' . $user_id, 'hccs_presence_nonce');
         echo '<label>' . esc_html__('Email availability', 'helpcenter-communication-suite') . '<select name="availability_status"><option value="available" ' . selected($agent_presence['availability_status'], 'available', false) . '>' . esc_html__('Available for email', 'helpcenter-communication-suite') . '</option><option value="away" ' . selected($agent_presence['availability_status'], 'away', false) . '>' . esc_html__('Away', 'helpcenter-communication-suite') . '</option><option value="unavailable" ' . selected($agent_presence['availability_status'], 'unavailable', false) . '>' . esc_html__('Unavailable', 'helpcenter-communication-suite') . '</option></select></label><label>' . esc_html__('Maximum open email threads', 'helpcenter-communication-suite') . '<input type="number" name="max_open_threads" min="1" max="500" value="' . esc_attr((string) $agent_presence['max_open_threads']) . '"></label><button class="hccs-button" type="submit">' . esc_html__('Save availability', 'helpcenter-communication-suite') . '</button></form><p class="hccs-muted">' . esc_html__('This setting controls new Communication Suite email assignments only. It does not change your HCK ticket availability or existing assignments.', 'helpcenter-communication-suite') . '</p></section>';
         if (isset($_GET['reply']) && sanitize_key(wp_unslash($_GET['reply'])) === 'queued') echo '<div class="hccs-notice">' . esc_html__('Your reply was saved in the WordPress delivery queue.', 'helpcenter-communication-suite') . '</div>';
+        if (isset($_GET['closed']) && sanitize_key(wp_unslash($_GET['closed'])) === '1') echo '<div class="hccs-notice">' . esc_html__('The conversation has been closed.', 'helpcenter-communication-suite') . '</div>';
         echo '<div class="hccs-agent-layout"><section class="hccs-panel"><h1>' . ($tab === 'closed' ? esc_html__('Closed conversations', 'helpcenter-communication-suite') : esc_html__('Assigned conversations', 'helpcenter-communication-suite')) . '</h1>';
         if (!$rows) echo '<p class="hccs-muted">' . esc_html__('No conversations are currently listed in this view.', 'helpcenter-communication-suite') . '</p>';
         foreach ($rows as $row) {
@@ -903,12 +935,18 @@ final class HCCS_Portal {
                 echo '</article>';
             }
             echo '</div>';
-            if ($tab !== 'closed' && !empty($thread['sending_enabled']) && $thread['reply_policy'] === 'allowed') {
+            if ($tab !== 'closed' && !in_array((string) $thread['status'], array('closed', 'archived'), true) && !empty($thread['sending_enabled']) && $thread['reply_policy'] === 'allowed') {
                 echo '<form class="hccs-reply-form" method="post" enctype="multipart/form-data">';
                 wp_nonce_field('hccs_reply_' . $thread_id, 'hccs_reply_nonce');
                 echo '<label>' . esc_html__('Reply to customer', 'helpcenter-communication-suite') . '<textarea name="reply_text" rows="5" maxlength="200000"></textarea></label><label>' . esc_html__('Attach a file (PDF, image, TXT, CSV, DOC/DOCX, XLS/XLSX; max 10 MB)', 'helpcenter-communication-suite') . '<input type="file" name="reply_attachment" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx"></label><button type="submit" name="hccs_agent_reply" value="1">' . esc_html__('Queue reply', 'helpcenter-communication-suite') . '</button></form><p class="hccs-muted">' . esc_html__('Replies and attachments are stored in WordPress. Attachments are sent only after a trusted scanner marks them clean and SMTP2GO is configured.', 'helpcenter-communication-suite') . '</p>';
             } else {
                 echo '<p class="hccs-muted">' . esc_html__('Replies are disabled for this inbox or this closed conversation.', 'helpcenter-communication-suite') . '</p>';
+            }
+            if ($tab !== 'closed' && !in_array((string) $thread['status'], array('closed', 'archived'), true)) {
+                echo '<form method="post" class="hccs-form" style="margin-top:14px">';
+                echo '<input type="hidden" name="hccs_agent_close" value="1">';
+                wp_nonce_field('hccs_close_' . $thread_id, 'hccs_close_nonce');
+                echo '<button class="hccs-button" type="submit">' . esc_html__('Close conversation', 'helpcenter-communication-suite') . '</button></form>';
             }
         } else {
             echo '<h2>' . esc_html__('Conversation preview', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Select one of your assigned conversations to review its customer-visible message history.', 'helpcenter-communication-suite') . '</p>';
