@@ -135,6 +135,7 @@ final class HCCS_Portal {
                 } else {
                     // The portal now issues only its scoped HttpOnly session cookie.
                     // REST and workspace requests resolve identity through the session bridge.
+                    wp_set_current_user((int) $user->ID);
                     do_action('wp_login', $user->user_login, $user);
                     wp_safe_redirect(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/'));
                     exit;
