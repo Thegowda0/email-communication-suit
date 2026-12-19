@@ -266,6 +266,25 @@ final class HCCS_Portal {
                 } else {
                     $notice = __('The conversation has been reopened and returned to the open queue.', 'helpcenter-communication-suite');
                 }
+            } elseif ($action === 'bulk_assign_threads') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_thread_bulk_assignment')) {
+                    wp_die(esc_html__('The bulk assignment form expired. Refresh the queue and try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'conversations';
+                $_GET['queue'] = sanitize_key(wp_unslash($_POST['queue'] ?? 'unassigned'));
+                $selected_ids = isset($_POST['thread_ids']) && is_array($_POST['thread_ids']) ? array_map('absint', wp_unslash($_POST['thread_ids'])) : array();
+                $result = HCCS_Threads::bulk_assign_to_agent($selected_ids, (int) ($_POST['assigned_user_id'] ?? 0));
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } elseif ((int) $result['changed_count'] === 0) {
+                    $notice = __('No assignment changes were needed for the selected conversations.', 'helpcenter-communication-suite');
+                } else {
+                    $notice = sprintf(
+                        __('Bulk assignment updated %d conversation(s).', 'helpcenter-communication-suite'),
+                        (int) $result['changed_count']
+                    );
+                }
             } elseif ($action === 'assign_thread') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_thread_assignment')) {
                     wp_die(esc_html__('The assignment form expired. Refresh and try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
@@ -383,7 +402,14 @@ final class HCCS_Portal {
      */
     private static function admin_conversations_screen(string $filter = 'unassigned'): void {
         $filter = in_array($filter, array('unassigned', 'open', 'closed', 'all'), true) ? $filter : 'unassigned';
-        $rows = HCCS_Threads::for_admin($filter);
+        $list_filters = array(
+            'q' => isset($_GET['q']) && is_scalar($_GET['q']) ? sanitize_text_field(wp_unslash($_GET['q'])) : '',
+            'priority' => isset($_GET['priority']) && is_scalar($_GET['priority']) ? sanitize_key(wp_unslash($_GET['priority'])) : 'all',
+            'sort' => isset($_GET['sort']) && is_scalar($_GET['sort']) ? sanitize_key(wp_unslash($_GET['sort'])) : 'recent',
+            'date_from' => isset($_GET['date_from']) && is_scalar($_GET['date_from']) ? sanitize_text_field(wp_unslash($_GET['date_from'])) : '',
+            'date_to' => isset($_GET['date_to']) && is_scalar($_GET['date_to']) ? sanitize_text_field(wp_unslash($_GET['date_to'])) : '',
+        );
+        $rows = HCCS_Threads::for_admin($filter, $list_filters);
         $agents = HCCS_Teams::agent_presence();
         $selected_thread_id = absint($_GET['thread'] ?? 0);
         $selected_detail = $selected_thread_id ? HCCS_Threads::get_for_admin($selected_thread_id) : null;
@@ -401,6 +427,20 @@ final class HCCS_Portal {
             echo '<a class="' . ($filter === $key ? 'active' : '') . '" href="' . esc_url(add_query_arg(array('view' => 'conversations', 'queue' => $key), home_url('/control/'))) . '">' . esc_html($label) . '</a>';
         }
         echo '</div>';
+        echo '<section class="hccs-panel" style="margin-bottom:16px"><form method="get" action="' . esc_url(home_url('/control/')) . '" class="hccs-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end">';
+        echo '<input type="hidden" name="view" value="conversations"><input type="hidden" name="queue" value="' . esc_attr($filter) . '">';
+        echo '<label>' . esc_html__('Search', 'helpcenter-communication-suite') . '<input type="search" name="q" maxlength="120" placeholder="' . esc_attr__('Customer, email or subject', 'helpcenter-communication-suite') . '" value="' . esc_attr($list_filters['q']) . '"></label>';
+        echo '<label>' . esc_html__('Priority', 'helpcenter-communication-suite') . '<select name="priority">';
+        foreach (array('all' => __('All priorities', 'helpcenter-communication-suite'), 'urgent' => __('Urgent', 'helpcenter-communication-suite'), 'high' => __('High', 'helpcenter-communication-suite'), 'normal' => __('Normal', 'helpcenter-communication-suite'), 'low' => __('Low', 'helpcenter-communication-suite')) as $priority_key => $priority_label) {
+            echo '<option value="' . esc_attr($priority_key) . '" ' . selected($list_filters['priority'], $priority_key, false) . '>' . esc_html($priority_label) . '</option>';
+        }
+        echo '</select></label><label>' . esc_html__('Sort by', 'helpcenter-communication-suite') . '<select name="sort">';
+        foreach (array('recent' => __('Newest activity', 'helpcenter-communication-suite'), 'oldest' => __('Oldest activity', 'helpcenter-communication-suite'), 'priority' => __('Priority', 'helpcenter-communication-suite'), 'customer' => __('Customer name', 'helpcenter-communication-suite')) as $sort_key => $sort_label) {
+            echo '<option value="' . esc_attr($sort_key) . '" ' . selected($list_filters['sort'], $sort_key, false) . '>' . esc_html($sort_label) . '</option>';
+        }
+        echo '</select></label><label>' . esc_html__('From date', 'helpcenter-communication-suite') . '<input type="date" name="date_from" value="' . esc_attr($list_filters['date_from']) . '"></label>';
+        echo '<label>' . esc_html__('To date', 'helpcenter-communication-suite') . '<input type="date" name="date_to" value="' . esc_attr($list_filters['date_to']) . '"></label>';
+        echo '<div style="display:flex;gap:8px;align-items:end"><button class="hccs-button" type="submit">' . esc_html__('Apply filters', 'helpcenter-communication-suite') . '</button><a class="hccs-back" href="' . esc_url(add_query_arg(array('view'=>'conversations','queue'=>$filter), home_url('/control/'))) . '">' . esc_html__('Clear', 'helpcenter-communication-suite') . '</a></div></form></section>';
         if ($selected_thread_id) {
             if (is_wp_error($selected_detail)) {
                 echo '<div class="hccs-notice error">' . esc_html($selected_detail->get_error_message()) . '</div>';
@@ -443,9 +483,31 @@ final class HCCS_Portal {
                 echo '</div></section>';
             }
         }
-        echo '<section class="hccs-panel"><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Customer / subject', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Inbox', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Assigned agent', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Assignment', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        $bulk_action_url = add_query_arg(array(
+            'view' => 'conversations',
+            'queue' => $filter,
+            'q' => $list_filters['q'],
+            'priority' => $list_filters['priority'],
+            'sort' => $list_filters['sort'],
+            'date_from' => $list_filters['date_from'],
+            'date_to' => $list_filters['date_to'],
+        ), home_url('/control/'));
+        echo '<section class="hccs-panel">';
+        if (in_array($filter, array('unassigned', 'open', 'all'), true)) {
+            echo '<form id="hccs-bulk-thread-assignment" method="post" action="' . esc_url($bulk_action_url) . '" class="hccs-form" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">';
+            echo '<input type="hidden" name="hccs_portal_action" value="bulk_assign_threads"><input type="hidden" name="queue" value="' . esc_attr($filter) . '">';
+            wp_nonce_field('hccs_portal_thread_bulk_assignment', 'hccs_portal_nonce');
+            echo '<label>' . esc_html__('Assign selected conversations to', 'helpcenter-communication-suite') . '<select name="assigned_user_id"><option value="0">' . esc_html__('Unassigned', 'helpcenter-communication-suite') . '</option>';
+            foreach ($agents as $agent) {
+                echo '<option value="' . esc_attr((string) (int) $agent['user_id']) . '">' . esc_html((string) $agent['display_name'] . ' — ' . (string) $agent['availability_status']) . '</option>';
+            }
+            echo '</select></label><button class="hccs-button" type="submit">' . esc_html__('Apply to selected', 'helpcenter-communication-suite') . '</button><span class="hccs-muted">' . esc_html__('Select up to 50 active conversations below. The operation is all-or-nothing.', 'helpcenter-communication-suite') . '</span></form>';
+        }
+        echo '<div class="hccs-table-wrap"><table class="hccs-table"><thead><tr>';
+        if (in_array($filter, array('unassigned', 'open', 'all'), true)) echo '<th>' . esc_html__('Select', 'helpcenter-communication-suite') . '</th>';
+        echo '<th>' . esc_html__('Customer / subject', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Inbox', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Assigned agent', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Assignment', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
         if (!$rows) {
-            echo '<tr><td colspan="5">' . esc_html__('No conversations are available in this queue.', 'helpcenter-communication-suite') . '</td></tr>';
+            echo '<tr><td colspan="' . (in_array($filter, array('unassigned', 'open', 'all'), true) ? '6' : '5') . '">' . esc_html__('No conversations match these filters.', 'helpcenter-communication-suite') . '</td></tr>';
         }
         foreach ($rows as $row) {
             $thread_id = absint($row['thread_id']);
@@ -454,7 +516,12 @@ final class HCCS_Portal {
             $assigned_id = (int) ($row['assigned_user_id'] ?? 0);
             $assigned_name = (string) ($row['assigned_agent_name'] ?? '');
             $detail_url = add_query_arg(array('view'=>'conversations','queue'=>$filter,'thread'=>$thread_id),home_url('/control/'));
-            echo '<tr><td><strong><a href="' . esc_url($detail_url) . '">' . esc_html($customer) . '</a></strong><small>' . esc_html($subject) . '</small><small>#' . esc_html((string) $thread_id) . ' · ' . esc_html((string) $row['last_message_at']) . '</small></td>';
+            echo '<tr>';
+            if (in_array($filter, array('unassigned', 'open', 'all'), true)) {
+                $can_bulk_assign = !in_array((string) $row['status'], array('closed', 'archived'), true);
+                echo '<td>' . ($can_bulk_assign ? '<input type="checkbox" form="hccs-bulk-thread-assignment" name="thread_ids[]" value="' . esc_attr((string) $thread_id) . '" aria-label="' . esc_attr(sprintf(__('Select conversation %d', 'helpcenter-communication-suite'), $thread_id)) . '">' : '—') . '</td>';
+            }
+            echo '<td><strong><a href="' . esc_url($detail_url) . '">' . esc_html($customer) . '</a></strong><small>' . esc_html($subject) . '</small><small>#' . esc_html((string) $thread_id) . ' · ' . esc_html((string) $row['last_message_at']) . '</small></td>';
             echo '<td>' . esc_html((string) $row['inbox_email']) . '</td><td>' . esc_html(ucfirst((string) $row['status'])) . '<small>' . esc_html((string) $row['priority']) . '</small></td>';
             echo '<td>' . esc_html($assigned_name !== '' ? $assigned_name : ($assigned_id ? __('Agent account unavailable', 'helpcenter-communication-suite') : __('Unassigned', 'helpcenter-communication-suite'))) . '</td>';
             echo '<td>';
@@ -892,7 +959,14 @@ final class HCCS_Portal {
             }
         }
         $agent_presence = HCCS_Teams::get_agent_presence($user_id);
-        $rows = HCCS_Threads::for_agent($user_id, $tab);
+        $list_filters = array(
+            'q' => isset($_GET['q']) && is_scalar($_GET['q']) ? sanitize_text_field(wp_unslash($_GET['q'])) : '',
+            'priority' => isset($_GET['priority']) && is_scalar($_GET['priority']) ? sanitize_key(wp_unslash($_GET['priority'])) : 'all',
+            'sort' => isset($_GET['sort']) && is_scalar($_GET['sort']) ? sanitize_key(wp_unslash($_GET['sort'])) : 'recent',
+            'date_from' => isset($_GET['date_from']) && is_scalar($_GET['date_from']) ? sanitize_text_field(wp_unslash($_GET['date_from'])) : '',
+            'date_to' => isset($_GET['date_to']) && is_scalar($_GET['date_to']) ? sanitize_text_field(wp_unslash($_GET['date_to'])) : '',
+        );
+        $rows = HCCS_Threads::for_agent($user_id, $tab, $list_filters);
         $email_notifications = HCCS_Thread_Notifications::unread_for_user($user_id, 12);
         $email_notification_count = HCCS_Thread_Notifications::unread_count($user_id);
         $email_notification_latest = HCCS_Thread_Notifications::latest_id($user_id);
@@ -971,7 +1045,21 @@ final class HCCS_Portal {
         }
         if (isset($_GET['closed']) && sanitize_key(wp_unslash($_GET['closed'])) === '1') echo '<div class="hccs-notice">' . esc_html__('The conversation has been closed.', 'helpcenter-communication-suite') . '</div>';
         echo '<div class="hccs-agent-layout"><section class="hccs-panel"><h1>' . ($tab === 'closed' ? esc_html__('Closed conversations', 'helpcenter-communication-suite') : esc_html__('Assigned conversations', 'helpcenter-communication-suite')) . '</h1>';
-        if (!$rows) echo '<p class="hccs-muted">' . esc_html__('No conversations are currently listed in this view.', 'helpcenter-communication-suite') . '</p>';
+        echo '<form method="get" action="' . esc_url(home_url('/workspace/')) . '" class="hccs-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:12px 0 18px">';
+        echo '<input type="hidden" name="tab" value="' . esc_attr($tab) . '">';
+        echo '<label>' . esc_html__('Search', 'helpcenter-communication-suite') . '<input type="search" name="q" maxlength="120" placeholder="' . esc_attr__('Customer, email or subject', 'helpcenter-communication-suite') . '" value="' . esc_attr($list_filters['q']) . '"></label>';
+        echo '<label>' . esc_html__('Priority', 'helpcenter-communication-suite') . '<select name="priority">';
+        foreach (array('all' => __('All priorities', 'helpcenter-communication-suite'), 'urgent' => __('Urgent', 'helpcenter-communication-suite'), 'high' => __('High', 'helpcenter-communication-suite'), 'normal' => __('Normal', 'helpcenter-communication-suite'), 'low' => __('Low', 'helpcenter-communication-suite')) as $priority_key => $priority_label) {
+            echo '<option value="' . esc_attr($priority_key) . '" ' . selected($list_filters['priority'], $priority_key, false) . '>' . esc_html($priority_label) . '</option>';
+        }
+        echo '</select></label><label>' . esc_html__('Sort by', 'helpcenter-communication-suite') . '<select name="sort">';
+        foreach (array('recent' => __('Newest activity', 'helpcenter-communication-suite'), 'oldest' => __('Oldest activity', 'helpcenter-communication-suite'), 'priority' => __('Priority', 'helpcenter-communication-suite'), 'customer' => __('Customer name', 'helpcenter-communication-suite')) as $sort_key => $sort_label) {
+            echo '<option value="' . esc_attr($sort_key) . '" ' . selected($list_filters['sort'], $sort_key, false) . '>' . esc_html($sort_label) . '</option>';
+        }
+        echo '</select></label><label>' . esc_html__('From date', 'helpcenter-communication-suite') . '<input type="date" name="date_from" value="' . esc_attr($list_filters['date_from']) . '"></label>';
+        echo '<label>' . esc_html__('To date', 'helpcenter-communication-suite') . '<input type="date" name="date_to" value="' . esc_attr($list_filters['date_to']) . '"></label>';
+        echo '<div style="display:flex;gap:8px;align-items:end"><button class="hccs-button" type="submit">' . esc_html__('Apply filters', 'helpcenter-communication-suite') . '</button><a class="hccs-back" href="' . esc_url(add_query_arg('tab', $tab, home_url('/workspace/'))) . '">' . esc_html__('Clear', 'helpcenter-communication-suite') . '</a></div></form>';
+        if (!$rows) echo '<p class="hccs-muted">' . esc_html__('No conversations match these filters.', 'helpcenter-communication-suite') . '</p>';
         foreach ($rows as $row) {
             $id = absint($row['thread_id']);
             $url = add_query_arg(array('tab' => $tab, 'thread' => $id), home_url('/workspace/'));

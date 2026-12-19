@@ -59,3 +59,18 @@ The notification API is scoped to an authenticated agent session:
 Optional desktop notifications use the browser's notification permission and the existing per-user desktop-alert preference. The in-app notification panel remains available without granting desktop permission.
 
 Email-thread notification records use database version 19 and are separate from the internal-messaging notification table, preserving the boundary between customer email and private staff conversations.
+
+## Search, filters and sorting
+
+The `/workspace/` agent inbox and `/control/?view=conversations` supervisor queue support search across customer name, customer email and subject. Both lists can be narrowed by priority and last-activity date range, then sorted by newest activity, oldest activity, priority or customer name. Invalid sort values fall back to newest activity; date values are accepted only as valid `YYYY-MM-DD` dates. SQL values are prepared separately from the whitelisted sort expressions. Each view remains bounded to 200 matching rows.
+
+The REST list endpoints accept the same optional controls:
+
+- `GET /agent/threads?view=assigned|closed&q=...&priority=all|low|normal|high|urgent&sort=recent|oldest|priority|customer&date_from=YYYY-MM-DD&date_to=YYYY-MM-DD`
+- `GET /admin/threads?view=unassigned|open|closed|all&q=...&priority=all|low|normal|high|urgent&sort=recent|oldest|priority|customer&date_from=YYYY-MM-DD&date_to=YYYY-MM-DD`
+
+## Supervisor bulk assignment
+
+In an active supervisor queue, select up to 50 open conversations and choose one agent or **Unassigned**. The server revalidates supervisor permission and agent eligibility, locks all selected rows in ascending thread-ID order, and verifies that every thread still exists and is active before it changes any row. If even one selected conversation is closed, archived or missing, the full batch is cancelled. Successful batches write per-thread audit entries and issue assignment/reassignment notifications only after the transaction commits.
+
+The REST equivalent is `POST /admin/threads/bulk-assignment` with JSON `{"thread_ids":[101,102],"assigned_user_id":123}`; use `0` for manual unassignment. The selected ID list is restricted to 1–50 entries and uses the same all-or-nothing validation as the standalone control centre.

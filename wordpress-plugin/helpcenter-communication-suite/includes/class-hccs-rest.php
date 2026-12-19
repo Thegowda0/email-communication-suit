@@ -12,6 +12,12 @@ final class HCCS_REST {
             'permission_callback' => array(__CLASS__, 'agent_permission'),
             'args' => array(
                 'view' => array('type' => 'string', 'enum' => array('assigned', 'closed'), 'default' => 'assigned'),
+                'q' => array('type' => 'string', 'maxLength' => 120, 'default' => ''),
+                'priority' => array('type' => 'string', 'enum' => array('all', 'low', 'normal', 'high', 'urgent'), 'default' => 'all'),
+                'sort' => array('type' => 'string', 'enum' => array('recent', 'oldest', 'priority', 'customer'), 'default' => 'recent'),
+                'date_from' => array('type' => 'string', 'default' => ''),
+                'date_to' => array('type' => 'string', 'default' => ''),
+                'inbox_id' => array('type' => 'integer', 'minimum' => 0, 'default' => 0),
             ),
         ));
         register_rest_route('hccs/v1', '/agent/thread-notifications', array(
@@ -113,6 +119,28 @@ final class HCCS_REST {
             'permission_callback' => array(__CLASS__, 'admin_permission'),
             'args' => array(
                 'view' => array('type' => 'string', 'enum' => array('unassigned', 'open', 'closed', 'all'), 'default' => 'unassigned'),
+                'q' => array('type' => 'string', 'maxLength' => 120, 'default' => ''),
+                'priority' => array('type' => 'string', 'enum' => array('all', 'low', 'normal', 'high', 'urgent'), 'default' => 'all'),
+                'sort' => array('type' => 'string', 'enum' => array('recent', 'oldest', 'priority', 'customer'), 'default' => 'recent'),
+                'date_from' => array('type' => 'string', 'default' => ''),
+                'date_to' => array('type' => 'string', 'default' => ''),
+                'inbox_id' => array('type' => 'integer', 'minimum' => 0, 'default' => 0),
+                'assigned_user_id' => array('type' => 'integer', 'minimum' => 0),
+            ),
+        ));
+        register_rest_route('hccs/v1', '/admin/threads/bulk-assignment', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'admin_bulk_assign_threads'),
+            'permission_callback' => array(__CLASS__, 'admin_permission'),
+            'args' => array(
+                'thread_ids' => array(
+                    'type' => 'array',
+                    'required' => true,
+                    'minItems' => 1,
+                    'maxItems' => 50,
+                    'items' => array('type' => 'integer', 'minimum' => 1),
+                ),
+                'assigned_user_id' => array('type' => 'integer', 'required' => true, 'minimum' => 0),
             ),
         ));
         register_rest_route('hccs/v1', '/admin/threads/(?P<thread_id>\d+)/assignment', array(
@@ -231,9 +259,14 @@ final class HCCS_REST {
 
     public static function agent_threads(WP_REST_Request $request): WP_REST_Response {
         $view = $request->get_param('view') === 'closed' ? 'closed' : 'assigned';
+        $filters = array();
+        foreach (array('q', 'priority', 'sort', 'date_from', 'date_to', 'inbox_id') as $key) {
+            $filters[$key] = $request->get_param($key);
+        }
         return new WP_REST_Response(array(
-            'items' => HCCS_Threads::for_agent(get_current_user_id(), $view),
+            'items' => HCCS_Threads::for_agent(get_current_user_id(), $view, $filters),
             'view' => $view,
+            'filters' => $filters,
         ), 200);
     }
 
@@ -360,10 +393,26 @@ final class HCCS_REST {
     public static function admin_threads(WP_REST_Request $request): WP_REST_Response {
         $view = sanitize_key((string) $request->get_param('view'));
         if (!in_array($view, array('unassigned', 'open', 'closed', 'all'), true)) $view = 'unassigned';
+        $filters = array();
+        foreach (array('q', 'priority', 'sort', 'date_from', 'date_to', 'inbox_id', 'assigned_user_id') as $key) {
+            $filters[$key] = $request->get_param($key);
+        }
         return new WP_REST_Response(array(
-            'items' => HCCS_Threads::for_admin($view),
+            'items' => HCCS_Threads::for_admin($view, $filters),
             'view' => $view,
+            'filters' => $filters,
         ), 200);
+    }
+
+    public static function admin_bulk_assign_threads(WP_REST_Request $request) {
+        $thread_ids = $request->get_param('thread_ids');
+        $assigned_user_id = (int) $request->get_param('assigned_user_id');
+        if (!is_array($thread_ids) || !$thread_ids || count($thread_ids) > 50 || $assigned_user_id < 0) {
+            return new WP_Error('hccs_bulk_assignment_invalid', __('Select between 1 and 50 conversations and a valid agent.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $result = HCCS_Threads::bulk_assign_to_agent($thread_ids, $assigned_user_id);
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result, 200);
     }
 
     public static function admin_assign_thread(WP_REST_Request $request) {

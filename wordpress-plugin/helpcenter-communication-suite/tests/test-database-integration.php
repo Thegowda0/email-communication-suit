@@ -2624,4 +2624,143 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+
+    public function test_thread_list_filters_and_bulk_assignment_are_scoped_and_atomic(): void {
+        global $wpdb;
+        $role = 'hccs_bulk_filter_agent';
+        add_role($role, 'Communication Suite Bulk Filter Agent', array(
+            'read' => true,
+            'hc_agent_portal_access' => true,
+            'hck_reply_tickets' => true,
+        ));
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_one_id = self::factory()->user->create(array('role' => $role));
+        $agent_two_id = self::factory()->user->create(array('role' => $role));
+        $inbox_id = 0;
+        $thread_ids = array();
+
+        try {
+            wp_set_current_user($admin_id);
+            $address = 'bulk-filter-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => $address,
+                'display_name' => 'Bulk assignment integration test',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'manual',
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+
+            $fixtures = array(
+                array(
+                    'customer_email' => 'bulk-filter-alpha@example.net',
+                    'customer_name' => 'Alpha Needle Customer',
+                    'subject' => 'Bulk filter alpha urgent subject',
+                    'priority' => 'urgent',
+                    'status' => 'open',
+                    'age' => 172800,
+                ),
+                array(
+                    'customer_email' => 'bulk-filter-beta@example.net',
+                    'customer_name' => 'Beta Customer',
+                    'subject' => 'Bulk filter beta normal subject',
+                    'priority' => 'normal',
+                    'status' => 'open',
+                    'age' => 86400,
+                ),
+                array(
+                    'customer_email' => 'bulk-filter-closed@example.net',
+                    'customer_name' => 'Closed Needle Customer',
+                    'subject' => 'Bulk filter closed subject',
+                    'priority' => 'high',
+                    'status' => 'closed',
+                    'age' => 43200,
+                ),
+            );
+
+            foreach ($fixtures as $fixture) {
+                $stamp = gmdate('Y-m-d H:i:s', time() - $fixture['age']);
+                $this->assertSame(1, $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                    'customer_email' => $fixture['customer_email'],
+                    'customer_name' => $fixture['customer_name'],
+                    'subject' => $fixture['subject'],
+                    'inbox_id' => $inbox_id,
+                    'assigned_user_id' => null,
+                    'assignment_locked' => 0,
+                    'status' => $fixture['status'],
+                    'priority' => $fixture['priority'],
+                    'last_message_at' => $stamp,
+                    'created_at' => $stamp,
+                    'updated_at' => $stamp,
+                )));
+                $thread_ids[] = (int) $wpdb->insert_id;
+            }
+
+            $search_rows = HCCS_Threads::for_admin('open', array('q' => 'needle customer'));
+            $search_ids = array_map('intval', array_column($search_rows, 'thread_id'));
+            $this->assertContains($thread_ids[0], $search_ids);
+            $this->assertNotContains($thread_ids[1], $search_ids);
+            $this->assertNotContains($thread_ids[2], $search_ids);
+
+            $priority_rows = HCCS_Threads::for_admin('open', array('q' => 'bulk-filter-', 'priority' => 'urgent'));
+            $priority_ids = array_map('intval', array_column($priority_rows, 'thread_id'));
+            $this->assertSame(array($thread_ids[0]), $priority_ids);
+
+            $ordered_rows = HCCS_Threads::for_admin('open', array('q' => 'bulk-filter-', 'sort' => 'oldest'));
+            $this->assertSame($thread_ids[0], (int) $ordered_rows[0]['thread_id']);
+            $this->assertSame($thread_ids[1], (int) $ordered_rows[1]['thread_id']);
+
+            $date_filtered = HCCS_Threads::for_admin('open', array(
+                'q' => 'bulk-filter-',
+                'date_from' => gmdate('Y-m-d', time() - 86400),
+            ));
+            $date_ids = array_map('intval', array_column($date_filtered, 'thread_id'));
+            $this->assertNotContains($thread_ids[0], $date_ids);
+            $this->assertContains($thread_ids[1], $date_ids);
+
+            $bulk_result = HCCS_Threads::bulk_assign_to_agent(array($thread_ids[1], $thread_ids[0], $thread_ids[0]), $agent_one_id);
+            $this->assertIsArray($bulk_result);
+            $this->assertSame(2, (int) $bulk_result['changed_count']);
+            $this->assertSame(array($thread_ids[0], $thread_ids[1]), $bulk_result['thread_ids']);
+
+            $agent_rows = HCCS_Threads::for_agent($agent_one_id, 'assigned', array(
+                'q' => 'bulk-filter-alpha',
+                'priority' => 'urgent',
+            ));
+            $this->assertCount(1, $agent_rows);
+            $this->assertSame($thread_ids[0], (int) $agent_rows[0]['thread_id']);
+            $this->assertSame(0, count(HCCS_Threads::for_agent($agent_two_id, 'assigned', array('q' => 'bulk-filter-'))));
+
+            $invalid_bulk = HCCS_Threads::bulk_assign_to_agent(array($thread_ids[0], $thread_ids[2]), $agent_two_id);
+            $this->assertWPError($invalid_bulk);
+            $this->assertSame('hccs_bulk_thread_not_assignable', $invalid_bulk->get_error_code());
+            $still_assigned = $wpdb->get_var($wpdb->prepare(
+                "SELECT assigned_user_id FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_ids[0]
+            ));
+            $this->assertSame($agent_one_id, (int) $still_assigned);
+
+            wp_set_current_user($agent_one_id);
+            $forbidden_bulk = HCCS_Threads::bulk_assign_to_agent(array($thread_ids[0]), 0);
+            $this->assertWPError($forbidden_bulk);
+            $this->assertSame('hccs_bulk_assignment_forbidden', $forbidden_bulk->get_error_code());
+        } finally {
+            wp_set_current_user(0);
+            foreach ($thread_ids as $thread_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_thread_notifications', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            wp_delete_user($admin_id);
+            wp_delete_user($agent_one_id);
+            wp_delete_user($agent_two_id);
+            remove_role($role);
+        }
+    }
+
+
 }

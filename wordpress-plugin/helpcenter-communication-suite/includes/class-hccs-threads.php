@@ -11,7 +11,82 @@ final class HCCS_Threads {
      * Supervisors can review unassigned, active, closed, or all threads;
      * regular agent access remains restricted to for_agent().
      */
-    public static function for_admin(string $view = 'unassigned'): array {
+    /**
+     * Normalize the shared search controls and return only SQL fragments backed
+     * by a fixed whitelist. All user-provided values remain prepared parameters.
+     */
+    private static function thread_list_filters(array $filters): array {
+        $clauses = array();
+        $params = array();
+        $query_value = $filters['q'] ?? '';
+        $query = is_scalar($query_value) ? sanitize_text_field((string) $query_value) : '';
+        $query = function_exists('mb_substr') ? mb_substr($query, 0, 120) : substr($query, 0, 120);
+        if ($query !== '') {
+            $like = '%' . $GLOBALS['wpdb']->esc_like($query) . '%';
+            $clauses[] = '(t.customer_name LIKE %s OR t.customer_email LIKE %s OR t.subject LIKE %s)';
+            $params[] = $like;
+            $params[] = $like;
+            $params[] = $like;
+        }
+
+        $priority_value = $filters['priority'] ?? 'all';
+        $priority = is_scalar($priority_value) ? sanitize_key((string) $priority_value) : 'all';
+        if (in_array($priority, array('low', 'normal', 'high', 'urgent'), true)) {
+            $clauses[] = 't.priority=%s';
+            $params[] = $priority;
+        }
+
+        $inbox_value = $filters['inbox_id'] ?? 0;
+        $inbox_id = is_scalar($inbox_value) ? absint($inbox_value) : 0;
+        if ($inbox_id > 0) {
+            $clauses[] = 't.inbox_id=%d';
+            $params[] = $inbox_id;
+        }
+
+        if (isset($filters['assigned_user_id']) && is_scalar($filters['assigned_user_id']) && (int) $filters['assigned_user_id'] >= 0) {
+            $assigned_user_id = (int) $filters['assigned_user_id'];
+            if ($assigned_user_id === 0) {
+                $clauses[] = 't.assigned_user_id IS NULL';
+            } else {
+                $clauses[] = 't.assigned_user_id=%d';
+                $params[] = $assigned_user_id;
+            }
+        }
+
+        foreach (array('date_from', 'date_to') as $date_key) {
+            $date_value = $filters[$date_key] ?? '';
+            $date = is_scalar($date_value) ? (string) $date_value : '';
+            if (!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/', $date)) {
+                continue;
+            }
+            $parts = array_map('intval', explode('-', $date));
+            if (count($parts) !== 3 || !checkdate($parts[1], $parts[2], $parts[0])) {
+                continue;
+            }
+            if ($date_key === 'date_from') {
+                $clauses[] = 't.last_message_at >= %s';
+                $params[] = $date . ' 00:00:00';
+            } else {
+                $next_day = (new DateTimeImmutable($date . ' 00:00:00', new DateTimeZone('UTC')))->modify('+1 day')->format('Y-m-d H:i:s');
+                $clauses[] = 't.last_message_at < %s';
+                $params[] = $next_day;
+            }
+        }
+
+        $sort_value = $filters['sort'] ?? 'recent';
+        $sort = is_scalar($sort_value) ? sanitize_key((string) $sort_value) : 'recent';
+        $orders = array(
+            'recent' => 't.last_message_at DESC, t.thread_id DESC',
+            'oldest' => 't.last_message_at ASC, t.thread_id ASC',
+            'priority' => "FIELD(t.priority,'urgent','high','normal','low') ASC, t.last_message_at DESC, t.thread_id DESC",
+            'customer' => "LOWER(COALESCE(NULLIF(t.customer_name,''),t.customer_email)) ASC, t.thread_id DESC",
+        );
+        if (!isset($orders[$sort])) $sort = 'recent';
+
+        return array('clauses' => $clauses, 'params' => $params, 'sort' => $sort, 'order_sql' => $orders[$sort]);
+    }
+
+    public static function for_admin(string $view = 'unassigned', array $filters = array()): array {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
@@ -19,24 +94,28 @@ final class HCCS_Threads {
 
         $view = in_array($view, array('unassigned', 'open', 'closed', 'all'), true) ? $view : 'unassigned';
         if ($view === 'unassigned') {
-            $where = "t.assigned_user_id IS NULL AND t.status NOT IN ('closed','archived')";
+            $where = array("t.assigned_user_id IS NULL AND t.status NOT IN ('closed','archived')");
         } elseif ($view === 'open') {
-            $where = "t.status NOT IN ('closed','archived')";
+            $where = array("t.status NOT IN ('closed','archived')");
         } elseif ($view === 'closed') {
-            $where = "t.status='closed'";
+            $where = array("t.status='closed'");
         } else {
-            $where = '1=1';
+            $where = array('1=1');
         }
-
+        $list_filters = self::thread_list_filters($filters);
+        $where = array_merge($where, $list_filters['clauses']);
         $sql = "SELECT t.*, i.email_address AS inbox_email,
                        u.display_name AS assigned_agent_name,
                        u.user_email AS assigned_agent_email
                 FROM {$threads} t
                 INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
                 LEFT JOIN {$users} u ON u.ID=t.assigned_user_id
-                WHERE {$where}
-                ORDER BY t.last_message_at DESC, t.thread_id DESC
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY {$list_filters['order_sql']}
                 LIMIT 200";
+        if (!empty($list_filters['params'])) {
+            $sql = $wpdb->prepare($sql, ...$list_filters['params']);
+        }
         return $wpdb->get_results($sql, ARRAY_A) ?: array();
     }
 
@@ -136,6 +215,103 @@ final class HCCS_Threads {
             'previous_user_id' => $previous_user_id,
             'assigned_user_id' => $assigned_user_id,
             'assignment_locked' => true,
+        );
+    }
+
+    /**
+     * Atomically apply one supervisor-selected assignment to a set of active
+     * conversations. Every row is locked and validated before any update.
+     */
+    public static function bulk_assign_to_agent(array $thread_ids, int $assigned_user_id) {
+        global $wpdb;
+        if (!HCCS_Authorization::can_manage_suite()) {
+            return new WP_Error('hccs_bulk_assignment_forbidden', __('Only Communication Suite supervisors can change conversation assignments.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $thread_ids = array_values(array_unique(array_filter(array_map('absint', $thread_ids))));
+        sort($thread_ids, SORT_NUMERIC);
+        if (!$thread_ids || count($thread_ids) > 50 || $assigned_user_id < 0) {
+            return new WP_Error('hccs_bulk_assignment_invalid', __('Select between 1 and 50 conversations and a valid agent.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        if ($assigned_user_id > 0) {
+            $agent = get_user_by('id', $assigned_user_id);
+            if (!$agent || !HCCS_Authorization::can_access_agent_workspace($agent)) {
+                return new WP_Error('hccs_assignment_agent_invalid', __('Select an existing HelpCenter support agent.', 'helpcenter-communication-suite'), array('status' => 400));
+            }
+        }
+
+        $table = $wpdb->prefix . 'hccs_threads';
+        $placeholders = implode(',', array_fill(0, count($thread_ids), '%d'));
+        $select = "SELECT thread_id,assigned_user_id,assignment_locked,status FROM {$table}
+                   WHERE thread_id IN ({$placeholders}) ORDER BY thread_id ASC FOR UPDATE";
+        $select = call_user_func_array(array($wpdb, 'prepare'), array_merge(array($select), $thread_ids));
+        $wpdb->query('START TRANSACTION');
+        $rows = $wpdb->get_results($select, ARRAY_A) ?: array();
+        if (count($rows) !== count($thread_ids)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_bulk_threads_missing', __('One or more selected conversations no longer exist. Refresh the queue and try again.', 'helpcenter-communication-suite'), array('status' => 404));
+        }
+        foreach ($rows as $row) {
+            if (in_array((string) $row['status'], array('closed', 'archived'), true)) {
+                $wpdb->query('ROLLBACK');
+                return new WP_Error('hccs_bulk_thread_not_assignable', __('Bulk assignment was cancelled because at least one selected conversation is closed or archived.', 'helpcenter-communication-suite'), array('status' => 409));
+            }
+        }
+
+        $changes = array();
+        foreach ($rows as $row) {
+            $thread_id = (int) $row['thread_id'];
+            $previous_user_id = (int) ($row['assigned_user_id'] ?? 0);
+            $was_locked = !empty($row['assignment_locked']);
+            if ($previous_user_id === $assigned_user_id && $was_locked) continue;
+
+            $updated = $wpdb->update(
+                $table,
+                array('assigned_user_id' => $assigned_user_id > 0 ? $assigned_user_id : null, 'assignment_locked' => 1, 'updated_at' => current_time('mysql', true)),
+                array('thread_id' => $thread_id),
+                array('%d', '%d', '%s'),
+                array('%d')
+            );
+            if ($updated === false) {
+                $wpdb->query('ROLLBACK');
+                return new WP_Error('hccs_bulk_assignment_save', __('Bulk assignment could not be saved. No selected conversation was changed.', 'helpcenter-communication-suite'), array('status' => 500));
+            }
+            $persisted = $wpdb->get_row($wpdb->prepare(
+                "SELECT assigned_user_id,assignment_locked FROM {$table} WHERE thread_id=%d",
+                $thread_id
+            ), ARRAY_A);
+            if (!$persisted || (int) ($persisted['assigned_user_id'] ?? 0) !== $assigned_user_id || empty($persisted['assignment_locked'])) {
+                $wpdb->query('ROLLBACK');
+                return new WP_Error('hccs_bulk_assignment_verify', __('Bulk assignment could not be verified. No selected conversation was changed.', 'helpcenter-communication-suite'), array('status' => 500));
+            }
+            $changes[] = array('thread_id' => $thread_id, 'previous_user_id' => $previous_user_id, 'assigned_user_id' => $assigned_user_id);
+        }
+
+        $wpdb->query('COMMIT');
+        foreach ($changes as $change) {
+            if ($change['previous_user_id'] !== $change['assigned_user_id']) {
+                HCCS_Thread_Notifications::assignment_changed(
+                    $change['thread_id'],
+                    $change['previous_user_id'],
+                    $change['assigned_user_id'],
+                    get_current_user_id()
+                );
+            }
+            HCCS_Inboxes::audit(
+                $change['assigned_user_id'] > 0 ? 'thread.bulk_assigned' : 'thread.bulk_unassigned',
+                'thread',
+                $change['thread_id'],
+                array(
+                    'previous_user_id' => $change['previous_user_id'] ?: null,
+                    'assigned_user_id' => $change['assigned_user_id'] ?: null,
+                    'actor_user_id' => get_current_user_id(),
+                    'bulk' => true,
+                )
+            );
+        }
+        return array(
+            'changed_count' => count($changes),
+            'thread_ids' => $thread_ids,
+            'assigned_user_id' => $assigned_user_id,
         );
     }
 
@@ -272,20 +448,37 @@ final class HCCS_Threads {
         return array('thread'=>$thread,'messages'=>$messages);
     }
 
-    public static function for_agent(int $user_id, string $view = 'assigned'): array {
+    public static function for_agent(int $user_id, string $view = 'assigned', array $filters = array()): array {
         global $wpdb;
-        $threads=$wpdb->prefix.'hccs_threads';$inboxes=$wpdb->prefix.'hccs_inboxes';$notifications=$wpdb->prefix.'hccs_thread_notifications';
-        $user=get_user_by('id',$user_id);$is_supervisor=$user&&HCCS_Authorization::is_supervisor($user);
-        $unread="(SELECT COUNT(*) FROM {$notifications} n WHERE n.thread_id=t.thread_id AND n.user_id=%d AND n.is_read=0) AS unread_count";
-        if($is_supervisor){
-            $status=$view==='closed'?"t.status='closed'":"t.status NOT IN ('closed','archived')";
-            $sql=$wpdb->prepare("SELECT t.*,i.email_address AS inbox_email,{$unread} FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id WHERE {$status} ORDER BY t.last_message_at DESC,t.thread_id DESC LIMIT 200",$user_id);
-        }elseif($view==='closed'){
-            $sql=$wpdb->prepare("SELECT t.*,i.email_address AS inbox_email,{$unread} FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id WHERE t.assigned_user_id=%d AND t.status='closed' ORDER BY t.last_message_at DESC,t.thread_id DESC LIMIT 200",$user_id,$user_id);
-        }else{
-            $sql=$wpdb->prepare("SELECT t.*,i.email_address AS inbox_email,{$unread} FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id WHERE t.assigned_user_id=%d AND t.status NOT IN ('closed','archived') ORDER BY t.last_message_at DESC,t.thread_id DESC LIMIT 200",$user_id,$user_id);
+        $threads = $wpdb->prefix . 'hccs_threads';
+        $inboxes = $wpdb->prefix . 'hccs_inboxes';
+        $notifications = $wpdb->prefix . 'hccs_thread_notifications';
+        $user = get_user_by('id', $user_id);
+        $is_supervisor = $user && HCCS_Authorization::is_supervisor($user);
+        $unread = "(SELECT COUNT(*) FROM {$notifications} n WHERE n.thread_id=t.thread_id AND n.user_id=%d AND n.is_read=0) AS unread_count";
+
+        if ($is_supervisor) {
+            $where = array($view === 'closed' ? "t.status='closed'" : "t.status NOT IN ('closed','archived')");
+            $params = array();
+        } elseif ($view === 'closed') {
+            $where = array('t.assigned_user_id=%d', "t.status='closed'");
+            $params = array($user_id);
+        } else {
+            $where = array('t.assigned_user_id=%d', "t.status NOT IN ('closed','archived')");
+            $params = array($user_id);
         }
-        return $wpdb->get_results($sql,ARRAY_A)?:array();
+
+        $list_filters = self::thread_list_filters($filters);
+        $where = array_merge($where, $list_filters['clauses']);
+        $params = array_merge(array($user_id), $params, $list_filters['params']);
+        $sql = "SELECT t.*,i.email_address AS inbox_email,{$unread}
+                FROM {$threads} t
+                INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY {$list_filters['order_sql']}
+                LIMIT 200";
+        $sql = $wpdb->prepare($sql, ...$params);
+        return $wpdb->get_results($sql, ARRAY_A) ?: array();
     }
 
     public static function get_for_agent(int $thread_id, int $user_id) {
