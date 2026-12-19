@@ -2385,6 +2385,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertNotContains($thread_ids[0], $agent_two_open_ids);
             $this->assertNotContains($thread_ids[1], $agent_two_open_ids);
 
+            wp_set_current_user($admin_id);
             $closed_assignment = HCCS_Threads::assign_to_agent($thread_ids[2], $agent_two_id);
             $this->assertWPError($closed_assignment);
             $this->assertSame('hccs_thread_not_assignable', $closed_assignment->get_error_code());
