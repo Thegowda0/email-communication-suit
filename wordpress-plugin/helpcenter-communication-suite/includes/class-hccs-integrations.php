@@ -778,7 +778,7 @@ JS;
         if (!class_exists('HCCS_Scanner') || !HCCS_Scanner::clamav_configured()) {
             return new WP_Error('hccs_clamav_not_ready', __('A local ClamAV socket was not detected. Install/start clamd on the WordPress host and verify the socket path and PHP access permissions.', 'helpcenter-communication-suite'));
         }
-        $eicar = 'X5O!P%@AP[4\\\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
+        $eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
         $result = HCCS_Scanner::clamav_scan('pending', $eicar, array(
             'attachment_id' => 0,
             'kind' => 'test',
