@@ -2,6 +2,11 @@
 
 ## 0.1.3 — Unreleased
 
+- Add a supervisor-facing Conversations queue to the standalone `/control/` workspace with unassigned, open, closed and all-thread views, plus per-thread agent assignment controls.
+- Add supervisor-only, row-locked assignment, reassignment and manual unassignment. Manual overrides are stored on each thread and are excluded from automatic routing retries so an intentionally unassigned thread stays in the queue.
+- Add authenticated admin REST endpoints for reading the conversation queue and changing assignment; preserve the existing agent rule that agents can only read/reply to their own assigned threads.
+- Upgrade the thread schema to database version 18 with an assignment-override flag and retry index; add integration coverage for supervisor authorization, agent validation, queue filters, reassignment, closed-thread protection and automatic-routing override behavior.
+
 - Add a password-recovery link to both standalone portal sign-in pages, reusing WordPress's existing reset flow so password changes continue to invalidate scoped sessions.
 - Fix scoped logout cookie cleanup so request-local cookie state is cleared even after response headers have been sent.
 
