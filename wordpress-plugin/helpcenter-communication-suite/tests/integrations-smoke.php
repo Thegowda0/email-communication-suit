@@ -1,0 +1,164 @@
+<?php
+/**
+ * Dependency-free coverage for dashboard-managed provider settings and mail routing.
+ */
+define('ABSPATH', __DIR__ . '/');
+define('HOUR_IN_SECONDS', 3600);
+
+$GLOBALS['hccs_test_options'] = array('active_plugins' => array());
+$GLOBALS['hccs_test_site_options'] = array();
+$GLOBALS['hccs_test_http'] = array();
+$GLOBALS['hccs_test_mail'] = array();
+
+function __($text, $domain = null) { return $text; }
+function wp_salt($scheme = 'auth') { return 'test-wordpress-salt-' . $scheme . '-that-is-long-enough'; }
+function home_url($path = '/') { return 'https://example.test' . $path; }
+function rest_url($path = '') { return 'https://example.test/wp-json/' . ltrim($path, '/'); }
+function get_option($key, $default = false) { return array_key_exists($key, $GLOBALS['hccs_test_options']) ? $GLOBALS['hccs_test_options'][$key] : $default; }
+function update_option($key, $value, $autoload = null) {
+    $old = get_option($key, null);
+    $GLOBALS['hccs_test_options'][$key] = $value;
+    return $old !== $value;
+}
+function get_site_option($key, $default = false) { return $GLOBALS['hccs_test_site_options'][$key] ?? $default; }
+function is_multisite() { return false; }
+function sanitize_key($value) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $value)); }
+function sanitize_text_field($value) { return trim(strip_tags((string) $value)); }
+function sanitize_email($value) { return filter_var((string) $value, FILTER_SANITIZE_EMAIL); }
+function is_email($value) { return (bool) filter_var((string) $value, FILTER_VALIDATE_EMAIL); }
+function esc_url_raw($value) { return filter_var((string) $value, FILTER_SANITIZE_URL); }
+function sanitize_file_name($value) { return preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $value); }
+function sanitize_mime_type($value) { return preg_replace('/[^A-Za-z0-9.+-\/]/', '', (string) $value); }
+function wp_json_encode($value) { return json_encode($value); }
+function current_time($type, $gmt = false) { return gmdate('Y-m-d H:i:s'); }
+function wp_remote_retrieve_response_code($response) { return (int) ($response['response']['code'] ?? 0); }
+function wp_remote_retrieve_body($response) { return (string) ($response['body'] ?? ''); }
+function is_wp_error($thing) { return $thing instanceof WP_Error; }
+function wp_strip_all_tags($text) { return strip_tags((string) $text); }
+function wp_tempnam($name = '') { return tempnam(sys_get_temp_dir(), 'hccs-'); }
+function wp_remote_post($url, $args) {
+    $GLOBALS['hccs_test_http'][] = array('url' => $url, 'args' => $args);
+    if (str_ends_with($url, '/webhook/view')) {
+        return array('response' => array('code' => 200), 'body' => '{"data":[]}');
+    }
+    if (str_ends_with($url, '/webhook/add')) {
+        return array('response' => array('code' => 200), 'body' => '{"data":{"id":77}}');
+    }
+    if (str_ends_with($url, '/email/send')) {
+        return array('response' => array('code' => 200), 'body' => '{"data":{"succeeded":1,"failed":0,"email_id":"smtp-id-123"}}');
+    }
+    if (str_ends_with($url, '/domain/view')) {
+        return array('response' => array('code' => 200), 'body' => '{"data":{"domains":[]}}');
+    }
+    return array('response' => array('code' => 200), 'body' => '{"data":[]}');
+}
+function wp_remote_request($url, $args) {
+    $GLOBALS['hccs_test_http'][] = array('url' => $url, 'args' => $args);
+    return array('response' => array('code' => 200), 'body' => '{"success":true,"result":[]}');
+}
+function wp_remote_get($url, $args = array()) {
+    $GLOBALS['hccs_test_http'][] = array('url' => $url, 'args' => $args);
+    return array('response' => array('code' => 200), 'body' => '{"status":"ok"}');
+}
+function wp_mail($to, $subject, $message, $headers = array(), $attachments = array()) {
+    $file_data = array();
+    foreach ((array) $attachments as $file) $file_data[] = is_file($file) ? file_get_contents($file) : false;
+    $GLOBALS['hccs_test_mail'][] = array(
+        'to' => $to, 'subject' => $subject, 'message' => $message,
+        'headers' => $headers, 'attachments' => $file_data,
+    );
+    return true;
+}
+function hccs_integrations_assert(bool $condition, string $message): void {
+    if (!$condition) {
+        fwrite(STDERR, 'FAIL: ' . $message . "\n");
+        exit(1);
+    }
+}
+final class WP_Error {
+    private string $message;
+    public function __construct($code = '', $message = '') { $this->message = (string) $message; }
+    public function get_error_message() { return $this->message; }
+}
+final class HCCS_Inboxes {
+    public static array $audit = array();
+    public static function audit($event, $object = '', $id = 0, $details = array()) {
+        self::$audit[] = array($event, $object, $id, $details);
+    }
+}
+
+require_once dirname(__DIR__) . '/includes/class-hccs-integrations.php';
+
+$result = HCCS_Integrations::save_from_admin(array(
+    'mail_transport' => 'auto',
+    'smtp2go_api_key' => 'api-secret-value-for-tests-123456',
+    'cloudflare_api_token' => 'cloudflare-secret-value-for-tests-123456',
+    'cloudflare_account_id' => '0123456789abcdef0123456789abcdef',
+    'cloudflare_domain' => 'example.test',
+    'cloudflare_worker_name' => 'hccs-email-ingress',
+));
+hccs_integrations_assert($result === true, 'integration settings save succeeds');
+$stored = get_option('hccs_integrations_v1', array());
+hccs_integrations_assert(strpos((string) ($stored['smtp2go_api_key'] ?? ''), 'api-secret-value-for-tests') === false, 'SMTP2GO key is not stored as plaintext');
+hccs_integrations_assert(strpos((string) ($stored['cloudflare_api_token'] ?? ''), 'cloudflare-secret-value-for-tests') === false, 'Cloudflare token is not stored as plaintext');
+hccs_integrations_assert(str_starts_with((string) ($stored['smtp2go_api_key'] ?? ''), 'hccs1:'), 'SMTP2GO key uses authenticated encrypted storage');
+$public = HCCS_Integrations::settings();
+hccs_integrations_assert(!isset($public['smtp2go_api_key']) && !isset($public['cloudflare_api_token']), 'settings view never exposes secret values');
+hccs_integrations_assert(!empty($public['smtp2go_api_key_configured']) && !empty($public['cloudflare_api_token_configured']), 'settings view exposes configuration state only');
+hccs_integrations_assert(strlen(HCCS_Integrations::inbound_secret()) >= 32, 'inbound HMAC secret is created automatically');
+hccs_integrations_assert(strlen(HCCS_Integrations::smtp2go_webhook_token()) >= 32, 'SMTP2GO webhook token is created automatically');
+
+$mail = HCCS_Integrations::mail_transport_status();
+hccs_integrations_assert($mail['selected'] === 'smtp2go', 'automatic mode chooses direct SMTP2GO when no mailer plugin is active and a key is saved');
+
+$GLOBALS['hccs_test_options']['active_plugins'] = array('wp-mail-smtp/wp_mail_smtp.php');
+$mail = HCCS_Integrations::mail_transport_status();
+hccs_integrations_assert($mail['selected'] === 'wordpress', 'automatic mode reuses an active supported SMTP plugin through wp_mail');
+
+$GLOBALS['hccs_test_options']['active_plugins'] = array('wp-mail-smtp/wp_mail_smtp.php', 'fluent-smtp/fluent-smtp.php');
+$mail = HCCS_Integrations::mail_transport_status();
+hccs_integrations_assert($mail['selected'] === 'unconfigured', 'automatic mode fails closed when multiple supported SMTP plugins may conflict');
+
+$GLOBALS['hccs_test_options']['active_plugins'] = array('wp-mail-smtp/wp_mail_smtp.php');
+HCCS_Integrations::save_from_admin(array('mail_transport' => 'wordpress'));
+$mail_result = HCCS_Integrations::send_customer_email(array(
+    'to' => 'customer@example.test',
+    'from' => 'support@example.test',
+    'from_name' => 'Support Team',
+    'subject' => 'Test WordPress SMTP plugin routing',
+    'text_body' => 'Hello',
+    'html_body' => '<p>Hello</p>',
+    'custom_headers' => array(array('header' => 'Message-ID', 'value' => '<test@example.test>')),
+    'attachments' => array(array('filename' => 'proof.txt', 'mime_type' => 'text/plain', 'bytes' => 'attachment bytes')),
+));
+hccs_integrations_assert(!is_wp_error($mail_result) && $mail_result['transport'] === 'wordpress', 'WordPress SMTP plugin transport sends through wp_mail');
+hccs_integrations_assert(count($GLOBALS['hccs_test_mail']) === 1 && $GLOBALS['hccs_test_mail'][0]['attachments'][0] === 'attachment bytes', 'WordPress mailer receives attachment bytes through a temporary file');
+hccs_integrations_assert(count(array_filter($GLOBALS['hccs_test_mail'][0]['headers'], static function ($header) { return strpos($header, 'Message-ID:') === 0; })) === 1, 'WordPress mailer preserves RFC Message-ID headers');
+
+HCCS_Integrations::save_from_admin(array('mail_transport' => 'smtp2go'));
+$test = HCCS_Integrations::test_smtp2go();
+hccs_integrations_assert(!is_wp_error($test) && !empty($test['ok']), 'SMTP2GO account connection can be tested');
+$webhook = HCCS_Integrations::register_smtp2go_webhook();
+hccs_integrations_assert(!is_wp_error($webhook) && $webhook['action'] === 'registered', 'SMTP2GO delivery webhook is registered');
+$webhook_calls = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return str_ends_with($call['url'], '/webhook/add'); }));
+hccs_integrations_assert(count($webhook_calls) === 1, 'webhook registration creates one provider endpoint');
+$webhook_args = json_decode($webhook_calls[0]['args']['body'], true);
+hccs_integrations_assert(($webhook_args['auth_header_type'] ?? '') === 'bearer' && strlen((string) ($webhook_args['auth_header_value'] ?? '')) >= 32, 'provider webhook receives an authenticated bearer token');
+
+$direct = HCCS_Integrations::send_customer_email(array(
+    'to' => 'customer@example.test',
+    'from' => 'support@example.test',
+    'from_name' => 'Support Team',
+    'subject' => 'Test direct SMTP2GO delivery',
+    'text_body' => 'Hello',
+    'html_body' => '<p>Hello</p>',
+    'custom_headers' => array(array('header' => 'Message-ID', 'value' => '<direct@example.test>')),
+    'attachments' => array(array('filename' => 'proof.txt', 'mime_type' => 'text/plain', 'bytes' => 'attachment bytes')),
+));
+hccs_integrations_assert(!is_wp_error($direct) && $direct['transport'] === 'smtp2go' && $direct['provider_email_id'] === 'smtp-id-123', 'direct SMTP2GO transport returns provider message identifiers');
+$send_calls = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return str_ends_with($call['url'], '/email/send'); }));
+hccs_integrations_assert(count($send_calls) === 1, 'direct SMTP2GO sends through the provider API');
+$send_args = json_decode($send_calls[0]['args']['body'], true);
+hccs_integrations_assert(($send_args['attachments'][0]['fileblob'] ?? '') === base64_encode('attachment bytes'), 'direct SMTP2GO transport encodes attachments for the provider');
+
+echo "Integration smoke tests passed (19 assertions).\n";
