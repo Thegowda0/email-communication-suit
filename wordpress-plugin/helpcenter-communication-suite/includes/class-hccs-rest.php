@@ -172,7 +172,11 @@ final class HCCS_REST {
             'callback' => array(__CLASS__, 'admin_update_pool'),
             'permission_callback' => array(__CLASS__, 'admin_permission'),
             'args' => array(
-                'pool_key' => array('type' => 'string', 'required' => true, 'pattern' => '^[a-zA-Z0-9_-]+
+                'pool_key' => array('type' => 'string', 'required' => true),
+                'pool_name' => array('type' => 'string', 'required' => true, 'minLength' => 1, 'maxLength' => 100),
+                'status' => array('type' => 'string', 'enum' => array('active', 'inactive'), 'default' => 'active'),
+            ),
+        ));
         register_rest_route('hccs/v1', '/admin/pools/(?P<pool_key>[a-zA-Z0-9_-]+)/members', array(
             'methods'=>WP_REST_Server::CREATABLE,'callback'=>array(__CLASS__,'admin_save_pool_member'),'permission_callback'=>array(__CLASS__,'admin_permission'),
             'args'=>array('pool_key'=>array('type'=>'string','required'=>true),'user_id'=>array('type'=>'integer','required'=>true,'minimum'=>1),'is_eligible'=>array('type'=>'boolean','default'=>true)),
