@@ -244,6 +244,7 @@ final class HCCS_Integrations {
             'sendgrid-email-delivery-simplified/wpsendgrid.php' => 'SendGrid',
             'mailgun/mailgun.php' => 'Mailgun',
             'amazon-ses-and-smtp-mailer/amazon-ses-and-smtp-mailer.php' => 'Amazon SES Mailer',
+            'smtp2go/smtp2go.php' => 'SMTP2GO for WordPress',
         );
         $detected = array();
         foreach (array_unique($active) as $plugin_file) {
@@ -252,6 +253,11 @@ final class HCCS_Integrations {
                 if ($plugin_file === $path || strpos($plugin_file, dirname($path) . '/') === 0) {
                     $detected[$path] = array('name' => $name, 'file' => $plugin_file);
                 }
+            }
+            // The official SMTP2GO plugin can use different bootstrap paths
+            // across versions; detect its slug rather than reading its secrets.
+            if (stripos($plugin_file, 'smtp2go/') === 0 || stripos($plugin_file, 'smtp2go-') === 0) {
+                $detected['smtp2go/' . md5($plugin_file)] = array('name' => 'SMTP2GO for WordPress', 'file' => $plugin_file);
             }
         }
         return array_values($detected);
