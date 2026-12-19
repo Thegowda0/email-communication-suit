@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 — Unreleased
+
+- Replace the placeholder integration URL setting with a dedicated, isolated Control Centre setup centre for outbound mail, inbound Cloudflare email, sender verification and attachment scanning.
+- Add encrypted-at-rest SMTP2GO API, webhook bearer, inbound HMAC and Cloudflare API credentials with legacy wp-config.php constant compatibility; plaintext credentials are never returned to the browser.
+- Detect existing WordPress SMTP/mailer plugins (including the official SMTP2GO WordPress plugin) and reuse the selected provider through wp_mail() without copying, modifying or exposing its credentials.
+- Add Automatic / WordPress mailer / direct SMTP2GO API transport selection. Automatic mode reuses a single detected mailer, refuses conflicting multiple mailers, and falls back to direct SMTP2GO when no supported plugin is active and an API key is saved.
+- Route outbound replies and attachments through the selected transport while preserving RFC Message-ID, In-Reply-To and References headers; enforce SMTP2GO sender verification only when the direct SMTP2GO API transport is selected.
+- Add SMTP2GO connection testing, sender-domain or email verification workflows, and automatic idempotent delivery-webhook registration/update with a generated encrypted bearer token.
+- Add Cloudflare account/token/domain verification, inbound Worker deployment, private HMAC secret provisioning, Worker health test, MX preview and explicit-confirmation Email Routing activation with per-inbox Worker rules.
+- Add Control Centre ClamAV enablement, socket path and timeout settings, automatic local socket detection and an EICAR self-test; scanner remains fail-closed when no clean verdict is returned.
+- Move inbound event diagnostics, retention policies and system health into dedicated Control Centre views rather than leaving them on legacy wp-admin pages.
+- Add regression coverage for encrypted secret storage, existing SMTP plugin scenarios, direct SMTP2GO delivery and attachments, webhook registration, independent setting preservation and the full mocked Cloudflare Worker/Email Routing setup flow.
+- Update operational documentation for automatic provider selection, DNS/MX approval, sender verification, ClamAV setup and end-to-end validation.
+
 ## 0.1.3 — 2026-12-19
 - Tighten staging readiness to validate every active sending-enabled inbox against its exact verified sender or verified domain, preventing unrelated verified sender records from producing a false ready result; add regression coverage.
 - Add dependency-free WP-CLI readiness smoke tests for command registration, JSON/table output, prerequisite blocker reporting, warning behavior and zero database writes.
