@@ -95,7 +95,7 @@ final class HCCS_Portal {
         }
         $authorized = $area === 'admin' ? HCCS_Authorization::can_manage_suite() : HCCS_Authorization::can_access_agent_workspace();
         $login = home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/login/');
-        if (!is_user_logged_in()) {
+        if (!is_user_logged_in() || !HCCS_Session_Auth::has_session_for_scope($area)) {
             wp_safe_redirect($login);
             exit;
         }
@@ -110,7 +110,7 @@ final class HCCS_Portal {
         $authorized = $area === 'admin' ? HCCS_Authorization::can_manage_suite() : HCCS_Authorization::can_access_agent_workspace();
         $title = $area === 'admin' ? __('Administrator sign in', 'helpcenter-communication-suite') : __('Agent sign in', 'helpcenter-communication-suite');
         $error = '';
-        if (is_user_logged_in() && $authorized) {
+        if (is_user_logged_in() && $authorized && HCCS_Session_Auth::has_session_for_scope($area)) {
             wp_safe_redirect(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/'));
             exit;
         }
