@@ -6,6 +6,11 @@ define('ABSPATH', __DIR__ . '/');
 define('HOUR_IN_SECONDS', 3600);
 
 $GLOBALS['hccs_test_options'] = array('active_plugins' => array());
+$GLOBALS['hccs_test_installed_plugins'] = array(
+    'wp-mail-smtp/wp_mail_smtp.php' => array('Name'=>'WP Mail SMTP'),
+    'fluent-smtp/fluent-smtp.php' => array('Name'=>'FluentSMTP'),
+    'smtp2go/smtp2go.php' => array('Name'=>'SMTP2GO for WordPress'),
+);
 $GLOBALS['hccs_test_site_options'] = array();
 $GLOBALS['hccs_test_http'] = array();
 $GLOBALS['hccs_test_mail'] = array();
@@ -25,6 +30,7 @@ function update_option($key, $value, $autoload = null) {
     return $old !== $value;
 }
 function get_site_option($key, $default = false) { return $GLOBALS['hccs_test_site_options'][$key] ?? $default; }
+function get_plugins() { return $GLOBALS['hccs_test_installed_plugins']; }
 function is_multisite() { return false; }
 function absint($value) { return abs((int) $value); }
 function sanitize_key($value) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $value)); }
@@ -173,6 +179,10 @@ hccs_integrations_assert(!empty($stored['clamav_enabled']) && $stored['clamav_so
 
 $mail = HCCS_Integrations::mail_transport_status();
 hccs_integrations_assert($mail['selected'] === 'smtp2go', 'automatic mode chooses direct SMTP2GO when no mailer plugin is active and a key is saved');
+$installed_mailers = HCCS_Integrations::installed_mailer_plugins();
+$inactive_mailers = array_values(array_filter($installed_mailers, static function ($plugin) { return empty($plugin['active']); }));
+hccs_integrations_assert(count($inactive_mailers) === 3, 'installed but inactive mailer plugins are inventoried separately');
+hccs_integrations_assert(count($mail['plugins']) === 0, 'inactive SMTP plugins are not selected as an active transport');
 
 $GLOBALS['hccs_test_options']['active_plugins'] = array('wp-mail-smtp/wp_mail_smtp.php');
 $mail = HCCS_Integrations::mail_transport_status();
@@ -286,4 +296,4 @@ $route_posts_after_rerun = array_values(array_filter($GLOBALS['hccs_test_http'],
 hccs_integrations_assert(count($dns_after_rerun) === $dns_before_rerun, 'rerunning setup does not re-enable Email Routing or repeat MX changes');
 hccs_integrations_assert(count($route_posts_after_rerun) === $routes_before_rerun, 'rerunning setup does not create duplicate recipient rules');
 
-echo "Integration smoke tests passed (42 assertions).\n";
+echo "Integration smoke tests passed (45 assertions).\n";
