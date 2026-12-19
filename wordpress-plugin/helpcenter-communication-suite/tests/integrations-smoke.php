@@ -116,6 +116,11 @@ $GLOBALS['hccs_test_options']['active_plugins'] = array('wp-mail-smtp/wp_mail_sm
 $mail = HCCS_Integrations::mail_transport_status();
 hccs_integrations_assert($mail['selected'] === 'wordpress', 'automatic mode reuses an active supported SMTP plugin through wp_mail');
 
+$GLOBALS['hccs_test_options']['active_plugins'] = array('smtp2go/smtp2go.php');
+$mail = HCCS_Integrations::mail_transport_status();
+hccs_integrations_assert($mail['selected'] === 'wordpress', 'the official SMTP2GO WordPress plugin is detected and reused through wp_mail');
+hccs_integrations_assert(count($mail['plugins']) === 1 && $mail['plugins'][0]['name'] === 'SMTP2GO for WordPress', 'the official SMTP2GO plugin is represented once in the detected mailer list');
+
 $GLOBALS['hccs_test_options']['active_plugins'] = array('wp-mail-smtp/wp_mail_smtp.php', 'fluent-smtp/fluent-smtp.php');
 $mail = HCCS_Integrations::mail_transport_status();
 hccs_integrations_assert($mail['selected'] === 'unconfigured', 'automatic mode fails closed when multiple supported SMTP plugins may conflict');
@@ -162,4 +167,4 @@ hccs_integrations_assert(count($send_calls) === 1, 'direct SMTP2GO sends through
 $send_args = json_decode($send_calls[0]['args']['body'], true);
 hccs_integrations_assert(($send_args['attachments'][0]['fileblob'] ?? '') === base64_encode('attachment bytes'), 'direct SMTP2GO transport encodes attachments for the provider');
 
-echo "Integration smoke tests passed (19 assertions).\n";
+echo "Integration smoke tests passed (21 assertions).\n";
