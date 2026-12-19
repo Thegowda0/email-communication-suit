@@ -5,8 +5,9 @@ final class HCCS_Sender_Verification {
     private const API_BASE = 'https://api.smtp2go.com/v3/';
 
     private static function request(string $path, array $body) {
-        if (!defined('HCCS_SMTP2GO_API_KEY') || !is_string(HCCS_SMTP2GO_API_KEY) || HCCS_SMTP2GO_API_KEY === '') return new WP_Error('hccs_smtp2go_not_configured', __('Define HCCS_SMTP2GO_API_KEY in wp-config.php.', 'helpcenter-communication-suite'));
-        $response=wp_remote_post(self::API_BASE.ltrim($path,'/'),array('timeout'=>25,'headers'=>array('content-type'=>'application/json','accept'=>'application/json','X-Smtp2go-Api-Key'=>HCCS_SMTP2GO_API_KEY),'body'=>wp_json_encode($body)));
+        $api_key = HCCS_Integrations::smtp2go_api_key();
+        if ($api_key === '') return new WP_Error('hccs_smtp2go_not_configured', __('Connect SMTP2GO in Communication Suite → Integrations.', 'helpcenter-communication-suite'));
+        $response=wp_remote_post(self::API_BASE.ltrim($path,'/'),array('timeout'=>25,'headers'=>array('content-type'=>'application/json','accept'=>'application/json','X-Smtp2go-Api-Key'=>$api_key),'body'=>wp_json_encode($body)));
         if (is_wp_error($response)) return new WP_Error('hccs_smtp2go_network_error',__('SMTP2GO could not be reached. Retry the request.','helpcenter-communication-suite'));
         $status=(int)wp_remote_retrieve_response_code($response); $payload=json_decode((string)wp_remote_retrieve_body($response),true);
         if ($status<200 || $status>=300 || !is_array($payload) || !empty($payload['error']) || !empty($payload['data']['error'])) {
