@@ -1920,7 +1920,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         global $wpdb;
         $user_id = self::factory()->user->create(array('role' => 'administrator'));
         $created = HCCS_Sessions::create((int) $user_id, 'admin', false);
-        $this->assertIsArray($created);
+        $this->assertTrue(is_array($created));
         $this->assertSame('admin', $created['scope']);
         $this->assertSame(64, strlen($created['token']));
         $this->assertNotSame($created['token'], hash('sha256', $created['token']));
@@ -1934,13 +1934,13 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertFalse(HCCS_Sessions::resolve($created['token'], 'agent'));
 
         $resolved = HCCS_Sessions::resolve($created['token'], 'admin');
-        $this->assertIsArray($resolved);
+        $this->assertTrue(is_array($resolved));
         $this->assertSame((int) $user_id, $resolved['user_id']);
         $this->assertTrue(HCCS_Sessions::revoke($created['token']));
         $this->assertFalse(HCCS_Sessions::resolve($created['token'], 'admin'));
 
         $wpdb->delete($wpdb->prefix . 'hccs_sessions', array('session_id' => $created['session_id']), array('%d'));
-        self::delete_user($user_id);
+        wp_delete_user((int) $user_id);
     }
 
 
