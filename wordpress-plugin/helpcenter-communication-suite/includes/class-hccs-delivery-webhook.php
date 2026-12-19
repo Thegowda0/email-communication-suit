@@ -15,10 +15,7 @@ final class HCCS_Delivery_Webhook {
     }
 
     public static function authorize(WP_REST_Request $request): bool {
-        if (!defined('HCCS_SMTP2GO_WEBHOOK_TOKEN') || !is_string(HCCS_SMTP2GO_WEBHOOK_TOKEN)) {
-            return false;
-        }
-        $expected = trim(HCCS_SMTP2GO_WEBHOOK_TOKEN);
+        $expected = HCCS_Integrations::smtp2go_webhook_token();
         if (strlen($expected) < 32) { return false; }
         $header = trim((string) $request->get_header('authorization'));
         if (!preg_match('/^Bearer\s+(.+)$/i', $header, $matches)) { return false; }
