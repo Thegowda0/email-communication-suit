@@ -2282,7 +2282,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     public function test_supervisor_queue_and_manual_assignment_round_trip_preserves_agent_boundaries(): void {
         global $wpdb;
         $role = 'hccs_assignment_test_agent';
-        add_role($role, 'Communication Suite Assignment Test Agent', array('read' => true, 'hc_agent_portal_access' => true));
+        add_role($role, 'Communication Suite Assignment Test Agent', array('read' => true, 'hc_agent_portal_access' => true, 'hck_reply_tickets' => true));
         $admin_id = self::factory()->user->create(array('role' => 'administrator'));
         $agent_one_id = self::factory()->user->create(array('role' => $role));
         $agent_two_id = self::factory()->user->create(array('role' => $role));
