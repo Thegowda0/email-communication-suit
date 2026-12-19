@@ -153,16 +153,17 @@ final class HCCS_Outbound {
             self::fail_event($event, __('The sending inbox is disabled or inactive.', 'helpcenter-communication-suite'), true);
             return;
         }
-        if (!defined('HCCS_SMTP2GO_API_KEY') || !is_string(HCCS_SMTP2GO_API_KEY) || trim(HCCS_SMTP2GO_API_KEY) === '') {
-            self::fail_event($event, __('SMTP2GO is not configured. Define HCCS_SMTP2GO_API_KEY in wp-config.php.', 'helpcenter-communication-suite'), true);
+        $transport = HCCS_Integrations::selected_transport();
+        if (is_wp_error($transport)) {
+            self::fail_event($event, $transport->get_error_message(), true);
             return;
         }
         if (!is_email($row['inbox_email']) || !is_email($row['recipient_email'])) {
             self::fail_event($event, __('The sender or recipient email address is invalid.', 'helpcenter-communication-suite'), true);
             return;
         }
-        if (!HCCS_Sender_Verification::is_verified_sender((string) $row['inbox_email'])) {
-            self::fail_event($event, __('The sending address is not verified in SMTP2GO. Verify the exact sender address or its domain, then retry this message.', 'helpcenter-communication-suite'), true);
+        if ($transport === 'smtp2go' && !HCCS_Sender_Verification::is_verified_sender((string) $row['inbox_email'])) {
+            self::fail_event($event, __('The sending address is not verified in SMTP2GO. Verify the exact sender address or its domain in Integrations, then retry this message.', 'helpcenter-communication-suite'), true);
             HCCS_Inboxes::audit('message.delivery_blocked_unverified_sender', 'message', $message_id, array(
                 'inbox_id' => (int) $row['inbox_id'],
                 'sender_domain' => strtolower(substr(strrchr((string) $row['inbox_email'], '@') ?: '', 1)),
@@ -207,8 +208,8 @@ final class HCCS_Outbound {
             }
             $smtp_attachments[] = array(
                 'filename' => sanitize_file_name((string)$attachment_data['file_name']),
-                'fileblob' => base64_encode($bytes),
-                'mimetype' => sanitize_mime_type((string)$attachment_data['mime_type']),
+                'mime_type' => sanitize_mime_type((string)$attachment_data['mime_type']),
+                'bytes' => $bytes,
             );
         }
 
@@ -244,46 +245,24 @@ final class HCCS_Outbound {
         if (!self::owns_lease($event)) return;
 
         $sender_name = trim((string) $row['inbox_name']);
-        $sender = $sender_name !== '' ? $sender_name . ' <' . $row['inbox_email'] . '>' : $row['inbox_email'];
-        $response = wp_remote_post(self::API_URL, array(
-            'timeout' => 25,
-            'redirection' => 0,
-            'headers' => array(
-                'Content-Type' => 'application/json',
-                'Accept' => 'application/json',
-                'X-Smtp2go-Api-Key' => trim(HCCS_SMTP2GO_API_KEY),
-            ),
-            'body' => wp_json_encode(array(
-                'sender' => $sender,
-                'to' => array($row['recipient_email']),
-                'subject' => $subject,
-                'text_body' => trim($body) !== '' ? $body : __('Please find the attached file.', 'helpcenter-communication-suite'),
-                'html_body' => nl2br(esc_html(trim($body) !== '' ? $body : __('Please find the attached file.', 'helpcenter-communication-suite')), false),
-                'attachments' => $smtp_attachments,
-                'custom_headers' => $headers,
-                'fastaccept' => true,
-            )),
+        $send_body = trim($body) !== '' ? $body : __('Please find the attached file.', 'helpcenter-communication-suite');
+        $transport_result = HCCS_Integrations::send_customer_email(array(
+            'to' => (string) $row['recipient_email'],
+            'from' => (string) $row['inbox_email'],
+            'from_name' => $sender_name,
+            'subject' => $subject,
+            'text_body' => $send_body,
+            'html_body' => nl2br(esc_html($send_body), false),
+            'attachments' => $smtp_attachments,
+            'custom_headers' => $headers,
         ));
-
-        if (is_wp_error($response)) {
-            self::fail_event($event, $response->get_error_message(), false);
+        if (is_wp_error($transport_result)) {
+            self::fail_event($event, $transport_result->get_error_message(), false);
             return;
         }
-        $http_code = (int) wp_remote_retrieve_response_code($response);
-        $data = json_decode((string) wp_remote_retrieve_body($response), true);
-        $delivery = is_array($data) ? ($data['data'] ?? array()) : array();
-        $failed = !is_array($delivery) || !empty($delivery['failed']) || empty($delivery['succeeded']) || $http_code < 200 || $http_code >= 300;
-        if ($failed) {
-            $reason = 'SMTP2GO rejected the message (HTTP ' . $http_code . ').';
-            if (!empty($delivery['failures']) && is_array($delivery['failures'])) {
-                $reason .= ' ' . implode('; ', array_map('sanitize_text_field', $delivery['failures']));
-            } elseif (!empty($delivery['error'])) {
-                $reason .= ' ' . sanitize_text_field((string) $delivery['error']);
-            }
-            self::fail_event($event, $reason, $http_code >= 400 && $http_code < 500 && $http_code !== 429);
-            return;
-        }
-
+        $provider_email_id = sanitize_text_field((string) ($transport_result['provider_email_id'] ?? ''));
+        $provider_status = sanitize_key((string) ($transport_result['provider_delivery_status'] ?? 'unknown'));
+        if (!in_array($provider_status, array('unknown', 'processed'), true)) $provider_status = 'unknown';
         $now = current_time('mysql', true);
         $message_table = $wpdb->prefix . 'hccs_messages';
         // Finalize queue and message state atomically. A stale worker cannot
@@ -306,12 +285,13 @@ final class HCCS_Outbound {
         // final provider event with the older "processed" acceptance state.
         $message_updated = $wpdb->update($message_table, array(
             'provider_message_id' => $rfc_message_id,
-            'provider_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
+            'provider_email_id' => $provider_email_id,
         ), array('message_id' => $message_id), array('%s','%s'), array('%d'));
         $status_updated = $wpdb->query($wpdb->prepare(
             "UPDATE {$message_table}
-             SET delivery_status='sent', provider_delivery_status='processed'
+             SET delivery_status='sent', provider_delivery_status=%s
              WHERE message_id=%d AND delivery_status='queued' AND provider_delivery_status='unknown'",
+            $provider_status,
             $message_id
         ));
         if ($message_updated === false || $status_updated === false || $wpdb->query('COMMIT') === false) {
@@ -321,10 +301,12 @@ final class HCCS_Outbound {
         // A webhook may have arrived before SMTP2GO returned its email_id.
         // Reconcile those retained events now that both provider identifiers
         // are persisted on the message.
-        HCCS_Delivery_Webhook::reconcile_unmatched(100);
+        if (($transport_result['transport'] ?? '') === 'smtp2go') {
+            HCCS_Delivery_Webhook::reconcile_unmatched(100);
+        }
         HCCS_Inboxes::audit('message.delivery_accepted', 'message', $message_id, array(
-            'smtp2go_email_id' => sanitize_text_field((string) ($delivery['email_id'] ?? '')),
-            'transport' => 'smtp2go',
+            'provider_email_id' => $provider_email_id,
+            'transport' => sanitize_key((string) ($transport_result['transport'] ?? 'unknown')),
             'accepted_at' => $now,
         ));
     }
