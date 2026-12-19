@@ -34,7 +34,7 @@ namespace {
             'wp_hccs_outbox', 'wp_hccs_sender_verifications', 'wp_hccs_delivery_events'
         );
         public int $receiving_count = 1;
-        public int $verified_count = 1;
+        public array $sending_inboxes = array('support@verified.example.test');
         public int $writes = 0;
         public function esc_like(string $value): string { return $value; }
         public function prepare(string $query, ...$args): string {
@@ -44,18 +44,30 @@ namespace {
             }
             return $query;
         }
+        public function get_col(string $query) {
+            if (strpos($query, 'SELECT email_address FROM wp_hccs_inboxes') === 0) {
+                return in_array('wp_hccs_inboxes', $this->tables, true) ? $this->sending_inboxes : null;
+            }
+            throw new \\RuntimeException('Unexpected column query in readiness test: ' . $query);
+        }
         public function get_var(string $query) {
             if (preg_match("/SHOW TABLES LIKE '([^']+)'/", $query, $match)) {
                 return in_array($match[1], $this->tables, true) ? $match[1] : null;
             }
             if (stripos($query, 'SELECT COUNT(*)') === 0 && preg_match('/FROM\\s+([a-zA-Z0-9_]+)/i', $query, $match)) {
                 if ($match[1] === 'wp_hccs_inboxes') return $this->receiving_count;
-                if ($match[1] === 'wp_hccs_sender_verifications') return $this->verified_count;
                 return 0;
             }
             throw new \RuntimeException('Unexpected query in read-only readiness test: ' . $query);
         }
         public function query(string $query): int { $this->writes++; return 1; }
+    }
+
+    final class HCCS_Sender_Verification {
+        public static array $verified_senders = array('support@verified.example.test');
+        public static function is_verified_sender(string $email): bool {
+            return in_array(strtolower(trim($email)), self::$verified_senders, true);
+        }
     }
 
     function wp_next_scheduled(string $hook) {
@@ -87,17 +99,30 @@ namespace {
 
     $GLOBALS['wpdb']->tables = array_values(array_diff($GLOBALS['wpdb']->tables, array('wp_hccs_inboxes')));
     $GLOBALS['wpdb']->receiving_count = 0;
-    $GLOBALS['wpdb']->verified_count = 0;
+    HCCS_Sender_Verification::$verified_senders = array();
     try {
         HCCS_Readiness_CLI::run(array(), array('format' => 'json'));
         hccs_readiness_assert(false, 'blocking prerequisites cause a non-zero WP-CLI error');
     } catch (\RuntimeException $error) {
         $fail = json_decode(end(WP_CLI::$lines), true);
-        hccs_readiness_assert(is_array($fail) && $fail['ready'] === false, 'missing tables/inbox/sender are reported as not ready');
+        hccs_readiness_assert(is_array($fail) && $fail['ready'] === false, 'missing inbox table and unverified sender are reported as not ready');
         hccs_readiness_assert($fail['failed'] >= 3, 'all blocking conditions are counted');
         hccs_readiness_assert(count(WP_CLI::$errors) === 1, 'blocking conditions call WP_CLI::error');
     }
     hccs_readiness_assert($GLOBALS['wpdb']->writes === 0, 'failure reporting also remains read-only');
+
+    $GLOBALS['wpdb']->tables[] = 'wp_hccs_inboxes';
+    $GLOBALS['wpdb']->sending_inboxes = array('support@unverified.example.test');
+    WP_CLI::$errors = array();
+    try {
+        HCCS_Readiness_CLI::run(array(), array('format' => 'json'));
+        hccs_readiness_assert(false, 'an active inbox with an unverified sending domain must block readiness');
+    } catch (\\RuntimeException $error) {
+        $sender_fail = json_decode(end(WP_CLI::$lines), true);
+        $sender_check = array_values(array_filter($sender_fail['checks'], static function ($check) { return $check['check'] === 'Sending inbox sender verification'; }));
+        hccs_readiness_assert(count($sender_check) === 1 && $sender_check[0]['state'] === 'FAIL', 'an unrelated verified record cannot mask an unverified sending inbox');
+    }
+    hccs_readiness_assert($GLOBALS['wpdb']->writes === 0, 'sender verification preflight remains read-only');
 
     echo "Readiness CLI smoke tests passed (11 assertions).\\n";
 }

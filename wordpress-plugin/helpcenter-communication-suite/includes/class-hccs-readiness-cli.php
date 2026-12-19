@@ -39,8 +39,36 @@ final class HCCS_Readiness_CLI {
         }
         $receiving = self::count($prefix . 'inboxes', "status='active' AND receiving_enabled=1");
         self::add($checks, 'Active receiving inbox', ($receiving ?? 0) > 0 ? 'pass' : 'fail', $receiving === null ? 'Inbox table unavailable.' : sprintf('%d active receiving inbox(es).', $receiving));
-        $verified = self::count($prefix . 'sender_verifications', "provider_status='verified'");
-        self::add($checks, 'Verified SMTP2GO sender', ($verified ?? 0) > 0 ? 'pass' : 'fail', $verified === null ? 'Sender table unavailable.' : sprintf('%d locally verified sender record(s).', $verified));
+        $sending_inboxes = null;
+        if (self::table_exists($prefix . 'inboxes')) {
+            $sending_inboxes = $wpdb->get_col(
+                "SELECT email_address FROM {$prefix}inboxes
+                 WHERE status='active' AND sending_enabled=1 ORDER BY inbox_id ASC"
+            );
+        }
+        if (!is_array($sending_inboxes)) {
+            self::add($checks, 'Sending inbox sender verification', 'fail', 'Could not inspect active sending-enabled inboxes.');
+        } elseif (!$sending_inboxes) {
+            self::add($checks, 'Sending inbox sender verification', 'fail', 'No active inbox is enabled to send outbound email.');
+        } else {
+            $unverified = 0;
+            foreach ($sending_inboxes as $sender_email) {
+                if (!HCCS_Sender_Verification::is_verified_sender((string) $sender_email)) {
+                    $unverified++;
+                }
+            }
+            $state = $unverified === 0 ? 'pass' : 'fail';
+            self::add(
+                $checks,
+                'Sending inbox sender verification',
+                $state,
+                sprintf(
+                    '%1$d active sending inbox(es); %2$d sender address(es) are not verified for their exact address or domain.',
+                    count($sending_inboxes),
+                    $unverified
+                )
+            );
+        }
         $cron_disabled = defined('DISABLE_WP_CRON') && DISABLE_WP_CRON;
         self::add($checks, 'WP-Cron execution', 'warning', $cron_disabled ? 'DISABLE_WP_CRON is enabled; verify a server cron invokes wp-cron.php.' : 'WP-Cron is enabled, but scheduled events do not prove execution. Check hosting logs.');
         $failed = count(array_filter($checks, static function ($c) { return $c['state'] === 'FAIL'; }));
