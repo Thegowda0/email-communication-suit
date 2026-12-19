@@ -1312,6 +1312,12 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             ), ARRAY_A);
             $this->assertSame($agent_id, (int) $saved['assigned_user_id']);
             $this->assertSame((int) $team_id, (int) $saved['assigned_team_id']);
+            $auto_notifications = HCCS_Thread_Notifications::unread_for_user($agent_id, 20);
+            $auto_thread_notifications = array_values(array_filter($auto_notifications, static function (array $notification) use ($thread_id): bool {
+                return (int) $notification['thread_id'] === $thread_id;
+            }));
+            $this->assertNotEmpty($auto_thread_notifications);
+            $this->assertSame('assigned', $auto_thread_notifications[0]['event_type']);
         } finally {
             $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
             $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
@@ -2447,6 +2453,173 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             wp_delete_user($agent_one_id);
             wp_delete_user($agent_two_id);
             wp_delete_user($customer_id);
+            remove_role($role);
+        }
+    }
+
+
+    public function test_admin_customer_history_and_agent_assignment_notifications_are_scoped_and_readable(): void {
+        global $wpdb;
+        $role = 'hccs_thread_notification_agent';
+        add_role($role, 'Communication Suite Notification Agent', array(
+            'read' => true,
+            'hc_agent_portal_access' => true,
+            'hck_reply_tickets' => true,
+        ));
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_one_id = self::factory()->user->create(array('role' => $role));
+        $agent_two_id = self::factory()->user->create(array('role' => $role));
+        $inbox_id = 0;
+        $thread_id = 0;
+        $message_ids = array();
+        $attachment_id = 0;
+
+        try {
+            wp_set_current_user($admin_id);
+            $address = 'notifications-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => $address,
+                'display_name' => 'Thread notification integration test',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'manual',
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+            $now = current_time('mysql', true);
+            $this->assertSame(1, $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                'customer_email' => 'history-customer@example.net',
+                'customer_name' => 'History Customer',
+                'subject' => 'History and notification lifecycle',
+                'inbox_id' => $inbox_id,
+                'assigned_user_id' => null,
+                'status' => 'open',
+                'priority' => 'normal',
+                'last_message_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            )));
+            $thread_id = (int) $wpdb->insert_id;
+
+            $this->assertSame(1, $wpdb->insert($wpdb->prefix . 'hccs_messages', array(
+                'thread_id' => $thread_id,
+                'provider_message_id' => '<history-inbound-' . wp_generate_uuid4() . '@example.net>',
+                'provider_delivery_status' => 'unknown',
+                'sender_email' => 'history-customer@example.net',
+                'recipient_email' => $address,
+                'subject' => 'History and notification lifecycle',
+                'text_body' => 'The customer first message.',
+                'html_body' => null,
+                'direction' => 'inbound',
+                'visibility' => 'customer',
+                'delivery_status' => 'received',
+                'actor_user_id' => null,
+                'created_at' => $now,
+            )));
+            $message_ids[] = (int) $wpdb->insert_id;
+            $this->assertSame(1, $wpdb->insert($wpdb->prefix . 'hccs_messages', array(
+                'thread_id' => $thread_id,
+                'provider_message_id' => null,
+                'provider_delivery_status' => 'unknown',
+                'sender_email' => $address,
+                'recipient_email' => 'history-customer@example.net',
+                'subject' => 'Re: History and notification lifecycle',
+                'text_body' => 'The agent reply.',
+                'html_body' => null,
+                'direction' => 'outbound',
+                'visibility' => 'customer',
+                'delivery_status' => 'sent',
+                'actor_user_id' => $agent_one_id,
+                'created_at' => gmdate('Y-m-d H:i:s', time() + 1),
+            )));
+            $message_ids[] = (int) $wpdb->insert_id;
+
+            $this->assertSame(1, $wpdb->insert($wpdb->prefix . 'hccs_attachments', array(
+                'message_id' => $message_ids[0],
+                'object_key' => 'local:enc1:' . str_repeat('a', 32) . '.enc',
+                'file_name' => 'customer-document.pdf',
+                'mime_type' => 'application/pdf',
+                'file_size' => 2048,
+                'scan_status' => 'clean',
+                'created_at' => $now,
+            )));
+            $attachment_id = (int) $wpdb->insert_id;
+
+            $history = HCCS_Threads::get_for_admin($thread_id);
+            $this->assertIsArray($history);
+            $this->assertSame('history-customer@example.net', $history['thread']['customer_email']);
+            $this->assertCount(2, $history['messages']);
+            $this->assertSame('The customer first message.', $history['messages'][0]['text_body']);
+            $this->assertCount(1, $history['messages'][0]['attachments']);
+            $this->assertSame('customer-document.pdf', $history['messages'][0]['attachments'][0]['file_name']);
+
+            $first_assignment = HCCS_Threads::assign_to_agent($thread_id, $agent_one_id);
+            $this->assertIsArray($first_assignment);
+            $this->assertTrue($first_assignment['changed']);
+            $agent_one_notifications = HCCS_Thread_Notifications::unread_for_user($agent_one_id, 20);
+            $this->assertSame('assigned', $agent_one_notifications[0]['event_type']);
+            $this->assertSame($thread_id, (int) $agent_one_notifications[0]['thread_id']);
+
+            $reassignment = HCCS_Threads::assign_to_agent($thread_id, $agent_two_id);
+            $this->assertIsArray($reassignment);
+            $this->assertTrue($reassignment['changed']);
+            $this->assertSame('reassigned', HCCS_Thread_Notifications::unread_for_user($agent_two_id, 20)[0]['event_type']);
+
+            $removed_assignment = HCCS_Thread_Notifications::unread_for_user($agent_one_id, 20);
+            $removed_types = array_column($removed_assignment, 'event_type');
+            $this->assertContains('assigned', $removed_types);
+            $this->assertContains('assignment_removed', $removed_types);
+
+            $this->assertTrue(HCCS_Thread_Notifications::customer_reply($thread_id));
+            $agent_two_notifications = HCCS_Thread_Notifications::unread_for_user($agent_two_id, 20);
+            $this->assertCount(2, $agent_two_notifications);
+            $this->assertContains('customer_reply', array_column($agent_two_notifications, 'event_type'));
+
+            $agent_two_rows = HCCS_Threads::for_agent($agent_two_id, 'assigned');
+            $matching_rows = array_values(array_filter($agent_two_rows, static function (array $row) use ($thread_id): bool {
+                return (int) $row['thread_id'] === $thread_id;
+            }));
+            $this->assertNotEmpty($matching_rows);
+            $this->assertSame(2, (int) $matching_rows[0]['unread_count']);
+
+            $agent_two_notification_ids = array_map('intval', array_column($agent_two_notifications, 'notification_id'));
+            wp_set_current_user($agent_one_id);
+            $cross_user_mark = HCCS_Thread_Notifications::mark_read($agent_one_id, array($agent_two_notification_ids[0]));
+            $this->assertSame(0, $cross_user_mark);
+
+            $agent_history_for_agent = HCCS_Threads::get_for_admin($thread_id);
+            $this->assertWPError($agent_history_for_agent);
+            $this->assertSame('hccs_thread_admin_forbidden', $agent_history_for_agent->get_error_code());
+
+            wp_set_current_user($agent_two_id);
+            $agent_detail = HCCS_Threads::get_for_agent($thread_id, $agent_two_id);
+            $this->assertIsArray($agent_detail);
+            $this->assertCount(2, $agent_detail['messages']);
+            $this->assertSame(0, HCCS_Thread_Notifications::unread_count($agent_two_id));
+
+            wp_set_current_user($admin_id);
+            $this->assertGreaterThan(0, HCCS_Thread_Notifications::unread_count($agent_one_id));
+            $mark_old_agent = HCCS_Thread_Notifications::mark_read($agent_one_id, array(), true);
+            $this->assertGreaterThan(0, $mark_old_agent);
+            $this->assertSame(0, HCCS_Thread_Notifications::unread_count($agent_one_id));
+        } finally {
+            wp_set_current_user(0);
+            if ($attachment_id) $wpdb->delete($wpdb->prefix . 'hccs_attachments', array('attachment_id' => $attachment_id), array('%d'));
+            foreach ($message_ids as $message_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_thread_notifications', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            }
+            if ($thread_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_thread_notifications', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            wp_delete_user($admin_id);
+            wp_delete_user($agent_one_id);
+            wp_delete_user($agent_two_id);
             remove_role($role);
         }
     }

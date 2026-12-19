@@ -15,12 +15,23 @@ final class HCCS_Attachments {
                 'attachment_id' => array('required' => true, 'type' => 'integer', 'minimum' => 1),
             ),
         ));
+        register_rest_route('hccs/v1', '/admin/attachments/(?P<attachment_id>\d+)', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'download'),
+            'permission_callback' => array(__CLASS__, 'can_download_admin'),
+            'args' => array('attachment_id' => array('required' => true, 'type' => 'integer', 'minimum' => 1)),
+        ));
         register_rest_route('hccs/v1', '/agent/internal-attachments/(?P<attachment_id>\d+)', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'download_internal'),
             'permission_callback' => array(__CLASS__, 'can_download_internal'),
             'args' => array('attachment_id' => array('required'=>true,'type'=>'integer','minimum'=>1)),
         ));
+    }
+
+    public static function can_download_admin(WP_REST_Request $request): bool {
+        if (!HCCS_Authorization::can_manage_suite()) return false;
+        return (bool) self::get_record(absint($request['attachment_id']));
     }
 
     public static function can_download(WP_REST_Request $request): bool {

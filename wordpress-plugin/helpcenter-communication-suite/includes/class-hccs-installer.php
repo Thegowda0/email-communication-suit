@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '18';
+    public const DB_VERSION = '19';
 
     public static function activate(): void {
         self::install_schema();
@@ -351,6 +351,21 @@ final class HCCS_Installer {
             KEY message_id (message_id),
             KEY conversation_id (conversation_id),
             KEY scan_status_started (scan_status,scan_started_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}thread_notifications (
+            notification_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            user_id bigint(20) unsigned NOT NULL,
+            thread_id bigint(20) unsigned NOT NULL,
+            actor_user_id bigint(20) unsigned NULL,
+            event_type varchar(32) NOT NULL,
+            is_read tinyint(1) NOT NULL DEFAULT 0,
+            created_at datetime NOT NULL,
+            read_at datetime NULL,
+            PRIMARY KEY  (notification_id),
+            KEY user_unread_created (user_id,is_read,created_at),
+            KEY user_thread_unread (user_id,thread_id,is_read),
+            KEY thread_created (thread_id,created_at)
         ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}internal_notifications (

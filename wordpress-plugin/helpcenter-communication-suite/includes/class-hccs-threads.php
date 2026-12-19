@@ -118,6 +118,7 @@ final class HCCS_Threads {
         }
 
         $wpdb->query('COMMIT');
+        HCCS_Thread_Notifications::assignment_changed($thread_id, $previous_user_id, $assigned_user_id, get_current_user_id());
         HCCS_Inboxes::audit(
             $assigned_user_id > 0 ? 'thread.manually_assigned' : 'thread.unassigned',
             'thread',
@@ -192,6 +193,7 @@ final class HCCS_Threads {
             return new WP_Error('hccs_thread_close_failed', __('The conversation could not be closed. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 500));
         }
         $wpdb->query('COMMIT');
+        HCCS_Thread_Notifications::notify_assignee($thread_id, 'closed', $user_id);
         HCCS_Inboxes::audit('thread.closed', 'thread', $thread_id, array('actor_user_id' => $user_id));
         return array('changed' => true, 'thread_id' => $thread_id, 'status' => 'closed');
     }
@@ -236,40 +238,54 @@ final class HCCS_Threads {
             return new WP_Error('hccs_thread_reopen_failed', __('The conversation could not be reopened. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 500));
         }
         $wpdb->query('COMMIT');
+        HCCS_Thread_Notifications::notify_assignee($thread_id, 'reopened', get_current_user_id());
         HCCS_Inboxes::audit('thread.reopened', 'thread', $thread_id, array('actor_user_id' => get_current_user_id()));
         return array('changed' => true, 'thread_id' => $thread_id, 'status' => 'open');
     }
 
+    /** Supervisor-only, customer-visible thread history for the admin control centre. */
+    public static function get_for_admin(int $thread_id) {
+        global $wpdb;
+        if(!HCCS_Authorization::can_manage_suite())return new WP_Error('hccs_thread_admin_forbidden',__('Only Communication Suite supervisors can view the admin conversation history.','helpcenter-communication-suite'),array('status'=>403));
+        if($thread_id<1)return new WP_Error('hccs_thread_missing',__('The email conversation could not be found.','helpcenter-communication-suite'),array('status'=>404));
+        $p=$wpdb->prefix.'hccs_';
+        $thread=$wpdb->get_row($wpdb->prepare(
+            "SELECT t.*,i.email_address AS inbox_email,i.sending_enabled,i.reply_policy,
+                    assigned.display_name AS assigned_agent_name,assigned.user_email AS assigned_agent_email
+             FROM {$p}threads t INNER JOIN {$p}inboxes i ON i.inbox_id=t.inbox_id
+             LEFT JOIN {$wpdb->users} assigned ON assigned.ID=t.assigned_user_id WHERE t.thread_id=%d",
+            $thread_id
+        ),ARRAY_A);
+        if(!$thread)return new WP_Error('hccs_thread_missing',__('The email conversation could not be found.','helpcenter-communication-suite'),array('status'=>404));
+        $messages=$wpdb->get_results($wpdb->prepare(
+            "SELECT m.message_id,m.sender_email,m.recipient_email,m.subject,m.text_body,m.html_body,m.direction,m.visibility,
+                    m.delivery_status,m.provider_delivery_status,m.created_at,m.actor_user_id,u.display_name AS actor_name
+             FROM {$p}messages m LEFT JOIN {$wpdb->users} u ON u.ID=m.actor_user_id
+             WHERE m.thread_id=%d AND m.visibility='customer' ORDER BY m.created_at ASC,m.message_id ASC LIMIT 1000",
+            $thread_id
+        ),ARRAY_A)?:array();
+        foreach($messages as &$message)$message['attachments']=$wpdb->get_results($wpdb->prepare(
+            "SELECT attachment_id,file_name,mime_type,file_size,scan_status FROM {$p}attachments WHERE message_id=%d ORDER BY attachment_id ASC",
+            (int)$message['message_id']
+        ),ARRAY_A)?:array();
+        unset($message);
+        return array('thread'=>$thread,'messages'=>$messages);
+    }
+
     public static function for_agent(int $user_id, string $view = 'assigned'): array {
         global $wpdb;
-        $threads = $wpdb->prefix . 'hccs_threads';
-        $inboxes = $wpdb->prefix . 'hccs_inboxes';
-        $user = get_user_by('id', $user_id);
-        $is_supervisor = $user && HCCS_Authorization::is_supervisor($user);
-        if ($is_supervisor) {
-            $status_clause = $view === 'closed' ? "t.status='closed'" : "t.status NOT IN ('closed','archived')";
-            $sql = "SELECT t.*, i.email_address AS inbox_email FROM {$threads} t
-                    INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
-                    WHERE {$status_clause}
-                    ORDER BY t.last_message_at DESC, t.thread_id DESC LIMIT 200";
-        } elseif ($view === 'closed') {
-            $sql = $wpdb->prepare(
-                "SELECT t.*, i.email_address AS inbox_email
-                 FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
-                 WHERE t.assigned_user_id=%d AND t.status='closed'
-                 ORDER BY t.last_message_at DESC, t.thread_id DESC LIMIT 200",
-                $user_id
-            );
-        } else {
-            $sql = $wpdb->prepare(
-                "SELECT t.*, i.email_address AS inbox_email
-                 FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
-                 WHERE t.assigned_user_id=%d AND t.status NOT IN ('closed','archived')
-                 ORDER BY t.last_message_at DESC, t.thread_id DESC LIMIT 200",
-                $user_id
-            );
+        $threads=$wpdb->prefix.'hccs_threads';$inboxes=$wpdb->prefix.'hccs_inboxes';$notifications=$wpdb->prefix.'hccs_thread_notifications';
+        $user=get_user_by('id',$user_id);$is_supervisor=$user&&HCCS_Authorization::is_supervisor($user);
+        $unread="(SELECT COUNT(*) FROM {$notifications} n WHERE n.thread_id=t.thread_id AND n.user_id=%d AND n.is_read=0) AS unread_count";
+        if($is_supervisor){
+            $status=$view==='closed'?"t.status='closed'":"t.status NOT IN ('closed','archived')";
+            $sql=$wpdb->prepare("SELECT t.*,i.email_address AS inbox_email,{$unread} FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id WHERE {$status} ORDER BY t.last_message_at DESC,t.thread_id DESC LIMIT 200",$user_id);
+        }elseif($view==='closed'){
+            $sql=$wpdb->prepare("SELECT t.*,i.email_address AS inbox_email,{$unread} FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id WHERE t.assigned_user_id=%d AND t.status='closed' ORDER BY t.last_message_at DESC,t.thread_id DESC LIMIT 200",$user_id,$user_id);
+        }else{
+            $sql=$wpdb->prepare("SELECT t.*,i.email_address AS inbox_email,{$unread} FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id WHERE t.assigned_user_id=%d AND t.status NOT IN ('closed','archived') ORDER BY t.last_message_at DESC,t.thread_id DESC LIMIT 200",$user_id,$user_id);
         }
-        return $wpdb->get_results($sql, ARRAY_A) ?: array();
+        return $wpdb->get_results($sql,ARRAY_A)?:array();
     }
 
     public static function get_for_agent(int $thread_id, int $user_id) {
@@ -310,6 +326,7 @@ final class HCCS_Threads {
             ), ARRAY_A) ?: array();
         }
         unset($message);
+        HCCS_Thread_Notifications::mark_thread_read($user_id, $thread_id);
         return array('thread' => $thread, 'messages' => $messages);
     }
 

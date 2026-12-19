@@ -500,6 +500,7 @@ final class HCCS_Teams {
             return new WP_Error('hccs_assignment_save', __('The assignment could not be completed.', 'helpcenter-communication-suite'));
         }
         $wpdb->query('COMMIT');
+        HCCS_Thread_Notifications::assignment_changed($thread_id, 0, (int) $chosen['user_id'], get_current_user_id());
         HCCS_Inboxes::audit('thread.auto_assigned', 'thread', $thread_id, array('user_id' => (int) $chosen['user_id'], 'team_id' => $mode === 'team' ? (int) $chosen['team_id'] : 0, 'route_mode' => $mode));
         return array('assigned' => true, 'user_id' => (int) $chosen['user_id'], 'team_id' => $mode === 'team' ? (int) $chosen['team_id'] : 0);
     }

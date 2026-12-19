@@ -385,6 +385,8 @@ final class HCCS_Portal {
         $filter = in_array($filter, array('unassigned', 'open', 'closed', 'all'), true) ? $filter : 'unassigned';
         $rows = HCCS_Threads::for_admin($filter);
         $agents = HCCS_Teams::agent_presence();
+        $selected_thread_id = absint($_GET['thread'] ?? 0);
+        $selected_detail = $selected_thread_id ? HCCS_Threads::get_for_admin($selected_thread_id) : null;
         $labels = array(
             'unassigned' => __('Unassigned', 'helpcenter-communication-suite'),
             'open' => __('All open', 'helpcenter-communication-suite'),
@@ -399,6 +401,48 @@ final class HCCS_Portal {
             echo '<a class="' . ($filter === $key ? 'active' : '') . '" href="' . esc_url(add_query_arg(array('view' => 'conversations', 'queue' => $key), home_url('/control/'))) . '">' . esc_html($label) . '</a>';
         }
         echo '</div>';
+        if ($selected_thread_id) {
+            if (is_wp_error($selected_detail)) {
+                echo '<div class="hccs-notice error">' . esc_html($selected_detail->get_error_message()) . '</div>';
+            } else {
+                $detail_thread = $selected_detail['thread'];
+                echo '<section class="hccs-panel hccs-admin-thread-detail">';
+                echo '<a class="hccs-back" href="' . esc_url(add_query_arg(array('view'=>'conversations','queue'=>$filter), home_url('/control/'))) . '">← ' . esc_html__('Back to conversation queue', 'helpcenter-communication-suite') . '</a>';
+                echo '<h2>' . esc_html((string) ($detail_thread['subject'] ?: __('(No subject)', 'helpcenter-communication-suite'))) . '</h2>';
+                echo '<p class="hccs-muted">' . esc_html((string) ($detail_thread['customer_name'] ?: $detail_thread['customer_email'])) . ' · #' . esc_html((string) $selected_thread_id) . ' · ' . esc_html((string) $detail_thread['inbox_email']) . '</p>';
+                echo '<p class="hccs-muted">' . esc_html__('Assigned agent:', 'helpcenter-communication-suite') . ' ' . esc_html((string) ($detail_thread['assigned_agent_name'] ?: __('Unassigned', 'helpcenter-communication-suite'))) . ' · ' . esc_html__('Status:', 'helpcenter-communication-suite') . ' ' . esc_html((string) $detail_thread['status']) . '</p>';
+                echo '<div class="hccs-message-list">';
+                if (!$selected_detail['messages']) echo '<p class="hccs-muted">' . esc_html__('No customer-visible messages have been stored for this conversation yet.', 'helpcenter-communication-suite') . '</p>';
+                foreach ($selected_detail['messages'] as $message) {
+                    $outbound = (string) $message['direction'] === 'outbound';
+                    $message_body = trim((string) ($message['text_body'] ?? ''));
+                    if ($message_body === '' && !empty($message['html_body'])) $message_body = wp_strip_all_tags((string) $message['html_body']);
+                    echo '<article class="hccs-message' . ($outbound ? ' mine' : '') . '">';
+                    echo '<small><strong>' . esc_html($outbound ? __('Reply from team', 'helpcenter-communication-suite') : __('Customer email', 'helpcenter-communication-suite')) . '</strong> · ' . esc_html((string) $message['created_at']) . '</small>';
+                    echo '<p class="hccs-muted">' . esc_html__('From:', 'helpcenter-communication-suite') . ' ' . esc_html((string) $message['sender_email']) . ' · ' . esc_html__('To:', 'helpcenter-communication-suite') . ' ' . esc_html((string) $message['recipient_email']) . '</p>';
+                    echo '<div>' . nl2br(esc_html($message_body)) . '</div>';
+                    echo '<small>' . esc_html__('Delivery:', 'helpcenter-communication-suite') . ' ' . esc_html((string) $message['delivery_status']) . ' · ' . esc_html((string) ($message['provider_delivery_status'] ?: 'unknown')) . '</small>';
+                    if (!empty($message['attachments'])) {
+                        echo '<div class="hccs-attachments"><strong>' . esc_html__('Attachments', 'helpcenter-communication-suite') . '</strong><ul>';
+                        foreach ($message['attachments'] as $attachment) {
+                            $attachment_id = absint($attachment['attachment_id']);
+                            if ((string) $attachment['scan_status'] === 'clean') {
+                                $download = add_query_arg('_wpnonce', HCCS_Session_Auth::create_rest_nonce(), rest_url('hccs/v1/admin/attachments/' . $attachment_id));
+                                echo '<li><a href="' . esc_url($download) . '">' . esc_html((string) $attachment['file_name']) . '</a> <small>' . esc_html(size_format((int) $attachment['file_size'])) . '</small></li>';
+                            } else {
+                                $scan_label = (string) $attachment['scan_status'] === 'quarantined'
+                                    ? __('Quarantined — download blocked', 'helpcenter-communication-suite')
+                                    : __('Security scan pending — download blocked', 'helpcenter-communication-suite');
+                                echo '<li>' . esc_html((string) $attachment['file_name']) . ' <small>' . esc_html($scan_label) . '</small></li>';
+                            }
+                        }
+                        echo '</ul></div>';
+                    }
+                    echo '</article>';
+                }
+                echo '</div></section>';
+            }
+        }
         echo '<section class="hccs-panel"><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Customer / subject', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Inbox', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Assigned agent', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Assignment', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
         if (!$rows) {
             echo '<tr><td colspan="5">' . esc_html__('No conversations are available in this queue.', 'helpcenter-communication-suite') . '</td></tr>';
@@ -409,7 +453,8 @@ final class HCCS_Portal {
             $subject = (string) ($row['subject'] ?: __('(No subject)', 'helpcenter-communication-suite'));
             $assigned_id = (int) ($row['assigned_user_id'] ?? 0);
             $assigned_name = (string) ($row['assigned_agent_name'] ?? '');
-            echo '<tr><td><strong>' . esc_html($customer) . '</strong><small>' . esc_html($subject) . '</small><small>#' . esc_html((string) $thread_id) . ' · ' . esc_html((string) $row['last_message_at']) . '</small></td>';
+            $detail_url = add_query_arg(array('view'=>'conversations','queue'=>$filter,'thread'=>$thread_id),home_url('/control/'));
+            echo '<tr><td><strong><a href="' . esc_url($detail_url) . '">' . esc_html($customer) . '</a></strong><small>' . esc_html($subject) . '</small><small>#' . esc_html((string) $thread_id) . ' · ' . esc_html((string) $row['last_message_at']) . '</small></td>';
             echo '<td>' . esc_html((string) $row['inbox_email']) . '</td><td>' . esc_html(ucfirst((string) $row['status'])) . '<small>' . esc_html((string) $row['priority']) . '</small></td>';
             echo '<td>' . esc_html($assigned_name !== '' ? $assigned_name : ($assigned_id ? __('Agent account unavailable', 'helpcenter-communication-suite') : __('Unassigned', 'helpcenter-communication-suite'))) . '</td>';
             echo '<td>';
@@ -848,6 +893,9 @@ final class HCCS_Portal {
         }
         $agent_presence = HCCS_Teams::get_agent_presence($user_id);
         $rows = HCCS_Threads::for_agent($user_id, $tab);
+        $email_notifications = HCCS_Thread_Notifications::unread_for_user($user_id, 12);
+        $email_notification_count = HCCS_Thread_Notifications::unread_count($user_id);
+        $email_notification_latest = HCCS_Thread_Notifications::latest_id($user_id);
         $thread = null;
         $thread_messages = array();
         $thread_error = '';
@@ -901,6 +949,26 @@ final class HCCS_Portal {
         wp_nonce_field('hccs_agent_presence_' . $user_id, 'hccs_presence_nonce');
         echo '<label>' . esc_html__('Email availability', 'helpcenter-communication-suite') . '<select name="availability_status"><option value="available" ' . selected($agent_presence['availability_status'], 'available', false) . '>' . esc_html__('Available for email', 'helpcenter-communication-suite') . '</option><option value="away" ' . selected($agent_presence['availability_status'], 'away', false) . '>' . esc_html__('Away', 'helpcenter-communication-suite') . '</option><option value="unavailable" ' . selected($agent_presence['availability_status'], 'unavailable', false) . '>' . esc_html__('Unavailable', 'helpcenter-communication-suite') . '</option></select></label><label>' . esc_html__('Maximum open email threads', 'helpcenter-communication-suite') . '<input type="number" name="max_open_threads" min="1" max="500" value="' . esc_attr((string) $agent_presence['max_open_threads']) . '"></label><button class="hccs-button" type="submit">' . esc_html__('Save availability', 'helpcenter-communication-suite') . '</button></form><p class="hccs-muted">' . esc_html__('This setting controls new Communication Suite email assignments only. It does not change your HCK ticket availability or existing assignments.', 'helpcenter-communication-suite') . '</p></section>';
         if (isset($_GET['reply']) && sanitize_key(wp_unslash($_GET['reply'])) === 'queued') echo '<div class="hccs-notice">' . esc_html__('Your reply was saved in the WordPress delivery queue.', 'helpcenter-communication-suite') . '</div>';
+        if ($tab === 'assigned') {
+            echo '<section id="hccs-email-notifications" class="hccs-panel hccs-internal-notifications">';
+            echo '<h2>' . esc_html__('Email notifications', 'helpcenter-communication-suite') . ' <span id="hccs-email-notification-count" class="hccs-unread-total">' . esc_html((string) $email_notification_count) . '</span>';
+            echo '<button type="button" id="hccs-email-enable-desktop" class="hccs-link-button">' . esc_html__('Enable desktop alerts', 'helpcenter-communication-suite') . '</button>';
+            echo '<button type="button" id="hccs-email-mark-all" class="hccs-link-button">' . esc_html__('Mark all as read', 'helpcenter-communication-suite') . '</button></h2>';
+            if (!$email_notifications) echo '<p class="hccs-muted" id="hccs-email-notification-empty">' . esc_html__('No unread email notifications.', 'helpcenter-communication-suite') . '</p>';
+            echo '<ul id="hccs-email-notification-list">';
+            foreach ($email_notifications as $email_notification) {
+                $event_type = (string) $email_notification['event_type'];
+                $customer_label = (string) $email_notification['customer_label'];
+                $preview = $customer_label . ' · ' . (string) ($email_notification['subject'] ?: __('(No subject)', 'helpcenter-communication-suite'));
+                if ($event_type === 'assignment_removed') {
+                    echo '<li><div><strong>' . esc_html((string) $email_notification['notification_label']) . '</strong><span>' . esc_html($preview) . '</span><small>' . esc_html((string) $email_notification['created_at']) . '</small></div></li>';
+                } else {
+                    $notification_url = add_query_arg(array('thread'=>(int)$email_notification['thread_id']),home_url('/workspace/'));
+                    echo '<li><a href="' . esc_url($notification_url) . '"><strong>' . esc_html((string) $email_notification['notification_label']) . '</strong><span>' . esc_html($preview) . '</span><small>' . esc_html((string) $email_notification['created_at']) . '</small></a></li>';
+                }
+            }
+            echo '</ul><p class="hccs-muted" id="hccs-email-notification-status" aria-live="polite"></p></section>';
+        }
         if (isset($_GET['closed']) && sanitize_key(wp_unslash($_GET['closed'])) === '1') echo '<div class="hccs-notice">' . esc_html__('The conversation has been closed.', 'helpcenter-communication-suite') . '</div>';
         echo '<div class="hccs-agent-layout"><section class="hccs-panel"><h1>' . ($tab === 'closed' ? esc_html__('Closed conversations', 'helpcenter-communication-suite') : esc_html__('Assigned conversations', 'helpcenter-communication-suite')) . '</h1>';
         if (!$rows) echo '<p class="hccs-muted">' . esc_html__('No conversations are currently listed in this view.', 'helpcenter-communication-suite') . '</p>';
@@ -908,7 +976,8 @@ final class HCCS_Portal {
             $id = absint($row['thread_id']);
             $url = add_query_arg(array('tab' => $tab, 'thread' => $id), home_url('/workspace/'));
             $customer = $row['customer_name'] ?: $row['customer_email'];
-            echo '<a class="hccs-thread-row" href="' . esc_url($url) . '"><strong>' . esc_html($customer) . '</strong><span>' . esc_html($row['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</span><small>#' . esc_html((string) $id) . ' · ' . esc_html($row['priority']) . ' · ' . esc_html($row['status']) . '</small></a>';
+            $unread_badge = !empty($row['unread_count']) ? ' <em class="hccs-unread">' . esc_html((string) $row['unread_count']) . '</em>' : '';
+            echo '<a class="hccs-thread-row" href="' . esc_url($url) . '"><strong>' . esc_html($customer) . $unread_badge . '</strong><span>' . esc_html($row['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</span><small>#' . esc_html((string) $id) . ' · ' . esc_html($row['priority']) . ' · ' . esc_html($row['status']) . '</small></a>';
         }
         echo '</section><section class="hccs-panel hccs-thread-detail">';
         if ($thread_error !== '') {
@@ -952,6 +1021,29 @@ final class HCCS_Portal {
             echo '<h2>' . esc_html__('Conversation preview', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Select one of your assigned conversations to review its customer-visible message history.', 'helpcenter-communication-suite') . '</p>';
         }
         echo '</section></div></main>';
+        if ($tab === 'assigned') {
+            $notification_config = array(
+                'endpoint' => rest_url('hccs/v1/agent/thread-notifications'),
+                'readEndpoint' => rest_url('hccs/v1/agent/thread-notifications/read'),
+                'nonce' => HCCS_Session_Auth::create_rest_nonce(),
+                'latestId' => $email_notification_latest,
+                'desktopEnabled' => !empty(HCCS_Internal_Messaging::notification_preferences($user_id)['desktop']),
+                'labels' => array('empty'=>__('No unread email notifications.','helpcenter-communication-suite'),'markFailed'=>__('Could not mark notifications as read.','helpcenter-communication-suite'))
+            );
+            echo '<script type="application/json" id="hccs-email-notification-config">' . wp_json_encode($notification_config) . '</script>';
+            echo <<<'HCCSEMAILJS'
+<script>
+(function(){const node=document.getElementById("hccs-email-notification-config");if(!node)return;let cfg;try{cfg=JSON.parse(node.textContent)}catch(e){return}
+const list=document.getElementById("hccs-email-notification-list"),count=document.getElementById("hccs-email-notification-count"),status=document.getElementById("hccs-email-notification-status"),enable=document.getElementById("hccs-email-enable-desktop"),markAll=document.getElementById("hccs-email-mark-all");let lastId=Number(cfg.latestId||0),busy=false;
+const headers={"X-WP-Nonce":cfg.nonce,"Accept":"application/json"};const esc=v=>String(v==null?"":v);
+function render(items){if(!list)return;list.replaceChildren();const empty=document.getElementById("hccs-email-notification-empty");if(!items.length){const p=document.createElement("p");p.className="hccs-muted";p.id="hccs-email-notification-empty";p.textContent=cfg.labels.empty;list.parentNode.insertBefore(p,list);if(count)count.textContent="0";return}if(empty)empty.remove();items.forEach(n=>{const li=document.createElement("li"),event=esc(n.notification_label||"Email conversation updated"),preview=esc(n.customer_label||n.customer_email)+" · "+esc(n.subject||"(No subject)"),small=document.createElement("small"),strong=document.createElement("strong"),span=document.createElement("span");strong.textContent=event;span.textContent=preview;small.textContent=esc(n.created_at);if(n.event_type!=="assignment_removed"){const a=document.createElement("a");a.href=location.pathname+"?thread="+Number(n.thread_id);a.append(strong,span,small);li.appendChild(a)}else{const div=document.createElement("div");div.append(strong,span,small);li.appendChild(div)}list.appendChild(li)});if(count)count.textContent=String(items.length)}
+async function poll(){if(busy||document.hidden)return;busy=true;try{const url=new URL(cfg.endpoint,location.href);url.searchParams.set("after_id",String(lastId));const response=await fetch(url.toString(),{credentials:"same-origin",headers});if(!response.ok)return;const data=await response.json();(data.new_items||[]).forEach(n=>{if(cfg.desktopEnabled&&"Notification"in window&&Notification.permission==="granted"){const notice=new Notification(esc(n.notification_label),{body:esc(n.customer_label||n.customer_email)+" · "+esc(n.subject||"(No subject)")});if(n.event_type!=="assignment_removed")notice.onclick=()=>{window.location.href=location.pathname+"?thread="+Number(n.thread_id)}}});lastId=Math.max(lastId,Number(data.latest_id)||0);render(data.items||[]);if(count)count.textContent=String(data.unread_total||0)}catch(e){}finally{busy=false}}
+if(enable)enable.addEventListener("click",async()=>{if(!("Notification"in window)){enable.textContent="Desktop alerts unavailable";return}try{const result=await Notification.requestPermission();enable.textContent=result==="granted"?"Desktop alerts enabled":"Desktop alerts not enabled"}catch(e){enable.textContent="Desktop alerts unavailable"}});
+if(markAll)markAll.addEventListener("click",async()=>{markAll.disabled=true;try{const response=await fetch(cfg.readEndpoint,{method:"POST",credentials:"same-origin",headers:Object.assign({},headers,{"Content-Type":"application/json"}),body:JSON.stringify({all:true})});if(!response.ok)throw new Error();const data=await response.json();if(count)count.textContent=String(data.unread_total||0);if(list)list.replaceChildren();const empty=document.createElement("p");empty.className="hccs-muted";empty.textContent=cfg.labels.empty;if(list)list.parentNode.insertBefore(empty,list);if(status)status.textContent="All email notifications marked as read."}catch(e){if(status)status.textContent=cfg.labels.markFailed}finally{markAll.disabled=false}});
+if(enable&&window.Notification&&Notification.permission==="granted")enable.textContent="Desktop alerts enabled";document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});poll();window.setInterval(poll,8000)})();
+</script>
+HCCSEMAILJS;
+        }
         self::html_end();
     }
 

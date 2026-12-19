@@ -27,6 +27,7 @@ require_once HCCS_DIR . 'includes/class-hccs-sender-verification.php';
 require_once HCCS_DIR . 'includes/class-hccs-attachments.php';
 require_once HCCS_DIR . 'includes/class-hccs-scanner.php';
 require_once HCCS_DIR . 'includes/class-hccs-internal-messaging.php';
+require_once HCCS_DIR . 'includes/class-hccs-thread-notifications.php';
 require_once HCCS_DIR . 'includes/class-hccs-rest.php';
 require_once HCCS_DIR . 'includes/class-hccs-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-audit-admin.php';

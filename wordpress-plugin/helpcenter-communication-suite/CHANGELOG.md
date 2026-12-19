@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.1.3 — Unreleased
+- Add a supervisor-only customer-visible conversation detail view with chronological inbound/outbound history, sender/recipient metadata, delivery state and clean attachment downloads; internal staff chat remains excluded.
+- Add dedicated per-agent email-thread notifications for manual/automatic assignment, reassignment, reassignment removal, customer replies and reopen/close events. Add unread counts to the agent thread list, mark alerts read when the assigned agent opens the thread, and provide in-app polling, mark-all-read and optional desktop alerts.
+- Add database version 19 thread-notification storage and admin attachment REST authorization; register the existing private attachment routes with the REST router.
+- Add integration coverage for automatic assignment alerts, supervisor-only history, customer attachment metadata, recipient-scoped assignment notifications, notification read receipts and customer-reply alerts.
 
 - Add a supervisor-facing Conversations queue to the standalone `/control/` workspace with unassigned, open, closed and all-thread views, plus per-thread agent assignment controls.
 - Add supervisor-only, row-locked assignment, reassignment and manual unassignment. Manual overrides are stored on each thread and are excluded from automatic routing retries so an intentionally unassigned thread stays in the queue.

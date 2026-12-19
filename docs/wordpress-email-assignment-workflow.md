@@ -41,3 +41,21 @@ Admin and agent routes continue to use their separate Communication Suite sessio
 ## Schema
 
 Database version 18 adds \`hccs_threads.assignment_locked\` and an index used by assignment retry selection. Existing rows default to unlocked, preserving the configured automatic routing behavior for historical unassigned threads.
+
+
+## Admin conversation history
+
+In \`/control/?view=conversations\`, open a customer or subject link to review the full customer-visible email history. Inbound customer emails and outbound team replies are displayed chronologically with sender, recipient, timestamp and delivery state. Clean attachments can be downloaded through an admin-session-protected route; pending or quarantined attachments remain blocked. Internal staff chat messages and internal attachments are never included in this customer conversation history.
+
+## Agent email notifications
+
+The assigned agent workspace shows unread email alerts for new assignments, reassignments, removed assignments, customer replies and reopened/closed conversations. Each alert is stored against its recipient's WordPress user ID, and an agent cannot mark another agent's alerts as read. Opening an assigned thread marks that user's alerts for that thread as read. The thread list shows a per-thread unread count.
+
+The notification API is scoped to an authenticated agent session:
+
+- \`GET /agent/thread-notifications?after_id={notification_id}\` — latest unread alerts, newly arrived alerts, unread total and current notification cursor.
+- \`POST /agent/thread-notifications/read\` — mark all alerts, selected notification IDs or one thread's alerts as read.
+
+Optional desktop notifications use the browser's notification permission and the existing per-user desktop-alert preference. The in-app notification panel remains available without granting desktop permission.
+
+Email-thread notification records use database version 19 and are separate from the internal-messaging notification table, preserving the boundary between customer email and private staff conversations.

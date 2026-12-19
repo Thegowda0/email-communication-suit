@@ -234,6 +234,7 @@ final class HCCS_Inbound {
             $assignment_outcome = !empty($assignment['assigned']) ? 'assigned' : ($assignment_reason === 'already_assigned' ? 'skipped' : 'unassigned');
             self::log_event('assignment', $assignment_outcome, $assignment_reason, !empty($assignment['assigned']) ? 'Conversation assigned to an eligible agent.' : ($assignment_outcome === 'skipped' ? 'Conversation already had an assignee.' : 'Conversation was stored but automatic assignment did not occur.'), $message_id, $from, (string) $inbox['email_address'], (int) $inbox['inbox_id'], (int) $thread_id, (int) $new_message_id, count($stored_files));
         }
+        if (!$created_thread) HCCS_Thread_Notifications::customer_reply((int) $thread_id);
         foreach ($attachment_ids as $attachment_id) {
             do_action('hccs_attachment_received', $attachment_id);
         }

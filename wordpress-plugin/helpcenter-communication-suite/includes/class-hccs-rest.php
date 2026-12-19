@@ -5,6 +5,7 @@ final class HCCS_REST {
     public static function init(): void { add_action('rest_api_init', array(__CLASS__, 'register_routes')); }
 
     public static function register_routes(): void {
+        HCCS_Attachments::register_routes();
         register_rest_route('hccs/v1', '/agent/threads', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'agent_threads'),
@@ -12,6 +13,17 @@ final class HCCS_REST {
             'args' => array(
                 'view' => array('type' => 'string', 'enum' => array('assigned', 'closed'), 'default' => 'assigned'),
             ),
+        ));
+        register_rest_route('hccs/v1', '/agent/thread-notifications', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'agent_thread_notifications'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'args' => array('after_id' => array('type' => 'integer', 'default' => 0, 'minimum' => 0)),
+        ));
+        register_rest_route('hccs/v1', '/agent/thread-notifications/read', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'agent_mark_thread_notifications_read'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
         ));
         register_rest_route('hccs/v1', '/agent/threads/(?P<thread_id>\\d+)/reply', array(
             'methods' => WP_REST_Server::CREATABLE,
@@ -247,6 +259,23 @@ final class HCCS_REST {
         $result = HCCS_Threads::close_for_agent($thread_id, get_current_user_id());
         if (is_wp_error($result)) return $result;
         return new WP_REST_Response($result, 200);
+    }
+
+    public static function agent_thread_notifications(WP_REST_Request $request): WP_REST_Response {
+        $user_id=get_current_user_id();
+        $items=HCCS_Thread_Notifications::unread_for_user($user_id,20);
+        $after_id=absint($request->get_param('after_id'));
+        $new_items=array_values(array_filter($items,static function(array $item)use($after_id):bool{return (int)$item['notification_id']>$after_id;}));
+        return new WP_REST_Response(array('items'=>$items,'new_items'=>$new_items,'unread_total'=>HCCS_Thread_Notifications::unread_count($user_id),'latest_id'=>HCCS_Thread_Notifications::latest_id($user_id)),200);
+    }
+
+    public static function agent_mark_thread_notifications_read(WP_REST_Request $request) {
+        $params=$request->get_json_params();if(!is_array($params))$params=array();
+        $updated=HCCS_Thread_Notifications::mark_read(get_current_user_id(),
+            isset($params['notification_ids'])&&is_array($params['notification_ids'])?$params['notification_ids']:array(),
+            !empty($params['all']),absint($params['thread_id']??0));
+        if(is_wp_error($updated))return $updated;
+        return new WP_REST_Response(array('updated'=>$updated,'unread_total'=>HCCS_Thread_Notifications::unread_count(get_current_user_id())),200);
     }
 
     public static function agent_thread(WP_REST_Request $request) {
