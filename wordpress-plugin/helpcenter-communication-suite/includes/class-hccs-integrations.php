@@ -42,7 +42,10 @@ final class HCCS_Integrations {
     }
 
     private static function save_raw(array $settings): bool {
-        return update_option(self::OPTION, array_merge(self::defaults(), $settings), false);
+        $merged = array_merge(self::defaults(), $settings);
+        if (get_option(self::OPTION, null) === $merged) return true;
+        update_option(self::OPTION, $merged, false);
+        return get_option(self::OPTION, null) === $merged;
     }
 
     private static function encryption_key(): string {
@@ -227,10 +230,15 @@ final class HCCS_Integrations {
         $selected = 'unconfigured';
         $reason = __('No SMTP transport is configured. Connect SMTP2GO or select an installed WordPress SMTP plugin.', 'helpcenter-communication-suite');
         if ($mode === 'wordpress') {
-            $selected = 'wordpress';
-            $reason = $plugins
-                ? sprintf(__('Using WordPress mailer through %s. The plugin keeps that provider’s SMTP credentials and settings intact.', 'helpcenter-communication-suite'), implode(', ', array_column($plugins, 'name')))
-                : __('WordPress mailer selected. Configure and test the mailer plugin already active on this site.', 'helpcenter-communication-suite');
+            if (count($plugins) > 1) {
+                $selected = 'unconfigured';
+                $reason = __('More than one supported SMTP plugin is active. Disable duplicates so WordPress has one mail transport, then test it again.', 'helpcenter-communication-suite');
+            } else {
+                $selected = 'wordpress';
+                $reason = $plugins
+                    ? sprintf(__('Using WordPress mailer through %s. Its existing credentials and settings remain untouched.', 'helpcenter-communication-suite'), (string) $plugins[0]['name'])
+                    : __('WordPress mailer selected. This uses the server mail function unless another plugin supplies SMTP; send a test email before use.', 'helpcenter-communication-suite');
+            }
         } elseif ($mode === 'smtp2go') {
             if ($api_key !== '') {
                 $selected = 'smtp2go';
@@ -238,9 +246,12 @@ final class HCCS_Integrations {
             } else {
                 $reason = __('SMTP2GO is selected, but no API key is saved. Enter the key or choose WordPress mailer.', 'helpcenter-communication-suite');
             }
+        } elseif (count($plugins) > 1) {
+            $selected = 'unconfigured';
+            $reason = __('Automatic mode detected multiple active SMTP plugins. Disable duplicates, or explicitly select SMTP2GO API as the transport.', 'helpcenter-communication-suite');
         } elseif ($plugins) {
             $selected = 'wordpress';
-            $reason = sprintf(__('Automatic mode detected %s and will reuse the existing WordPress mailer. No SMTP settings are copied.', 'helpcenter-communication-suite'), implode(', ', array_column($plugins, 'name')));
+            $reason = sprintf(__('Automatic mode detected %s and will reuse it through wp_mail(). No SMTP settings are copied.', 'helpcenter-communication-suite'), (string) $plugins[0]['name']);
         } elseif ($api_key !== '') {
             $selected = 'smtp2go';
             $reason = __('No supported SMTP plugin was detected, so Automatic mode uses the saved SMTP2GO API connection.', 'helpcenter-communication-suite');
@@ -392,14 +403,19 @@ final class HCCS_Integrations {
                     if ($bytes === '') continue;
                     $name = sanitize_file_name((string) ($attachment['filename'] ?? 'attachment.bin'));
                     $path = wp_tempnam($name);
-                    if (!is_string($path) || $path === '' || file_put_contents($path, $bytes, LOCK_EX) === false) {
+                    if (!is_string($path) || $path === '') {
                         return new WP_Error('hccs_mail_attachment_temp_failed', __('A secure temporary file could not be prepared for the WordPress mailer.', 'helpcenter-communication-suite'));
                     }
-                    @chmod($path, 0600);
                     $paths[] = $path;
+                    @chmod($path, 0600);
+                    if (file_put_contents($path, $bytes, LOCK_EX) === false) {
+                        return new WP_Error('hccs_mail_attachment_temp_failed', __('A secure temporary attachment file could not be written for the WordPress mailer.', 'helpcenter-communication-suite'));
+                    }
                 }
                 $mail_headers = array(
-                    'From: ' . sanitize_text_field((string) ($email['from_name'] ?? '')) . ' <' . $from . '>',
+                    !empty($email['from_name'])
+                        ? 'From: ' . sanitize_text_field((string) $email['from_name']) . ' <' . $from . '>'
+                        : 'From: ' . $from,
                     'Content-Type: text/html; charset=UTF-8',
                 );
                 foreach ($headers as $header) {
@@ -532,10 +548,11 @@ final class HCCS_Integrations {
         if (is_wp_error($zones)) return $zones;
         $zone_id = '';
         foreach ($zones as $zone) {
-            if (is_array($zone) && strtolower((string) ($zone['name'] ?? '')) === strtolower($context['domain'])) {
-                $zone_id = (string) ($zone['id'] ?? '');
-                break;
-            }
+            if (!is_array($zone) || strtolower((string) ($zone['name'] ?? '')) !== strtolower($context['domain'])) continue;
+            $zone_account = strtolower((string) ($zone['account']['id'] ?? ''));
+            if ($zone_account !== '' && $zone_account !== strtolower($context['account_id'])) continue;
+            $zone_id = (string) ($zone['id'] ?? '');
+            break;
         }
         if ($zone_id === '') return new WP_Error('hccs_cloudflare_zone_missing', __('The domain was not found as an active zone in the connected Cloudflare account.', 'helpcenter-communication-suite'));
         $settings = self::raw_settings();
