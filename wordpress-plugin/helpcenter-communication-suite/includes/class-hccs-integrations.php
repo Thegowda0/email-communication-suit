@@ -346,38 +346,40 @@ final class HCCS_Integrations {
         return array('ok' => true, 'message' => __('SMTP2GO authenticated successfully. The account API is reachable.', 'helpcenter-communication-suite'));
     }
 
+    private static function find_smtp2go_webhook_id(array $payload, string $url): string {
+        $stack = array($payload);
+        while ($stack) {
+            $node = array_pop($stack);
+            if (!is_array($node)) continue;
+            $candidate_url = (string) ($node['url'] ?? $node['webhook_url'] ?? '');
+            $candidate_id = $node['id'] ?? $node['webhook_id'] ?? '';
+            if ($candidate_url === $url && (is_int($candidate_id) || (is_string($candidate_id) && ctype_digit($candidate_id)))) {
+                return (string) $candidate_id;
+            }
+            foreach ($node as $value) if (is_array($value)) $stack[] = $value;
+        }
+        return '';
+    }
+
+    private static function find_smtp2go_result_id(array $payload): string {
+        $stack = array($payload);
+        while ($stack) {
+            $node = array_pop($stack);
+            if (!is_array($node)) continue;
+            $candidate_id = $node['id'] ?? $node['webhook_id'] ?? '';
+            if (is_int($candidate_id) || (is_string($candidate_id) && ctype_digit($candidate_id))) return (string) $candidate_id;
+            foreach ($node as $value) if (is_array($value)) $stack[] = $value;
+        }
+        return '';
+    }
+
     public static function register_smtp2go_webhook() {
         $token = self::smtp2go_webhook_token();
         if (strlen($token) < 32) return new WP_Error('hccs_webhook_token_missing', __('The webhook security token could not be generated.', 'helpcenter-communication-suite'));
         $url = rest_url('hccs/v1/webhooks/smtp2go');
         $events = array('processed', 'delivered', 'bounce', 'reject', 'spam', 'unsubscribe', 'open', 'click');
-
-        // Inspect the provider configuration first. Updating an existing matching
-        // endpoint avoids creating duplicates and avoids consuming a plan webhook slot.
-        $view = self::smtp2go_request('webhook/view', array());
-        if (is_wp_error($view)) {
-            return new WP_Error('hccs_smtp2go_webhook_inspection_failed', __('Could not inspect existing SMTP2GO webhooks. No new webhook was created; verify that this API key can view and manage webhooks.', 'helpcenter-communication-suite'));
-        }
-        $data = is_array($view['data'] ?? null) ? $view['data'] : array();
-        $webhooks = array();
-        foreach (array('webhooks', 'items', 'results') as $key) {
-            if (isset($data[$key]) && is_array($data[$key])) {
-                $webhooks = array_values(array_filter($data[$key], 'is_array'));
-                break;
-            }
-        }
-        if (!$webhooks && array_is_list($data)) {
-            $webhooks = array_values(array_filter($data, 'is_array'));
-        }
-
-        $existing_id = '';
-        foreach ($webhooks as $webhook) {
-            $existing_url = (string) ($webhook['url'] ?? $webhook['webhook_url'] ?? '');
-            if ($existing_url === $url) {
-                $existing_id = (string) ($webhook['id'] ?? $webhook['webhook_id'] ?? '');
-                break;
-            }
-        }
+        $settings = self::raw_settings();
+        $existing_id = (string) ($settings['smtp2go_webhook_id'] ?? '');
         $body = array(
             'url' => $url,
             'events' => $events,
@@ -385,26 +387,75 @@ final class HCCS_Integrations {
             'auth_header_type' => 'bearer',
             'auth_header_value' => $token,
         );
+
+        // Reuse the ID saved after the first successful registration. This makes
+        // repeated clicks update the same provider webhook instead of consuming
+        // another webhook slot or creating duplicates.
+        $payload = null;
+        $action = 'updated';
         if ($existing_id !== '' && ctype_digit($existing_id)) {
             $body['id'] = (int) $existing_id;
             $payload = self::smtp2go_request('webhook/edit', $body);
-            $action = 'updated';
-        } else {
-            $payload = self::smtp2go_request('webhook/add', $body);
-            $action = 'registered';
+        }
+
+        // If no provider ID is stored (first setup or an older release), inspect
+        // the provider list before adding. Never add blindly when inspection fails.
+        if ($existing_id === '' || !ctype_digit($existing_id)) {
+            $view = self::smtp2go_request('webhook/view', array());
+            if (is_wp_error($view)) {
+                return new WP_Error('hccs_smtp2go_webhook_inspection_failed', __('Could not inspect existing SMTP2GO webhooks. No new webhook was created; verify that this API key can view and manage webhooks.', 'helpcenter-communication-suite'));
+            }
+            $existing_id = self::find_smtp2go_webhook_id($view, $url);
+            if ($existing_id !== '') {
+                $body['id'] = (int) $existing_id;
+                $payload = self::smtp2go_request('webhook/edit', $body);
+                $action = 'updated';
+            } else {
+                $payload = self::smtp2go_request('webhook/add', $body);
+                $action = 'registered';
+            }
+        } elseif (is_wp_error($payload)) {
+            // A saved ID can be stale if the webhook was removed in SMTP2GO.
+            // Refresh the provider list before deciding whether to create a new one.
+            $view = self::smtp2go_request('webhook/view', array());
+            if (is_wp_error($view)) return $payload;
+            $refreshed_id = self::find_smtp2go_webhook_id($view, $url);
+            if ($refreshed_id !== '' && $refreshed_id !== $existing_id) {
+                $body['id'] = (int) $refreshed_id;
+                $payload = self::smtp2go_request('webhook/edit', $body);
+                $existing_id = $refreshed_id;
+                $action = 'updated';
+            } elseif ($refreshed_id === '') {
+                unset($body['id']);
+                $payload = self::smtp2go_request('webhook/add', $body);
+                $existing_id = '';
+                $action = 'registered';
+            }
         }
         if (is_wp_error($payload)) return $payload;
 
-        $result_data = is_array($payload['data'] ?? null) ? $payload['data'] : array();
+        $response_id = self::find_smtp2go_result_id(is_array($payload) ? $payload : array());
+        if ($response_id !== '') $existing_id = $response_id;
+        if ($existing_id === '' || !ctype_digit($existing_id)) {
+            // Some response envelopes omit the ID; read it back before calling
+            // registration complete so the next run can still be idempotent.
+            $view = self::smtp2go_request('webhook/view', array());
+            if (is_wp_error($view)) {
+                return new WP_Error('hccs_smtp2go_webhook_id_missing', __('SMTP2GO accepted the webhook request but did not return its ID, and the webhook list could not be read back. Verify the provider webhook list before retrying.', 'helpcenter-communication-suite'));
+            }
+            $existing_id = self::find_smtp2go_webhook_id($view, $url);
+        }
+
         $settings = self::raw_settings();
-        $settings['smtp2go_webhook_id'] = sanitize_text_field((string) ($result_data['id'] ?? $result_data['webhook_id'] ?? $existing_id));
-        $settings['smtp2go_webhook_status'] = $action;
+        $settings['smtp2go_webhook_id'] = $existing_id;
+        $settings['smtp2go_webhook_status'] = $existing_id !== '' ? $action : 'registered_id_unconfirmed';
         self::save_raw($settings);
         HCCS_Inboxes::audit('integration.smtp2go_webhook_' . $action, 'integration', 0, array(
-            'webhook_id' => $settings['smtp2go_webhook_id'],
+            'webhook_id' => $existing_id,
             'url' => $url,
+            'id_confirmed' => $existing_id !== '',
         ));
-        return array('ok' => true, 'action' => $action, 'webhook_id' => $settings['smtp2go_webhook_id']);
+        return array('ok' => true, 'action' => $action, 'webhook_id' => $existing_id, 'id_confirmed' => $existing_id !== '');
     }
 
     public static function test_wordpress_mailer(string $to) {
@@ -805,17 +856,22 @@ JS;
         return array('ok' => true, 'message' => __('ClamAV connection test passed: the daemon detected the standard EICAR test signature. No attachment was stored.', 'helpcenter-communication-suite'));
     }
 
-    public static function cloudflare_mx_records(): array {
+    public static function cloudflare_mx_records() {
         $context = self::cloudflare_context();
-        if ($context['zone_id'] === '') return array();
-        $records = self::cloudflare_request('GET', '/zones/' . rawurlencode($context['zone_id']) . '/dns_records?type=MX&per_page=100');
-        if (is_wp_error($records)) return array();
+        if ($context['zone_id'] === '' || $context['domain'] === '') {
+            return new WP_Error('hccs_cloudflare_zone_missing', __('Connect the Cloudflare zone and email domain before reading MX records.', 'helpcenter-communication-suite'));
+        }
+        $query = '/zones/' . rawurlencode($context['zone_id']) . '/dns_records?type=MX&name=' . rawurlencode($context['domain']) . '&per_page=100';
+        $records = self::cloudflare_request('GET', $query);
+        if (is_wp_error($records)) {
+            return new WP_Error('hccs_cloudflare_mx_read_failed', __('Could not read the current MX records. Check that the Cloudflare token has DNS Read permission. Email Routing will not be enabled until this check succeeds.', 'helpcenter-communication-suite'));
+        }
         $output = array();
         foreach ($records as $record) {
-            if (!is_array($record)) continue;
+            if (!is_array($record) || strtolower((string) ($record['name'] ?? '')) !== strtolower($context['domain'])) continue;
             $output[] = array(
                 'name' => (string) ($record['name'] ?? ''),
-                'target' => (string) ($record['content'] ?? ''),
+                'target' => rtrim(strtolower((string) ($record['content'] ?? '')), '.'),
                 'priority' => (int) ($record['priority'] ?? 0),
             );
         }
@@ -824,8 +880,8 @@ JS;
 
     public static function setup_cloudflare_email_routing(bool $confirm_dns_change = false) {
         if (!$confirm_dns_change) return new WP_Error('hccs_cloudflare_dns_confirmation', __('Confirm the DNS change checkbox before enabling Cloudflare Email Routing.', 'helpcenter-communication-suite'));
-        $deployment = self::deploy_cloudflare_worker();
-        if (is_wp_error($deployment)) return $deployment;
+        $connected = self::connect_cloudflare();
+        if (is_wp_error($connected)) return $connected;
         $context = self::cloudflare_context();
         global $wpdb;
         $addresses = $wpdb->get_col($wpdb->prepare(
@@ -837,14 +893,32 @@ JS;
         $addresses = is_array($addresses) ? array_values(array_unique(array_filter(array_map('sanitize_email', $addresses), 'is_email'))) : array();
         if (!$addresses) return new WP_Error('hccs_cloudflare_no_inboxes', __('No active receiving inboxes match the Cloudflare email domain. Add or enable an inbox on this domain first.', 'helpcenter-communication-suite'));
 
+        // Cloudflare Email Routing onboarding fails if non-Cloudflare MX records
+        // already exist. Do not upload a Worker or attempt an MX migration over
+        // a live Google Workspace, Microsoft 365 or other provider configuration.
         $mx = self::cloudflare_mx_records();
+        if (is_wp_error($mx)) return $mx;
         $external_mx = array_values(array_filter($mx, static function ($record) {
-            return stripos((string) ($record['target'] ?? ''), '.mx.cloudflare.net') === false;
+            $target = rtrim(strtolower((string) ($record['target'] ?? '')), '.');
+            return $target !== '' && substr($target, -strlen('.mx.cloudflare.net')) !== '.mx.cloudflare.net';
         }));
+        if ($external_mx) {
+            return new WP_Error(
+                'hccs_cloudflare_external_mx_present',
+                __('Existing non-Cloudflare MX records are present for this domain. Cloudflare Email Routing cannot be onboarded until the existing inbound mail provider has been migrated. No Worker was deployed and no DNS or routing records were changed. Use a dedicated receiving subdomain or complete a planned mail migration first.', 'helpcenter-communication-suite'),
+                array('records' => $external_mx)
+            );
+        }
+
+        $deployment = self::deploy_cloudflare_worker();
+        if (is_wp_error($deployment)) return $deployment;
         $dns = self::cloudflare_request('POST', '/zones/' . rawurlencode($context['zone_id']) . '/email/routing/dns', array('name' => $context['domain']));
         if (is_wp_error($dns)) return $dns;
+        if (isset($dns['enabled']) && !$dns['enabled']) {
+            return new WP_Error('hccs_cloudflare_email_routing_not_enabled', __('Cloudflare did not confirm Email Routing as enabled. No recipient rules were created.', 'helpcenter-communication-suite'));
+        }
 
-        $existing = self::cloudflare_request('GET', '/zones/' . rawurlencode($context['zone_id']) . '/email/routing/rules');
+        $existing = self::cloudflare_request('GET', '/zones/' . rawurlencode($context['zone_id']) . '/email/routing/rules?per_page=100');
         if (is_wp_error($existing)) return $existing;
         $rules = array();
         foreach ($existing as $rule) if (is_array($rule)) $rules[strtolower((string) ($rule['matchers'][0]['value'] ?? ''))] = $rule;
