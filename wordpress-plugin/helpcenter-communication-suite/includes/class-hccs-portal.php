@@ -258,18 +258,95 @@ final class HCCS_Portal {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
                 }
                 $view = 'integration';
-                $url = esc_url_raw(trim((string) wp_unslash($_POST['service_api_url'] ?? '')));
-                $scheme = strtolower((string) wp_parse_url($url, PHP_URL_SCHEME));
-                if ($url !== '' && ($scheme !== 'https' || !wp_http_validate_url($url))) {
-                    $notice = __('Enter a valid HTTPS URL for the dedicated Communication Suite Cloudflare Worker.', 'helpcenter-communication-suite');
+                $input = array();
+                foreach (array('mail_transport', 'smtp2go_api_key', 'cloudflare_api_token', 'cloudflare_account_id', 'cloudflare_domain', 'cloudflare_worker_name') as $field) {
+                    $value = $_POST[$field] ?? '';
+                    $input[$field] = is_scalar($value) ? (string) wp_unslash($value) : '';
+                }
+                $saved = HCCS_Integrations::save_from_admin($input);
+                if (is_wp_error($saved)) {
+                    $notice = $saved->get_error_message();
                     $notice_type = 'error';
                 } else {
-                    $settings = get_option('hccs_settings', array());
-                    if (!is_array($settings)) $settings = array();
-                    $settings['service_api_url'] = $url;
-                    update_option('hccs_settings', $settings, false);
-                    HCCS_Inboxes::audit('integration.service_url_updated', 'integration', 0, array('configured' => $url !== ''));
-                    $notice = __('The Communication Suite service URL has been saved. Provider secrets remain outside WordPress options.', 'helpcenter-communication-suite');
+                    HCCS_Inboxes::audit('integration.settings_saved', 'integration', 0, array(
+                        'mail_transport' => sanitize_key($input['mail_transport']),
+                        'smtp2go_key_submitted' => $input['smtp2go_api_key'] !== '',
+                        'cloudflare_token_submitted' => $input['cloudflare_api_token'] !== '',
+                        'cloudflare_domain' => sanitize_text_field($input['cloudflare_domain']),
+                    ));
+                    $notice = __('Integration settings saved securely. Secret values are encrypted and never shown again.', 'helpcenter-communication-suite');
+                }
+            } elseif ($action === 'test_smtp2go') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_smtp2go_test')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'integration';
+                $result = HCCS_Integrations::test_smtp2go();
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $notice = (string) ($result['message'] ?? __('SMTP2GO connection test passed.', 'helpcenter-communication-suite'));
+                }
+            } elseif ($action === 'register_smtp2go_webhook') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_smtp2go_webhook')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'integration';
+                $result = HCCS_Integrations::register_smtp2go_webhook();
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $notice = __('SMTP2GO delivery webhook registered. Delivery events will be sent to this site's authenticated webhook endpoint.', 'helpcenter-communication-suite');
+                }
+            } elseif ($action === 'test_wordpress_mailer') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_mailer_test')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'integration';
+                $result = HCCS_Integrations::test_wordpress_mailer((string) wp_unslash($_POST['test_recipient'] ?? ''));
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $notice = (string) ($result['message'] ?? __('WordPress mailer accepted the test email.', 'helpcenter-communication-suite'));
+                }
+            } elseif ($action === 'connect_cloudflare') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_cloudflare_connect')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'integration';
+                $result = HCCS_Integrations::connect_cloudflare();
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $notice = sprintf(__('Cloudflare connected. Account: %1$s · Domain: %2$s. No DNS records have been changed.', 'helpcenter-communication-suite'), (string) ($result['account_name'] ?? ''), (string) ($result['domain'] ?? ''));
+                }
+            } elseif ($action === 'setup_cloudflare_inbound') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_cloudflare_setup')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'integration';
+                $confirmed = isset($_POST['confirm_cloudflare_dns_change']) && (string) wp_unslash($_POST['confirm_cloudflare_dns_change']) === '1';
+                $result = HCCS_Integrations::setup_cloudflare_email_routing($confirmed);
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $created = count((array) ($result['created'] ?? array()));
+                    $existing = count((array) ($result['already_configured'] ?? array()));
+                    $conflicts = count((array) ($result['conflicts'] ?? array()));
+                    $notice = sprintf(__('Inbound Worker deployed. %1$d recipient route(s) created, %2$d already configured, %3$d conflict(s) require review.', 'helpcenter-communication-suite'), $created, $existing, $conflicts);
+                    if ($conflicts > 0) $notice_type = 'error';
+                    HCCS_Inboxes::audit('integration.cloudflare_inbound_setup_finished', 'integration', 0, array(
+                        'domain' => sanitize_text_field((string) ($result['domain'] ?? '')),
+                        'routes_created' => $created,
+                        'routes_existing' => $existing,
+                        'routes_conflicted' => $conflicts,
+                        'external_mx_before_enable' => count((array) ($result['external_mx_records_before_enable'] ?? array())),
+                    ));
                 }
             } elseif ($action === 'rescan_attachment') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_attachment_rescan')) {
