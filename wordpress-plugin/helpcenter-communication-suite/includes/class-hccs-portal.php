@@ -170,7 +170,7 @@ final class HCCS_Portal {
 
     private static function admin_workspace(): void {
         $view = sanitize_key(wp_unslash($_GET['view'] ?? 'overview'));
-        if (!in_array($view, array('overview', 'conversations', 'inboxes', 'teams', 'delivery', 'delivery-events', 'audit', 'integration', 'attachments'), true)) $view = 'overview';
+        if (!in_array($view, array('overview', 'conversations', 'inboxes', 'teams', 'delivery', 'delivery-events', 'audit', 'integration', 'senders', 'attachments'), true)) $view = 'overview';
         $notice = '';
         $notice_type = 'success';
 
@@ -348,6 +348,31 @@ final class HCCS_Portal {
                         'external_mx_before_enable' => count((array) ($result['external_mx_records_before_enable'] ?? array())),
                     ));
                 }
+            } elseif (in_array($action, array('add_sender_domain', 'refresh_sender_domain', 'add_sender_email', 'refresh_sender_email'), true)) {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_sender_verification')) {
+                    wp_die(esc_html__('The sender verification request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'senders';
+                $sender_value = sanitize_text_field(wp_unslash($_POST['sender_value'] ?? ''));
+                if ($action === 'add_sender_domain') {
+                    $result = HCCS_Sender_Verification::add_domain($sender_value);
+                } elseif ($action === 'refresh_sender_domain') {
+                    $result = HCCS_Sender_Verification::refresh_domain($sender_value);
+                } elseif ($action === 'add_sender_email') {
+                    $result = HCCS_Sender_Verification::request_email($sender_value);
+                } else {
+                    $result = HCCS_Sender_Verification::refresh_email($sender_value);
+                }
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $verified = !empty($result['verified']) || (($result['status'] ?? '') === 'verified');
+                    $notice = $verified
+                        ? __('SMTP2GO confirmed this sender identity as verified. It can be used by the direct SMTP2GO transport.', 'helpcenter-communication-suite')
+                        : __('The sender identity has been registered with SMTP2GO. Complete the displayed DNS/email verification with your provider, then refresh its status here.', 'helpcenter-communication-suite');
+                    if (!$verified) $notice_type = 'warning';
+                }
             } elseif ($action === 'rescan_attachment') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_attachment_rescan')) {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
@@ -474,7 +499,7 @@ final class HCCS_Portal {
 
         self::html_start(__('Communication Suite administration', 'helpcenter-communication-suite'));
         self::portal_header('admin');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'conversations' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'conversations', home_url('/control/'))) . '">' . esc_html__('Conversations', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery-events' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery-events', home_url('/control/'))) . '">' . esc_html__('Delivery events', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'audit' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'audit', home_url('/control/'))) . '">' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'integration' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'integration', home_url('/control/'))) . '">' . esc_html__('Integration', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'conversations' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'conversations', home_url('/control/'))) . '">' . esc_html__('Conversations', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery-events' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery-events', home_url('/control/'))) . '">' . esc_html__('Delivery events', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'audit' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'audit', home_url('/control/'))) . '">' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'integration' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'integration', home_url('/control/'))) . '">' . esc_html__('Integration', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'senders' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'senders', home_url('/control/'))) . '">' . esc_html__('Sender verification', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a></nav>';
         if ($notice !== '') echo '<div class="hccs-notice ' . esc_attr($notice_type) . '">' . esc_html($notice) . '</div>';
 
         if ($view === 'conversations') {
@@ -491,6 +516,8 @@ final class HCCS_Portal {
             self::admin_audit_screen();
         } elseif ($view === 'integration') {
             self::admin_integration_screen();
+        } elseif ($view === 'senders') {
+            self::admin_senders_screen();
         } elseif ($view === 'attachments') {
             self::admin_attachment_security_screen();
         } else {
@@ -966,6 +993,38 @@ final class HCCS_Portal {
         echo '<li>' . esc_html__('More than one SMTP plugin is active: disable duplicate mailers first, then send a test email. Competing wp_mail() hooks can cause unpredictable routing.', 'helpcenter-communication-suite') . '</li>';
         echo '<li>' . esc_html__('Cloudflare inbound is separate from outbound SMTP. You can keep your existing outbound SMTP plugin and still use Cloudflare only for inbound email routing.', 'helpcenter-communication-suite') . '</li>';
         echo '</ol></section>';
+    }
+
+    private static function admin_senders_screen(): void {
+        $records = HCCS_Sender_Verification::all();
+        $smtp_ready = HCCS_Integrations::smtp2go_api_key() !== '';
+        echo '<h1>' . esc_html__('SMTP2GO sender verification', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('When direct SMTP2GO API delivery is selected, each sending inbox must be authorized by SMTP2GO. Add a whole domain once (recommended) or verify individual sender addresses. This does not change the selected outbound transport.', 'helpcenter-communication-suite') . '</p>';
+        if (!$smtp_ready) {
+            echo '<div class="hccs-notice error">' . esc_html__('Connect and test SMTP2GO in Integrations before managing sender verification.', 'helpcenter-communication-suite') . '</div>';
+        }
+        echo '<div class="hccs-stats">';
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Verify a domain', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Recommended: verify the domain that contains your company sending inboxes.', 'helpcenter-communication-suite') . '</p>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=senders')) . '" class="hccs-form"><input type="hidden" name="hccs_portal_action" value="add_sender_domain">';
+        wp_nonce_field('hccs_portal_sender_verification', 'hccs_portal_nonce');
+        echo '<label>' . esc_html__('Domain', 'helpcenter-communication-suite') . '<input type="text" name="sender_value" required placeholder="example.com"></label><button class="hccs-button" type="submit" ' . disabled(!$smtp_ready, true, false) . '>' . esc_html__('Register domain with SMTP2GO', 'helpcenter-communication-suite') . '</button></form></section>';
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Verify one email address', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Use this when you cannot verify the whole sending domain.', 'helpcenter-communication-suite') . '</p>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=senders')) . '" class="hccs-form"><input type="hidden" name="hccs_portal_action" value="add_sender_email">';
+        wp_nonce_field('hccs_portal_sender_verification', 'hccs_portal_nonce');
+        echo '<label>' . esc_html__('Sender email', 'helpcenter-communication-suite') . '<input type="email" name="sender_value" required placeholder="support@example.com"></label><button class="hccs-button" type="submit" ' . disabled(!$smtp_ready, true, false) . '>' . esc_html__('Request email verification', 'helpcenter-communication-suite') . '</button></form></section>';
+        echo '</div>';
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Registered sender identities', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Type', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Identity', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Last checked (UTC)', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Action', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$records) echo '<tr><td colspan="5">' . esc_html__('No SMTP2GO sender identities registered yet.', 'helpcenter-communication-suite') . '</td></tr>';
+        foreach ($records as $record) {
+            $type = (string) ($record['sender_type'] ?? '');
+            $value = (string) ($record['sender_value'] ?? '');
+            $action = $type === 'domain' ? 'refresh_sender_domain' : 'refresh_sender_email';
+            echo '<tr><td>' . esc_html($type) . '</td><td><strong>' . esc_html($value) . '</strong></td><td>' . esc_html((string) ($record['provider_status'] ?? 'unknown')) . '</td><td>' . esc_html((string) ($record['last_checked_at'] ?? '—')) . '</td><td>';
+            echo '<form method="post" action="' . esc_url(home_url('/control/?view=senders')) . '"><input type="hidden" name="hccs_portal_action" value="' . esc_attr($action) . '"><input type="hidden" name="sender_value" value="' . esc_attr($value) . '">';
+            wp_nonce_field('hccs_portal_sender_verification', 'hccs_portal_nonce');
+            echo '<button class="hccs-button" type="submit" ' . disabled(!$smtp_ready, true, false) . '>' . esc_html__('Refresh status', 'helpcenter-communication-suite') . '</button></form></td></tr>';
+        }
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('SMTP2GO provides DNS records or an email verification step when an identity is registered. Complete that step, then return here and select Refresh status. Sending remains blocked until SMTP2GO confirms the exact sender or domain.', 'helpcenter-communication-suite') . '</p></section>';
     }
 
     /** Export a bounded audit snapshot with spreadsheet-formula neutralization. */
