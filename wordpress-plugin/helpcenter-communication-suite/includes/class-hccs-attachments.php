@@ -255,7 +255,7 @@ final class HCCS_Attachments {
 
     public static function can_download_internal(WP_REST_Request $request): bool {
         $user_id = get_current_user_id();
-        if (!$user_id || !HCCS_Authorization::can_access_agent_workspace()) return false;
+        if (!$user_id || !HCCS_Authorization::can_access_internal_messaging()) return false;
         $attachment = self::get_internal_record(absint($request['attachment_id']));
         if (!$attachment) return false;
         global $wpdb;
