@@ -2,6 +2,9 @@
 
 ## 0.1.3 — Unreleased
 
+- Hardened standalone portal login so credentials are authenticated and the requested admin/agent area is authorized before a WordPress compatibility cookie is issued; rejected area access no longer calls `wp_logout()` or terminates an existing session. Dedicated Communication Suite session isolation remains a separate implementation milestone.
+- Added a dependency-free regression test for portal login ordering and wired it into CI.
+
 - Removed the embedded Communication Suite menu from wp-admin; the standalone `/control/` portal is the only supported management UI.
 - Redirected legacy Communication Suite wp-admin page URLs to `/control/` after administrator authorization.
 - Separated agent email-desk access from administrator/supervisor permissions; supervisor status alone no longer grants access to agent thread APIs or `/workspace/`.
