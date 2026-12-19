@@ -33,6 +33,7 @@ require_once HCCS_DIR . 'includes/class-hccs-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-audit-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-retention-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-health-admin.php';
+require_once HCCS_DIR . 'includes/class-hccs-readiness-cli.php';
 require_once HCCS_DIR . 'includes/class-hccs-inbound-log-admin.php';
 require_once HCCS_DIR . 'includes/class-hccs-updater.php';
 require_once HCCS_DIR . 'includes/class-hccs-portal.php';
@@ -73,6 +74,7 @@ add_action('plugins_loaded', static function (): void {
     HCCS_Audit_Admin::init();
     HCCS_Retention_Admin::init();
     HCCS_Health_Admin::init();
+    HCCS_Readiness_CLI::init();
     HCCS_Inbound_Log_Admin::init();
     HCCS_Updater::init();
     if (!wp_next_scheduled('hccs_retry_unassigned_threads')) {

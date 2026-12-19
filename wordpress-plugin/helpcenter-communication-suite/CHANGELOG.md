@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.3 — Unreleased
+- Add a read-only WP-CLI staging preflight for required tables, SMTP2GO credential presence, inbound and delivery webhook secrets, worker schedules, active receiving inboxes and locally verified senders. Supports table and JSON output; makes no provider requests, queue mutations or email sends.
 - Add a full lifecycle WordPress integration test covering signed inbound email receipt, automatic team assignment, authenticated agent reply, outbox worker execution with a mocked SMTP2GO response, an early delivery webhook during the in-flight send request, authenticated delivery webhook, RFC Message-ID customer reply threading, agent closure and supervisor reopening; the test does not send real email.
 - Preserve SMTP2GO RFC Message-ID values in delivery webhooks and match early delivery events before the provider email ID is returned; add a regression test proving delivery state is retained without a stored SMTP2GO email ID.
 - Add bounded 10/25/50-row pagination to the agent inbox and supervisor conversation queue, including total counts, page clamping, result ranges and REST pagination metadata.
