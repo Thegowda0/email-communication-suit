@@ -227,13 +227,27 @@ final class HCCS_Integrations {
      * Detect common SMTP plugins which integrate through WordPress's wp_mail().
      * Their SMTP credentials are intentionally not copied or read by this plugin.
      */
-    public static function detected_mailer_plugins(): array {
+    /**
+     * Inventory installed mail transports without reading their private options.
+     * The custom Control Centre is a front-end workspace, so load WordPress's
+     * plugin metadata helper when it has not already been included.
+     */
+    public static function installed_mailer_plugins(): array {
         $active = get_option('active_plugins', array());
         if (!is_array($active)) $active = array();
         if (function_exists('is_multisite') && is_multisite()) {
             $network = get_site_option('active_sitewide_plugins', array());
             if (is_array($network)) $active = array_merge($active, array_keys($network));
         }
+        $active = array_values(array_unique(array_map('strval', $active)));
+
+        if (!function_exists('get_plugins')) {
+            $plugin_api = ABSPATH . 'wp-admin/includes/plugin.php';
+            if (is_file($plugin_api)) require_once $plugin_api;
+        }
+        $installed = function_exists('get_plugins') ? get_plugins() : array();
+        if (!is_array($installed)) $installed = array();
+
         $known = array(
             'wp-mail-smtp/wp_mail_smtp.php' => 'WP Mail SMTP',
             'fluent-smtp/fluent-smtp.php' => 'FluentSMTP',
@@ -246,28 +260,67 @@ final class HCCS_Integrations {
             'amazon-ses-and-smtp-mailer/amazon-ses-and-smtp-mailer.php' => 'Amazon SES Mailer',
             'smtp2go/smtp2go.php' => 'SMTP2GO for WordPress',
         );
-        $detected = array();
-        foreach (array_unique($active) as $plugin_file) {
+        $mail_transport_pattern = '/(?:smtp|mailgun|sendgrid|postmark|brevo|sendinblue|mailjet|sparkpost|mailersend|amazon[\s_-]*ses|email[\s_-]*delivery|mail[\s_-]*delivery)/i';
+        $inventory = array();
+
+        // If plugin metadata is unavailable (for example in a minimal CLI test),
+        // still identify supported providers from their active plugin paths.
+        if (!$installed) {
+            foreach ($active as $plugin_file) {
+                $name = $known[$plugin_file] ?? '';
+                if ($name === '' && preg_match($mail_transport_pattern, $plugin_file)) {
+                    $name = sanitize_text_field(ucwords(str_replace(array('/', '-', '_'), ' ', dirname($plugin_file))));
+                }
+                if ($name !== '') {
+                    $inventory[$plugin_file] = array(
+                        'name' => $name,
+                        'file' => $plugin_file,
+                        'active' => true,
+                    );
+                }
+            }
+            return array_values($inventory);
+        }
+
+        foreach ($installed as $plugin_file => $headers) {
             $plugin_file = (string) $plugin_file;
-            foreach ($known as $path => $name) {
-                if ($plugin_file === $path || strpos($plugin_file, dirname($path) . '/') === 0) {
-                    $detected[$path] = array('name' => $name, 'file' => $plugin_file);
-                }
+            $headers = is_array($headers) ? $headers : array();
+            $name = (string) ($known[$plugin_file] ?? '');
+            $header_name = sanitize_text_field((string) ($headers['Name'] ?? ''));
+            $slug = dirname($plugin_file);
+            $matches_smtp2go = stripos($plugin_file, 'smtp2go/') === 0 || stripos($plugin_file, 'smtp2go-') === 0;
+            if ($matches_smtp2go) {
+                $name = 'SMTP2GO for WordPress';
+            } elseif ($name === '' && preg_match($mail_transport_pattern, $plugin_file . ' ' . $header_name)) {
+                $name = $header_name !== '' ? $header_name : sanitize_text_field(ucwords(str_replace(array('/', '-', '_'), ' ', $slug)));
             }
-            // The official SMTP2GO plugin can use different bootstrap paths
-            // across versions; detect its slug rather than reading its secrets.
-            $smtp2go_detected = false;
-            foreach ($detected as $registered) {
-                if (($registered['file'] ?? '') === $plugin_file) {
-                    $smtp2go_detected = true;
-                    break;
-                }
+            if ($name === '') continue;
+            $inventory[$plugin_file] = array(
+                'name' => $name,
+                'file' => $plugin_file,
+                'active' => in_array($plugin_file, $active, true),
+            );
+        }
+
+        // Preserve the explicit known-provider list if a site uses a plugin
+        // bootstrap file not returned by get_plugins() due to unusual packaging.
+        foreach ($active as $plugin_file) {
+            if (isset($inventory[$plugin_file])) continue;
+            $name = $known[$plugin_file] ?? '';
+            if ($name === '' && (stripos($plugin_file, 'smtp2go/') === 0 || stripos($plugin_file, 'smtp2go-') === 0)) {
+                $name = 'SMTP2GO for WordPress';
             }
-            if (!$smtp2go_detected && (stripos($plugin_file, 'smtp2go/') === 0 || stripos($plugin_file, 'smtp2go-') === 0)) {
-                $detected['smtp2go/' . md5($plugin_file)] = array('name' => 'SMTP2GO for WordPress', 'file' => $plugin_file);
+            if ($name !== '') {
+                $inventory[$plugin_file] = array('name' => $name, 'file' => $plugin_file, 'active' => true);
             }
         }
-        return array_values($detected);
+        return array_values($inventory);
+    }
+
+    public static function detected_mailer_plugins(): array {
+        return array_values(array_filter(self::installed_mailer_plugins(), static function ($plugin) {
+            return !empty($plugin['active']);
+        }));
     }
 
     public static function mail_transport_status(): array {
@@ -309,6 +362,7 @@ final class HCCS_Integrations {
             'selected' => $selected,
             'reason' => $reason,
             'plugins' => $plugins,
+            'installed_plugins' => self::installed_mailer_plugins(),
             'smtp2go_configured' => $api_key !== '',
             'smtp2go_webhook_configured' => strlen(self::smtp2go_webhook_token(false)) >= 32,
         );
