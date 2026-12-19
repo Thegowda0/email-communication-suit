@@ -7,7 +7,7 @@ if (!defined('ABSPATH')) { exit; }
  */
 final class HCCS_Health_Admin {
     public static function init(): void {
-        add_action('admin_menu', array(__CLASS__, 'menu'));
+        // Operational management is exposed through the standalone /control/ portal only.
     }
 
     public static function menu(): void {
