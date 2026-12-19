@@ -1078,6 +1078,8 @@ final class HCCS_Portal {
         $settings = HCCS_Integrations::settings();
         $transport = HCCS_Integrations::mail_transport_status();
         $plugins = is_array($transport['plugins'] ?? null) ? $transport['plugins'] : array();
+        $installed_mailers = is_array($transport['installed_plugins'] ?? null) ? $transport['installed_plugins'] : array();
+        $inactive_mailers = array_values(array_filter($installed_mailers, static function ($plugin) { return empty($plugin['active']); }));
         $smtp_ready = !empty($settings['smtp2go_api_key_configured']);
         $webhook_ready = !empty($settings['smtp2go_webhook_configured']);
         $cloudflare_token_ready = !empty($settings['cloudflare_api_token_configured']);
@@ -1103,6 +1105,11 @@ final class HCCS_Portal {
         }
         if (count($plugins) > 1) {
             echo '<div class="hccs-notice error">' . esc_html__('Multiple SMTP/mailer plugins are active. They may compete for the same wp_mail() hook. Disable duplicate mailer plugins and leave one primary provider before sending customer replies.', 'helpcenter-communication-suite') . '</div>';
+        }
+        if ($inactive_mailers) {
+            echo '<div class="hccs-notice warning"><strong>' . esc_html__('Installed but inactive mailer plugin(s):', 'helpcenter-communication-suite') . '</strong> ';
+            echo esc_html(implode(', ', array_column($inactive_mailers, 'name')));
+            echo '. ' . esc_html__('Automatic mode does not use an inactive plugin. Activate and configure one mailer in WordPress Plugins, then return here and send a test. The Communication Suite will not activate plugins or change their private settings automatically.', 'helpcenter-communication-suite') . '</div>';
         }
         echo '<p><strong>' . esc_html__('Currently selected transport:', 'helpcenter-communication-suite') . '</strong> ' . esc_html(strtoupper((string) ($transport['selected'] ?? 'unconfigured'))) . '</p>';
         echo '<p class="hccs-muted">' . esc_html((string) ($transport['reason'] ?? '')) . '</p>';
