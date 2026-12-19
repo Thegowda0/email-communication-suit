@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 — Unreleased
+## 0.2.1 — 2026-12-19
 
 - Make SMTP2GO webhook setup repeat-safe by reusing the saved provider webhook ID and updating the existing endpoint; read provider state before creating a new webhook and verify the ID after registration.
 - Make Cloudflare Email Routing setup safe to rerun: read the zone's Email Routing status, skip repeated DNS onboarding when the zone is already enabled/ready, and avoid duplicate per-inbox Worker rules.
