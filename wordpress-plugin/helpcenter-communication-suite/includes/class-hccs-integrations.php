@@ -910,12 +910,25 @@ JS;
             );
         }
 
+        // Read zone-level Email Routing state first. Re-running setup on a zone
+        // already enabled must not repeat the DNS onboarding operation.
+        $routing_state = self::cloudflare_request('GET', '/zones/' . rawurlencode($context['zone_id']) . '/email/routing');
+        if (is_wp_error($routing_state)) {
+            return new WP_Error('hccs_cloudflare_routing_status_unavailable', __('Could not read the current Cloudflare Email Routing state. The setup wizard will not attempt to enable or alter DNS until this status check succeeds.', 'helpcenter-communication-suite'));
+        }
+        $routing_enabled = !empty($routing_state['enabled']);
+        if ($routing_enabled && strtolower((string) ($routing_state['status'] ?? '')) !== 'ready') {
+            return new WP_Error('hccs_cloudflare_routing_misconfigured', __('Cloudflare Email Routing is enabled but its zone status is not ready. Resolve the Cloudflare DNS/routing warning before creating or changing recipient rules.', 'helpcenter-communication-suite'));
+        }
+
         $deployment = self::deploy_cloudflare_worker();
         if (is_wp_error($deployment)) return $deployment;
-        $dns = self::cloudflare_request('POST', '/zones/' . rawurlencode($context['zone_id']) . '/email/routing/dns', array('name' => $context['domain']));
-        if (is_wp_error($dns)) return $dns;
-        if (isset($dns['enabled']) && !$dns['enabled']) {
-            return new WP_Error('hccs_cloudflare_email_routing_not_enabled', __('Cloudflare did not confirm Email Routing as enabled. No recipient rules were created.', 'helpcenter-communication-suite'));
+        if (!$routing_enabled) {
+            $dns = self::cloudflare_request('POST', '/zones/' . rawurlencode($context['zone_id']) . '/email/routing/dns', array('name' => $context['domain']));
+            if (is_wp_error($dns)) return $dns;
+            if (empty($dns['enabled']) || strtolower((string) ($dns['status'] ?? '')) !== 'ready') {
+                return new WP_Error('hccs_cloudflare_email_routing_not_enabled', __('Cloudflare did not confirm Email Routing as enabled and ready. No recipient rules were created.', 'helpcenter-communication-suite'));
+            }
         }
 
         $existing = self::cloudflare_request('GET', '/zones/' . rawurlencode($context['zone_id']) . '/email/routing/rules?per_page=100');
