@@ -108,6 +108,7 @@ hccs_integrations_assert(!isset($public['smtp2go_api_key']) && !isset($public['c
 hccs_integrations_assert(!empty($public['smtp2go_api_key_configured']) && !empty($public['cloudflare_api_token_configured']), 'settings view exposes configuration state only');
 hccs_integrations_assert(strlen(HCCS_Integrations::inbound_secret()) >= 32, 'inbound HMAC secret is created automatically');
 hccs_integrations_assert(strlen(HCCS_Integrations::smtp2go_webhook_token()) >= 32, 'SMTP2GO webhook token is created automatically');
+hccs_integrations_assert(!empty($stored['clamav_enabled']) && $stored['clamav_socket'] === '/run/clamav/clamd.ctl' && (int) $stored['clamav_timeout'] === 15, 'default ClamAV settings remain enabled after an unrelated initial integration save');
 
 $mail = HCCS_Integrations::mail_transport_status();
 hccs_integrations_assert($mail['selected'] === 'smtp2go', 'automatic mode chooses direct SMTP2GO when no mailer plugin is active and a key is saved');
@@ -126,7 +127,10 @@ $mail = HCCS_Integrations::mail_transport_status();
 hccs_integrations_assert($mail['selected'] === 'unconfigured', 'automatic mode fails closed when multiple supported SMTP plugins may conflict');
 
 $GLOBALS['hccs_test_options']['active_plugins'] = array('wp-mail-smtp/wp_mail_smtp.php');
-HCCS_Integrations::save_from_admin(array('mail_transport' => 'wordpress'));
+$save_mode_result = HCCS_Integrations::save_from_admin(array('mail_transport' => 'wordpress'));
+hccs_integrations_assert($save_mode_result === true, 'saving only the WordPress transport does not require unrelated ClamAV fields');
+$after_transport_save = get_option('hccs_integrations_v1', array());
+hccs_integrations_assert(!empty($after_transport_save['clamav_enabled']) && $after_transport_save['clamav_socket'] === '/run/clamav/clamd.ctl', 'saving the mail transport preserves existing ClamAV settings');
 $mail_result = HCCS_Integrations::send_customer_email(array(
     'to' => 'customer@example.test',
     'from' => 'support@example.test',
@@ -167,4 +171,4 @@ hccs_integrations_assert(count($send_calls) === 1, 'direct SMTP2GO sends through
 $send_args = json_decode($send_calls[0]['args']['body'], true);
 hccs_integrations_assert(($send_args['attachments'][0]['fileblob'] ?? '') === base64_encode('attachment bytes'), 'direct SMTP2GO transport encodes attachments for the provider');
 
-echo "Integration smoke tests passed (21 assertions).\n";
+echo "Integration smoke tests passed (24 assertions).\n";
