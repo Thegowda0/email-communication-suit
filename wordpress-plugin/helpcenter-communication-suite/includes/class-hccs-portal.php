@@ -84,6 +84,15 @@ final class HCCS_Portal {
         }
 
         $area = $route === 'admin' ? 'admin' : 'agent';
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_portal_logout'])) {
+            $nonce = sanitize_text_field(wp_unslash($_POST['hccs_logout_nonce'] ?? ''));
+            if (!wp_verify_nonce($nonce, 'hccs_' . $area . '_logout')) {
+                wp_die(esc_html__('The sign-out request expired. Please refresh and try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+            }
+            HCCS_Session_Auth::revoke_current($area);
+            wp_safe_redirect(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/login/'));
+            exit;
+        }
         $authorized = $area === 'admin' ? HCCS_Authorization::can_manage_suite() : HCCS_Authorization::can_access_agent_workspace();
         $login = home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/login/');
         if (!is_user_logged_in()) {
@@ -119,12 +128,17 @@ final class HCCS_Portal {
             } elseif (!($area === 'admin' ? HCCS_Authorization::can_manage_suite($user) : HCCS_Authorization::can_access_agent_workspace($user))) {
                 $error = __('This account is not authorized for this sign-in area.', 'helpcenter-communication-suite');
             } else {
-                // Preserve WordPress identity compatibility for the current
-                // release, but issue the cookie only after area authorization.
-                wp_set_current_user((int) $user->ID);
-                wp_set_auth_cookie((int) $user->ID, !empty($_POST['rememberme']), is_ssl());
-                do_action('wp_login', $user->user_login, $user);
-                wp_safe_redirect(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/'));
+                $session = HCCS_Sessions::create((int) $user->ID, $area, !empty($_POST['rememberme']));
+                if (is_wp_error($session) || !HCCS_Session_Auth::issue_cookie($area, (string) ($session['token'] ?? ''), !empty($_POST['rememberme']))) {
+                    if (is_array($session) && !empty($session['token'])) HCCS_Sessions::revoke((string) $session['token']);
+                    $error = __('A secure portal session could not be created. Please try again.', 'helpcenter-communication-suite');
+                } else {
+                    // The portal now issues only its scoped HttpOnly session cookie.
+                    // REST and workspace requests resolve identity through the session bridge.
+                    do_action('wp_login', $user->user_login, $user);
+                    wp_safe_redirect(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/'));
+                    exit;
+                }
                 exit;
             }
         }
@@ -1023,7 +1037,9 @@ HCCSNOTICES;
         if ($area === 'agent') {
             echo '<span id="hccs-live-presence" class="hccs-live-presence" aria-live="polite"><i></i>' . esc_html__('Connecting…', 'helpcenter-communication-suite') . '</span><a class="hccs-header-alerts" href="' . esc_url(add_query_arg('tab','internal',home_url('/workspace/'))) . '">' . esc_html__('Internal alerts', 'helpcenter-communication-suite') . ' <b id="hccs-header-unread">0</b></a><button type="button" id="hccs-header-enable-alerts" class="hccs-link-button">' . esc_html__('Enable desktop alerts', 'helpcenter-communication-suite') . '</button>';
         }
-        echo '<a href="' . esc_url(wp_logout_url(home_url('/' . ($area === 'admin' ? 'control' : 'workspace') . '/login/'))) . '">' . esc_html__('Sign out', 'helpcenter-communication-suite') . '</a></header>';
+        echo '<form class="hccs-signout" method="post">';
+        wp_nonce_field('hccs_' . $area . '_logout', 'hccs_logout_nonce');
+        echo '<button type="submit" name="hccs_portal_logout" value="1">' . esc_html__('Sign out', 'helpcenter-communication-suite') . '</button></form></header>';
         if ($area === 'agent') {
             $config = array('presenceEndpoint'=>rest_url('hccs/v1/agent/presence-heartbeat'),'updatesEndpoint'=>rest_url('hccs/v1/agent/internal-updates'),'preferencesEndpoint'=>rest_url('hccs/v1/agent/notification-preferences'),'nonce'=>wp_create_nonce('wp_rest'));
             echo '<script type="application/json" id="hccs-presence-config">' . wp_json_encode($config) . '</script>';
