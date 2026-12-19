@@ -13,7 +13,9 @@ final class HCCS_Session_Auth {
 
     public static function init(): void {
         add_filter('determine_current_user', array(__CLASS__, 'determine_current_user'), 99);
-        add_filter('rest_request_before_callbacks', array(__CLASS__, 'protect_rest_mutations'), 10, 3);
+        // Run before core's cookie-auth nonce handler so scoped sessions do not
+        // require or inherit a WordPress logged-in cookie.
+        add_filter('rest_authentication_errors', array(__CLASS__, 'authenticate_rest_session'), 9);
     }
 
     public static function issue_cookie(string $scope, string $token, bool $remember = false): bool {
@@ -93,20 +95,27 @@ final class HCCS_Session_Auth {
         return (int) $resolved['user_id'];
     }
 
-    public static function protect_rest_mutations($response, array $handler, WP_REST_Request $request) {
-        if ($response instanceof WP_Error) return $response;
-        if (!in_array(strtoupper($request->get_method()), array('POST', 'PUT', 'PATCH', 'DELETE'), true)) return $response;
-        if (strpos($request->get_route(), '/hccs/v1/') !== 0 || !self::$resolved_session) return $response;
+    public static function authenticate_rest_session($result) {
+        if ($result instanceof WP_Error) return $result;
+        if (self::request_scope() === null) return $result;
 
-        $origin = (string) $request->get_header('origin');
-        if ($origin === '' || !self::same_origin($origin)) {
-            return new WP_Error('hccs_csrf_origin', __('The request origin could not be verified.', 'helpcenter-communication-suite'), array('status' => 403));
+        $user_id = self::determine_current_user(0);
+        if (!$user_id || !self::$resolved_session) {
+            return new WP_Error('hccs_session_required', __('Sign in to the Communication Suite to continue.', 'helpcenter-communication-suite'), array('status' => 401));
         }
-        $nonce = (string) $request->get_header('x-wp-nonce');
-        if ($nonce === '' || !wp_verify_nonce($nonce, 'wp_rest')) {
-            return new WP_Error('hccs_csrf_nonce', __('The security token is missing or expired. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 403));
+
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        if (in_array($method, array('POST', 'PUT', 'PATCH', 'DELETE'), true)) {
+            $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+            if ($origin === '' || !self::same_origin($origin)) {
+                return new WP_Error('hccs_csrf_origin', __('The request origin could not be verified.', 'helpcenter-communication-suite'), array('status' => 403));
+            }
+            $nonce = (string) ($_SERVER['HTTP_X_WP_NONCE'] ?? ($_REQUEST['_wpnonce'] ?? ''));
+            if ($nonce === '' || !wp_verify_nonce($nonce, 'wp_rest')) {
+                return new WP_Error('hccs_csrf_nonce', __('The security token is missing or expired. Refresh and try again.', 'helpcenter-communication-suite'), array('status' => 403));
+            }
         }
-        return $response;
+        return true;
     }
 
     private static function same_origin(string $origin): bool {
