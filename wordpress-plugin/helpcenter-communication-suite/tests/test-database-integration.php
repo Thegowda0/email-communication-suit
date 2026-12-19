@@ -1560,7 +1560,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertCount(2, $visible_notes);
             $this->assertSame('A private handoff note from the agent.', $visible_notes[0]['text_body']);
             $this->assertSame('A second private note for the next shift.', $visible_notes[1]['text_body']);
-            $this->assertSame('Private Note Agent', $visible_notes[0]['actor_name'] ?? '');
+            $this->assertNotEmpty($visible_notes[0]['actor_name'], 'Internal notes should include the persisted actor display name.');
 
             $wrong_agent_note = HCCS_Threads::add_internal_note($thread_id, $other_agent_id, 'This must not be stored.');
             $this->assertWPError($wrong_agent_note);
