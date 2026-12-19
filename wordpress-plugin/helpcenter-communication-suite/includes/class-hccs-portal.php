@@ -153,7 +153,31 @@ final class HCCS_Portal {
                 wp_die(esc_html__('You cannot manage inboxes.', 'helpcenter-communication-suite'), '', array('response' => 403));
             }
             $action = sanitize_key(wp_unslash($_POST['hccs_portal_action']));
-            if ($action === 'create_inbox') {
+            if ($action === 'retry_delivery') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_delivery_retry')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'delivery';
+                $result = HCCS_Admin::retry_delivery_record(absint($_POST['outbox_id'] ?? 0));
+                $notice = $result === 'queued' ? __('Failed message queued for a fresh delivery attempt.', 'helpcenter-communication-suite') : ($result === 'invalid' ? __('This delivery cannot be retried. Refresh the queue and check its current status.', 'helpcenter-communication-suite') : __('Could not update the outbox record. Please refresh and retry.', 'helpcenter-communication-suite'));
+                if ($result !== 'queued') $notice_type = 'error';
+            } elseif ($action === 'rescan_attachment') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_attachment_rescan')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'attachments';
+                $ok = HCCS_Scanner::request_rescan(absint($_POST['attachment_id'] ?? 0), sanitize_key(wp_unslash($_POST['attachment_kind'] ?? '')));
+                $notice = $ok ? __('Attachment queued for scanning. It remains blocked until a trusted scanner clears it.', 'helpcenter-communication-suite') : __('The attachment could not be queued for scanning.', 'helpcenter-communication-suite');
+                if (!$ok) $notice_type = 'error';
+            } elseif ($action === 'delete_quarantined_attachment') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_attachment_delete')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'attachments';
+                $result = HCCS_Attachments::delete_quarantined(absint($_POST['attachment_id'] ?? 0), sanitize_key(wp_unslash($_POST['attachment_kind'] ?? '')));
+                $notice = is_wp_error($result) ? __('The quarantined attachment could not be deleted.', 'helpcenter-communication-suite') : __('The quarantined attachment and encrypted file were deleted.', 'helpcenter-communication-suite');
+                if (is_wp_error($result)) $notice_type = 'error';
+            } elseif ($action === 'create_inbox') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_inbox')) {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
                 }
@@ -272,13 +296,22 @@ final class HCCS_Portal {
         foreach ($counts as $state => $count) {
             echo '<section class="hccs-panel"><small>' . esc_html(ucfirst($state)) . '</small><strong>' . esc_html((string) $count) . '</strong></section>';
         }
-        echo '</div><section class="hccs-panel"><h2>' . esc_html__('Recent delivery events', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Message', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Inbox → recipient', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Queue state', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Attempts', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Next eligible attempt', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
-        if (!$rows) echo '<tr><td colspan="5">' . esc_html__('No outbound email events yet.', 'helpcenter-communication-suite') . '</td></tr>';
+        echo '</div><section class="hccs-panel"><h2>' . esc_html__('Recent delivery events', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Message', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Inbox → recipient', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Queue state', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Attempts', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Next eligible attempt', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Action', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="6">' . esc_html__('No outbound email events yet.', 'helpcenter-communication-suite') . '</td></tr>';
         foreach ($rows as $row) {
             echo '<tr><td><strong>' . esc_html((string) ($row['subject'] ?: __('(no subject)', 'helpcenter-communication-suite'))) . '</strong><small>#' . esc_html((string) $row['message_id']) . ' · Thread #' . esc_html((string) $row['thread_id']) . '</small></td>';
             echo '<td>' . esc_html((string) $row['inbox_email']) . '<small>' . esc_html((string) $row['recipient_email']) . '</small></td>';
             echo '<td><strong>' . esc_html((string) $row['status']) . '</strong><small>' . esc_html((string) $row['delivery_status']) . ' · Provider: ' . esc_html((string) ($row['provider_delivery_status'] ?: 'unknown')) . '</small></td>';
-            echo '<td>' . esc_html((string) $row['attempts']) . '</td><td>' . esc_html((string) $row['available_at']) . '</td></tr>';
+            echo '<td>' . esc_html((string) $row['attempts']) . '</td><td>' . esc_html((string) $row['available_at']) . '</td><td>';
+            if ((string) $row['status'] === 'failed' && !empty($row['message_id'])) {
+                echo '<form method="post" action="' . esc_url(home_url('/control/')) . '">';
+                echo '<input type="hidden" name="hccs_portal_action" value="retry_delivery"><input type="hidden" name="outbox_id" value="' . esc_attr((string) $row['outbox_id']) . '">';
+                wp_nonce_field('hccs_portal_delivery_retry', 'hccs_portal_nonce');
+                echo '<button class="hccs-button" type="submit">' . esc_html__('Retry delivery', 'helpcenter-communication-suite') . '</button></form>';
+            } else {
+                echo '<span class="hccs-muted">—</span>';
+            }
+            echo '</td></tr>';
         }
         echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Manual retry controls will be moved here after their standalone action and audit flow are validated. Existing WordPress admin controls remain available in the meantime.', 'helpcenter-communication-suite') . '</p></section>';
     }
@@ -320,14 +353,23 @@ final class HCCS_Portal {
         if (!has_filter('hccs_scan_attachment')) {
             echo '<div class="hccs-notice error">' . esc_html__('No trusted scanner adapter is connected. Files remain pending and outbound messages containing them are held.', 'helpcenter-communication-suite') . '</div>';
         }
-        echo '<section class="hccs-panel"><h2>' . esc_html__('Recent attachments', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('File', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Source', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Type / size', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Scan state', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Received', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
-        if (!$rows) echo '<tr><td colspan="5">' . esc_html__('No attachments have been uploaded.', 'helpcenter-communication-suite') . '</td></tr>';
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Recent attachments', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('File', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Source', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Type / size', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Scan state', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Received', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Actions', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="6">' . esc_html__('No attachments have been uploaded.', 'helpcenter-communication-suite') . '</td></tr>';
         foreach ($rows as $row) {
             echo '<tr><td>' . esc_html((string) $row['file_name']) . '<small>#' . esc_html((string) $row['attachment_id']) . '</small></td>';
             echo '<td>' . esc_html((string) $row['attachment_kind']) . '</td><td>' . esc_html((string) $row['mime_type']) . '<small>' . esc_html(size_format((int) $row['file_size'])) . '</small></td>';
-            echo '<td>' . esc_html(ucfirst((string) $row['scan_status'])) . '</td><td>' . esc_html((string) $row['created_at']) . '</td></tr>';
+            echo '<td>' . esc_html(ucfirst((string) $row['scan_status'])) . '</td><td>' . esc_html((string) $row['created_at']) . '</td><td>';
+            echo '<form method="post" action="' . esc_url(home_url('/control/')) . '"><input type="hidden" name="hccs_portal_action" value="rescan_attachment"><input type="hidden" name="attachment_id" value="' . esc_attr((string) $row['attachment_id']) . '"><input type="hidden" name="attachment_kind" value="' . esc_attr((string) $row['attachment_kind']) . '">';
+            wp_nonce_field('hccs_portal_attachment_rescan', 'hccs_portal_nonce');
+            echo '<button class="hccs-button" type="submit">' . esc_html__('Rescan', 'helpcenter-communication-suite') . '</button></form>';
+            if ((string) $row['scan_status'] === 'quarantined') {
+                echo '<form method="post" action="' . esc_url(home_url('/control/')) . '" onsubmit="return confirm(&quot;' . esc_js(__('Permanently delete this quarantined attachment and its encrypted file? This cannot be undone.', 'helpcenter-communication-suite')) . '&quot;)"><input type="hidden" name="hccs_portal_action" value="delete_quarantined_attachment"><input type="hidden" name="attachment_id" value="' . esc_attr((string) $row['attachment_id']) . '"><input type="hidden" name="attachment_kind" value="' . esc_attr((string) $row['attachment_kind']) . '">';
+                wp_nonce_field('hccs_portal_attachment_delete', 'hccs_portal_nonce');
+                echo '<button class="hccs-button" type="submit">' . esc_html__('Delete permanently', 'helpcenter-communication-suite') . '</button></form>';
+            }
+            echo '</td></tr>';
         }
-        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Rescan and quarantined-file disposal are intentionally not exposed here yet. Existing protected controls remain in WordPress admin until equivalent standalone actions are implemented and tested.', 'helpcenter-communication-suite') . '</p></section>';
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Rescan returns a file to pending; only a trusted scanner can mark it clean. Permanent deletion is available only for quarantined files and is recorded in the security audit log.', 'helpcenter-communication-suite') . '</p></section>';
     }
 
     private static function admin_teams_screen(): void {
