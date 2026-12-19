@@ -290,24 +290,62 @@ final class HCCS_Integrations {
     public static function register_smtp2go_webhook() {
         $token = self::smtp2go_webhook_token();
         if (strlen($token) < 32) return new WP_Error('hccs_webhook_token_missing', __('The webhook security token could not be generated.', 'helpcenter-communication-suite'));
-        $payload = self::smtp2go_request('webhook/add', array(
-            'url' => rest_url('hccs/v1/webhooks/smtp2go'),
-            'events' => array('processed', 'delivered', 'bounce', 'reject', 'spam', 'unsubscribe', 'resubscribe', 'open', 'click'),
+        $url = rest_url('hccs/v1/webhooks/smtp2go');
+        $events = array('processed', 'delivered', 'bounce', 'reject', 'spam', 'unsubscribe', 'open', 'click');
+
+        // Inspect the provider configuration first. Updating an existing matching
+        // endpoint avoids creating duplicates and avoids consuming a plan webhook slot.
+        $view = self::smtp2go_request('webhook/view', array());
+        if (is_wp_error($view)) {
+            return new WP_Error('hccs_smtp2go_webhook_inspection_failed', __('Could not inspect existing SMTP2GO webhooks. No new webhook was created; verify that this API key can view and manage webhooks.', 'helpcenter-communication-suite'));
+        }
+        $data = is_array($view['data'] ?? null) ? $view['data'] : array();
+        $webhooks = array();
+        foreach (array('webhooks', 'items', 'results') as $key) {
+            if (isset($data[$key]) && is_array($data[$key])) {
+                $webhooks = array_values(array_filter($data[$key], 'is_array'));
+                break;
+            }
+        }
+        if (!$webhooks && array_is_list($data)) {
+            $webhooks = array_values(array_filter($data, 'is_array'));
+        }
+
+        $existing_id = '';
+        foreach ($webhooks as $webhook) {
+            $existing_url = (string) ($webhook['url'] ?? $webhook['webhook_url'] ?? '');
+            if ($existing_url === $url) {
+                $existing_id = (string) ($webhook['id'] ?? $webhook['webhook_id'] ?? '');
+                break;
+            }
+        }
+        $body = array(
+            'url' => $url,
+            'events' => $events,
             'output_format' => 'json',
             'auth_header_type' => 'bearer',
             'auth_header_value' => $token,
-        ));
+        );
+        if ($existing_id !== '' && ctype_digit($existing_id)) {
+            $body['id'] = (int) $existing_id;
+            $payload = self::smtp2go_request('webhook/edit', $body);
+            $action = 'updated';
+        } else {
+            $payload = self::smtp2go_request('webhook/add', $body);
+            $action = 'registered';
+        }
         if (is_wp_error($payload)) return $payload;
-        $data = is_array($payload['data'] ?? null) ? $payload['data'] : array();
+
+        $result_data = is_array($payload['data'] ?? null) ? $payload['data'] : array();
         $settings = self::raw_settings();
-        $settings['smtp2go_webhook_id'] = sanitize_text_field((string) ($data['id'] ?? $data['webhook_id'] ?? ''));
-        $settings['smtp2go_webhook_status'] = 'registered';
+        $settings['smtp2go_webhook_id'] = sanitize_text_field((string) ($result_data['id'] ?? $result_data['webhook_id'] ?? $existing_id));
+        $settings['smtp2go_webhook_status'] = $action;
         self::save_raw($settings);
-        HCCS_Inboxes::audit('integration.smtp2go_webhook_registered', 'integration', 0, array(
+        HCCS_Inboxes::audit('integration.smtp2go_webhook_' . $action, 'integration', 0, array(
             'webhook_id' => $settings['smtp2go_webhook_id'],
-            'url' => rest_url('hccs/v1/webhooks/smtp2go'),
+            'url' => $url,
         ));
-        return array('ok' => true, 'webhook_id' => $settings['smtp2go_webhook_id']);
+        return array('ok' => true, 'action' => $action, 'webhook_id' => $settings['smtp2go_webhook_id']);
     }
 
     public static function test_wordpress_mailer(string $to) {
