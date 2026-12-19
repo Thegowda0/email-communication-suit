@@ -324,6 +324,18 @@ final class HCCS_Portal {
                 } else {
                     $notice = sprintf(__('Cloudflare connected. Account: %1$s · Domain: %2$s. No DNS records have been changed.', 'helpcenter-communication-suite'), (string) ($result['account_name'] ?? ''), (string) ($result['domain'] ?? ''));
                 }
+            } elseif ($action === 'test_cloudflare_worker') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_cloudflare_worker_test')) {
+                    wp_die(esc_html__('The Worker test request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'integration';
+                $result = HCCS_Integrations::test_cloudflare_worker();
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $notice = (string) ($result['message'] ?? __('Cloudflare Worker health check passed.', 'helpcenter-communication-suite'));
+                }
             } elseif ($action === 'setup_cloudflare_inbound') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_cloudflare_setup')) {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
@@ -954,7 +966,7 @@ final class HCCS_Portal {
         echo '<label>' . esc_html__('Email domain', 'helpcenter-communication-suite') . '<input type="text" name="cloudflare_domain" value="' . esc_attr((string) ($settings['cloudflare_domain'] ?? '')) . '" placeholder="example.com"></label>';
         echo '<label>' . esc_html__('Inbound Worker name', 'helpcenter-communication-suite') . '<input type="text" name="cloudflare_worker_name" value="' . esc_attr((string) ($settings['cloudflare_worker_name'] ?? 'hccs-email-ingress')) . '" maxlength="63"></label>';
         echo '<button class="hccs-button" type="submit">' . esc_html__('Save Cloudflare connection', 'helpcenter-communication-suite') . '</button></form>';
-        echo '<p class="hccs-muted">' . esc_html__('Token permissions: Workers Scripts Write on the account; Zone Read and DNS Edit / Email Routing Rules Write on the target zone. The token is encrypted in this site’s database and is never returned to the browser.', 'helpcenter-communication-suite') . '</p>';
+        echo '<p class="hccs-muted">' . esc_html__('Create a scoped token for the selected account and zone with Account Read, Workers Scripts Write, Zone Read, Zone Settings Read + Write, DNS Read (to inspect current MX), and Email Routing Rules Read + Write. The token is encrypted in this site’s database and is never returned to the browser.', 'helpcenter-communication-suite') . '</p>';
         echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" style="margin-top:14px"><input type="hidden" name="hccs_portal_action" value="connect_cloudflare">';
         wp_nonce_field('hccs_portal_cloudflare_connect', 'hccs_portal_nonce');
         echo '<button class="hccs-button" type="submit">' . esc_html__('Verify Cloudflare account and domain', 'helpcenter-communication-suite') . '</button></form>';
@@ -962,6 +974,9 @@ final class HCCS_Portal {
         echo '<strong>' . esc_html__('Inbound Worker:', 'helpcenter-communication-suite') . '</strong> ' . esc_html($worker_status) . '</p>';
         if (!empty($settings['cloudflare_worker_url'])) {
             echo '<p><strong>' . esc_html__('Worker URL:', 'helpcenter-communication-suite') . '</strong> <a href="' . esc_url((string) $settings['cloudflare_worker_url']) . '" target="_blank" rel="noopener noreferrer">' . esc_html((string) $settings['cloudflare_worker_url']) . '</a></p>';
+            echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '"><input type="hidden" name="hccs_portal_action" value="test_cloudflare_worker">';
+            wp_nonce_field('hccs_portal_cloudflare_worker_test', 'hccs_portal_nonce');
+            echo '<button class="hccs-button" type="submit">' . esc_html__('Test deployed Worker', 'helpcenter-communication-suite') . '</button></form>';
         }
         if ($cloudflare_connected) {
             echo '<h3>' . esc_html__('Current MX records', 'helpcenter-communication-suite') . '</h3>';
