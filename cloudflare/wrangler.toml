@@ -1,0 +1,28 @@
+name = "hccs-communication-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-18"
+workers_dev = true
+
+[vars]
+APP_ENV = "development"
+INBOUND_WORDPRESS_URL = "https://replace-before-deploy.example/wp-json/hccs/v1/inbound"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+[env.staging.vars]
+APP_ENV = "staging"
+INBOUND_WORDPRESS_URL = "https://replace-before-deploy.example/wp-json/hccs/v1/inbound"
+
+[env.staging.observability]
+enabled = true
+
+[env.staging.observability.traces]
+enabled = true
+head_sampling_rate = 1
+
+# Secrets are set with Wrangler secrets and must never be committed:
+# INBOUND_WEBHOOK_SECRET (must match HCCS_INBOUND_WEBHOOK_SECRET in WordPress wp-config.php)

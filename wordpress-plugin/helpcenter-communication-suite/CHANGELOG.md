@@ -1,0 +1,71 @@
+# Changelog
+
+## 0.1.3 — 2026-12-19
+- Tighten staging readiness to validate every active sending-enabled inbox against its exact verified sender or verified domain, preventing unrelated verified sender records from producing a false ready result; add regression coverage.
+- Add dependency-free WP-CLI readiness smoke tests for command registration, JSON/table output, prerequisite blocker reporting, warning behavior and zero database writes.
+- Add a read-only WP-CLI staging preflight for required tables, SMTP2GO credential presence, inbound and delivery webhook secrets, worker schedules, active receiving inboxes and locally verified senders. Supports table and JSON output; makes no provider requests, queue mutations or email sends.
+- Add a full lifecycle WordPress integration test covering signed inbound email receipt, automatic team assignment, authenticated agent reply, outbox worker execution with a mocked SMTP2GO response, an early delivery webhook during the in-flight send request, authenticated delivery webhook, RFC Message-ID customer reply threading, agent closure and supervisor reopening; the test does not send real email.
+- Preserve SMTP2GO RFC Message-ID values in delivery webhooks and match early delivery events before the provider email ID is returned; add a regression test proving delivery state is retained without a stored SMTP2GO email ID.
+- Add bounded 10/25/50-row pagination to the agent inbox and supervisor conversation queue, including total counts, page clamping, result ranges and REST pagination metadata.
+- Add per-user saved conversation filter views in both workspaces. Saved views are separated by agent/admin context, limited to 10 per user per workspace, and support create, apply and delete without a schema migration.
+- Add integration coverage for pagination totals and boundaries, saved-view ownership, context permissions, sanitization, the 10-view limit and deletion.
+- Add agent and supervisor conversation-list search across customer name, customer email and subject, plus priority/date filters and safe sorting by activity, priority or customer; expose the same filters through the agent/admin thread-list REST endpoints.
+- Add supervisor bulk assignment and unassignment for up to 50 active conversations. Every selected thread is locked and validated before updates; the batch commits atomically, records per-thread audit events and sends recipient-scoped assignment notifications.
+- Add database integration coverage for filtered thread queries, date and priority filtering, result ordering, agent assignment visibility, supervisor-only bulk access and all-or-nothing bulk validation.
+
+- Add a supervisor-only customer-visible conversation detail view with chronological inbound/outbound history, sender/recipient metadata, delivery state and clean attachment downloads; internal staff chat remains excluded.
+- Add dedicated per-agent email-thread notifications for manual/automatic assignment, reassignment, reassignment removal, customer replies and reopen/close events. Add unread counts to the agent thread list, mark alerts read when the assigned agent opens the thread, and provide in-app polling, mark-all-read and optional desktop alerts.
+- Add database version 19 thread-notification storage and admin attachment REST authorization; register the existing private attachment routes with the REST router.
+- Add integration coverage for automatic assignment alerts, supervisor-only history, customer attachment metadata, recipient-scoped assignment notifications, notification read receipts and customer-reply alerts.
+
+- Add a supervisor-facing Conversations queue to the standalone `/control/` workspace with unassigned, open, closed and all-thread views, plus per-thread agent assignment controls.
+- Add supervisor-only, row-locked assignment, reassignment and manual unassignment. Manual overrides are stored on each thread and are excluded from automatic routing retries so an intentionally unassigned thread stays in the queue.
+- Add locked agent-side conversation closure and supervisor-only reopening, with controls in the `/workspace/` agent inbox and `/control/` supervisor queue; archived threads remain immutable.
+- Add authenticated admin REST endpoints for reading the conversation queue and changing assignment; preserve the existing agent rule that agents can only read/reply to their own assigned threads.
+- Upgrade the thread schema to database version 18 with an assignment-override flag and retry index; add integration coverage for supervisor authorization, agent validation, queue filters, reassignment, closed-thread protection and automatic-routing override behavior.
+
+- Add a password-recovery link to both standalone portal sign-in pages, reusing WordPress's existing reset flow so password changes continue to invalidate scoped sessions.
+- Fix scoped logout cookie cleanup so request-local cookie state is cleared even after response headers have been sent.
+
+- Add scoped HttpOnly admin and agent session cookies and a request-identity bridge for standalone portal pages and protected REST routes; enforce route-scope isolation and same-origin plus per-session CSRF nonce checks on session-authenticated REST mutations.
+- Switch portal sign-in/sign-out to issue and revoke scoped sessions without issuing or clearing WordPress authentication cookies.
+- Add integration coverage for admin/agent route separation and supervisor access to internal staff messaging.
+
+
+- Automatically revoke all Communication Suite sessions when a user's WordPress password is changed or reset, or the account is deleted.
+- Add database integration coverage proving password changes invalidate both admin- and agent-scoped sessions.
+
+
+- Added the dedicated scoped-session storage schema and opaque bearer-token primitives, including hashed token persistence, expiry, role revalidation, scoped revocation and per-user session revocation. These primitives are not yet wired into portal/REST/attachment request authentication; the existing login compatibility path remains active until that coordinated migration is complete.
+- Added database integration coverage for token hashing, scope enforcement, resolution and revocation.
+- Hardened standalone portal login so credentials are authenticated and the requested admin/agent area is authorized before a WordPress compatibility cookie is issued; rejected area access no longer calls `wp_logout()` or terminates an existing session. Dedicated Communication Suite session isolation remains a separate implementation milestone.
+- Added a dependency-free regression test for portal login ordering and wired it into CI.
+
+- Removed the embedded Communication Suite menu from wp-admin; the standalone `/control/` portal is the only supported management UI.
+- Redirected legacy Communication Suite wp-admin page URLs to `/control/` after administrator authorization.
+- Separated agent email-desk access from administrator/supervisor permissions; supervisor status alone no longer grants access to agent thread APIs or `/workspace/`.
+- Preserved supervisor access to internal staff conversations, group membership management and internal attachment downloads through a distinct staff-messaging permission.
+- Added integration coverage for administrator/agent route and REST permission separation.
+
+## 0.1.2 — Unreleased
+
+- Added standalone control-centre delivery-event history with matched/unmatched filters and nonce-protected manual reconciliation.
+- Added standalone, paginated audit history with event, object and actor filters.
+- Added standalone audit-chain verification and filtered CSV export with spreadsheet-formula neutralization.
+- Added standalone integration settings for the dedicated HTTPS Cloudflare Worker URL and server-side credential readiness indicators; secret values are never displayed or stored in options.
+- Recorded integration URL changes in the operational audit trail.
+- Preserved existing route aliases and backend action compatibility; the management UI is moving to the standalone control centre.
+
+- Added canonical standalone agent workspace routes: `/workspace/` and `/workspace/login/`.
+- Added canonical standalone administrator control-centre routes: `/control/` and `/control/login/`.
+- Preserved the earlier `/communication/agent/` and `/communication/admin/` routes as compatibility aliases.
+- Updated portal navigation, login redirects and post-action redirects to use the canonical standalone URLs.
+- Added one-time rewrite-rule refresh for the new route set.
+- Added standalone administrator delivery-queue and attachment-security read views with live status counts and recent records.
+- Added nonce-protected standalone retry controls for failed outbound email, reusing the transactional retry primitive and its audit event.
+- Added standalone attachment rescan and quarantined-file deletion controls; scanner verdicts remain authoritative, and destructive actions retain their existing audit logging.
+- No mail delivery, routing, identity, permissions or stored conversation data was intentionally changed.
+
+## 0.1.0
+
+- Initial Communication Suite plugin foundation.

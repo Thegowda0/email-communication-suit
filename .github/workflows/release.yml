@@ -1,23 +1,22 @@
 name: Publish WordPress plugin release
-# The tagged commit is built and published only for the explicitly marked release commit.
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
-      tag_name:
-        description: "Release tag (for example v0.1.1)"
-        required: true
-        type: string
-        default: "v0.1.1"
       target_ref:
-        description: "Validated branch, tag, or commit to release"
-        required: true
+        description: "Optional branch, tag or commit to release (defaults to the selected branch head)"
+        required: false
         type: string
-        default: "42db78a4dc4000db8e03dd7e09471623040f1617"
+        default: ""
+      tag_name:
+        description: "Optional release tag override (defaults to the plugin Version header)"
+        required: false
+        type: string
+        default: ""
       prerelease:
-        description: "Mark this release as a pre-release"
+        description: "Mark this release as a pre-release instead of a stable WordPress update"
         required: true
         type: boolean
         default: false
@@ -26,7 +25,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-release-${{ github.event.inputs.tag_name || 'v0.1.1' }}
+  group: publish-wordpress-plugin-release
   cancel-in-progress: false
 
 jobs:
@@ -34,48 +33,61 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-release]')
     runs-on: ubuntu-latest
     steps:
-      - name: Validate release inputs
+      - name: Select release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.target_ref != '' && inputs.target_ref || github.sha }}
+          fetch-depth: 0
+
+      - name: Validate version and release tag
+        id: release_meta
         env:
-          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || 'v0.1.1' }}
-          TARGET_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.target_ref || '42db78a4dc4000db8e03dd7e09471623040f1617' }}
+          TAG_NAME_INPUT: ${{ inputs.tag_name || '' }}
+          TARGET_REF_INPUT: ${{ inputs.target_ref || '' }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease || false }}
         run: |
           set -euo pipefail
+          PLUGIN_FILE="wordpress-plugin/helpcenter-communication-suite/helpcenter-communication-suite.php"
+          VERSION="$(awk -F': ' '/^Version:/ {print $2; exit}' "$PLUGIN_FILE" | tr -d '\r')"
+          test -n "$VERSION"
+          TAG_NAME="${TAG_NAME_INPUT:-v$VERSION}"
+          TARGET_REF="${TARGET_REF_INPUT:-$GITHUB_SHA}"
           [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
             echo "Invalid release tag: $TAG_NAME" >&2
             exit 1
           }
-          [[ -n "$TARGET_REF" ]] || {
-            echo "target_ref must not be empty" >&2
-            exit 1
-          }
-
-      - name: Check out release source
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.target_ref || '42db78a4dc4000db8e03dd7e09471623040f1617' }}
-          fetch-depth: 0
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "target_ref=$TARGET_REF" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE_INPUT" >> "$GITHUB_OUTPUT"
 
       - name: Build installable WordPress plugin ZIP
         run: |
           set -euo pipefail
-          test -d wordpress-plugin/helpcenter-communication-suite
+          test -f wordpress-plugin/helpcenter-communication-suite/helpcenter-communication-suite.php
           cd wordpress-plugin
           zip -qr ../helpcenter-communication-suite.zip helpcenter-communication-suite
           test -s ../helpcenter-communication-suite.zip
 
-      - name: Publish GitHub Release and attach plugin ZIP
+      - name: Publish versioned GitHub Release and attach plugin ZIP
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || 'v0.1.1' }}
-          TARGET_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.target_ref || '42db78a4dc4000db8e03dd7e09471623040f1617' }}
-          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          TAG_NAME: ${{ steps.release_meta.outputs.tag_name }}
+          TARGET_REF: ${{ steps.release_meta.outputs.target_ref }}
+          VERSION: ${{ steps.release_meta.outputs.version }}
+          PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
         run: |
           set -euo pipefail
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists; refusing to overwrite a published version." >&2
+            exit 1
+          fi
           args=(release create "$TAG_NAME" helpcenter-communication-suite.zip
             --repo "$GITHUB_REPOSITORY"
             --target "$TARGET_REF"
-            --title "HelpCenter Communication Suite $TAG_NAME"
-            --generate-notes)
+            --title "HelpCenter Communication Suite v$VERSION"
+            --generate-notes
+            --latest)
           if [[ "$PRERELEASE" == "true" ]]; then
             args+=(--prerelease)
           fi

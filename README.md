@@ -26,3 +26,16 @@ Initial repository foundation. Features are being implemented incrementally and 
 ## Safety
 
 No DNS/MX changes, production Cloudflare resources, SMTP2GO credentials, or existing HelpCenter resources are modified by repository setup. Provider provisioning requires a separate audited and approved step.
+
+## Connecting the dedicated agent portal to the Worker
+
+The agent portal reads assigned conversations from D1 through authenticated server-to-server requests. Configure these constants in the site's `wp-config.php` (never in browser JavaScript or a committed file):
+
+```php
+define('HCCS_CLOUDFLARE_API_URL', 'https://YOUR-WORKER-DOMAIN');
+define('HCCS_CLOUDFLARE_API_TOKEN', 'A-LONG-RANDOM-SERVER-ONLY-TOKEN');
+```
+
+The token must match the Worker `API_BEARER_TOKEN` secret. The WordPress portal forwards the logged-in WordPress user ID as `X-HCCS-Agent-Id`; the browser never receives the bearer token. The Worker only returns threads assigned to that agent and customer-visible messages. Do not expose the Worker token through localized scripts, REST responses, page markup, or client-side requests.
+
+This connection is not provisioned by repository setup. It requires an operator to set the Worker secret and the two WordPress constants in the target environment.
