@@ -936,6 +936,141 @@ final class HCCS_Portal {
     }
 
     /** Store only the public Worker URL; all credentials remain in server secrets. */
+    private static function admin_inbound_log_screen(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_inbound_events';
+        $exists = (string) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) === $table;
+        echo '<h1>' . esc_html__('Inbound processing log', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Recent inbound email authentication, MIME processing, persistence and assignment outcomes. Raw MIME, message bodies, attachment bytes and webhook secrets are never displayed.', 'helpcenter-communication-suite') . '</p>';
+        if (!$exists) {
+            echo '<div class="hccs-notice error">' . esc_html__('The inbound event table is not available. Confirm that the plugin database upgrade has completed.', 'helpcenter-communication-suite') . '</div>';
+            return;
+        }
+        $allowed = array('authenticated','accepted','assigned','unassigned','skipped','rejected','failed','duplicate');
+        $outcome = sanitize_key(wp_unslash($_GET['outcome'] ?? ''));
+        if (!in_array($outcome, $allowed, true)) $outcome = '';
+        $where = $outcome !== '' ? $wpdb->prepare('WHERE outcome=%s', $outcome) : '';
+        $rows = $wpdb->get_results("SELECT inbound_event_id,request_id,stage,outcome,reason_code,detail_message,provider_message_id,sender_email,recipient_email,inbox_id,thread_id,message_id,attachment_count,created_at FROM {$table} {$where} ORDER BY inbound_event_id DESC LIMIT 100", ARRAY_A);
+        $counts = array();
+        foreach ($allowed as $state) {
+            $counts[$state] = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE outcome=%s AND created_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR", $state));
+        }
+        echo '<div class="hccs-stats">';
+        foreach ($counts as $state => $count) {
+            echo '<section class="hccs-panel"><small>' . esc_html(ucfirst($state)) . ' · ' . esc_html__('Last 24 hours', 'helpcenter-communication-suite') . '</small><strong>' . esc_html(number_format_i18n($count)) . '</strong></section>';
+        }
+        echo '</div><section class="hccs-panel"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">';
+        echo '<a class="hccs-button" href="' . esc_url(add_query_arg(array('view'=>'inbound-log'), home_url('/control/'))) . '">' . esc_html__('All outcomes', 'helpcenter-communication-suite') . '</a>';
+        foreach ($allowed as $state) {
+            echo '<a class="hccs-button" href="' . esc_url(add_query_arg(array('view'=>'inbound-log','outcome'=>$state), home_url('/control/'))) . '">' . esc_html(ucfirst($state)) . '</a>';
+        }
+        echo '</div><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr>';
+        foreach (array('Time (UTC)','Outcome','Stage','Reason','Sender','Recipient inbox','Thread / message','Attachments','Details') as $heading) echo '<th>' . esc_html($heading) . '</th>';
+        echo '</tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="9">' . esc_html__('No inbound events match this filter.', 'helpcenter-communication-suite') . '</td></tr>';
+        foreach ($rows as $row) {
+            $status_color = in_array($row['outcome'], array('accepted','authenticated','assigned'), true) ? '#008a20' : (in_array($row['outcome'], array('rejected','failed'), true) ? '#b32d2e' : '#996800');
+            $thread_message = sprintf('T%s / M%s', $row['thread_id'] ?: '—', $row['message_id'] ?: '—');
+            echo '<tr><td>' . esc_html((string) $row['created_at']) . '</td>';
+            echo '<td><strong style="color:' . esc_attr($status_color) . '">' . esc_html(strtoupper((string) $row['outcome'])) . '</strong></td>';
+            echo '<td>' . esc_html((string) $row['stage']) . '</td><td>' . esc_html((string) $row['reason_code']) . '</td>';
+            echo '<td>' . esc_html((string) ($row['sender_email'] ?: '—')) . '</td><td>' . esc_html((string) ($row['recipient_email'] ?: '—')) . '</td>';
+            echo '<td>' . esc_html($thread_message) . '</td><td>' . esc_html((string) $row['attachment_count']) . '</td>';
+            echo '<td><details><summary>' . esc_html__('View', 'helpcenter-communication-suite') . '</summary><p>' . esc_html((string) $row['detail_message']) . '</p><small>' . esc_html(sprintf('Event #%1$s · Request %2$s · Inbox %3$s · Provider Message-ID %4$s', $row['inbound_event_id'], $row['request_id'], $row['inbox_id'] ?: '—', $row['provider_message_id'] ?: '—')) . '</small></details></td></tr>';
+        }
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Showing up to the latest 100 matching events. Events are retained until an administrator applies an approved retention policy.', 'helpcenter-communication-suite') . '</p></section>';
+    }
+
+    private static function admin_retention_screen(): void {
+        global $wpdb;
+        $settings = get_option('hccs_retention_policy', array());
+        if (!is_array($settings)) $settings = array();
+        $allowed = array(0, 30, 90, 180, 365);
+        $days = array();
+        foreach (array('audit_days','quarantine_days','inbound_event_days') as $key) {
+            $value = absint($settings[$key] ?? 0);
+            $days[$key] = in_array($value, $allowed, true) ? $value : 0;
+        }
+        $cutoff = static function (int $window): ?string {
+            return $window > 0 ? gmdate('Y-m-d H:i:s', time() - ($window * DAY_IN_SECONDS)) : null;
+        };
+        $count = static function (string $table, string $where, string $date): int {
+            global $wpdb;
+            $exists = (string) $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) === $table;
+            if (!$exists) return 0;
+            return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE {$where} AND created_at < %s", $date));
+        };
+        $audit_expired = $days['audit_days'] ? $count($wpdb->prefix . 'hccs_audit', '1=1', $cutoff($days['audit_days'])) : 0;
+        $customer_expired = $days['quarantine_days'] ? $count($wpdb->prefix . 'hccs_attachments', "scan_status='quarantined'", $cutoff($days['quarantine_days'])) : 0;
+        $internal_expired = $days['quarantine_days'] ? $count($wpdb->prefix . 'hccs_internal_attachments', "scan_status='quarantined'", $cutoff($days['quarantine_days'])) : 0;
+        $inbound_expired = $days['inbound_event_days'] ? $count($wpdb->prefix . 'hccs_inbound_events', '1=1', $cutoff($days['inbound_event_days'])) : 0;
+
+        echo '<h1>' . esc_html__('Retention policies', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Configure retention windows and preview eligible records. Only inbound processing events have an explicit manual cleanup action in this version; audit history and quarantined attachments remain preview-only.', 'helpcenter-communication-suite') . '</p>';
+        echo '<section class="hccs-panel"><form method="post" action="' . esc_url(home_url('/control/?view=retention')) . '" class="hccs-form">';
+        echo '<input type="hidden" name="hccs_portal_action" value="save_retention_policy">';
+        wp_nonce_field('hccs_portal_retention', 'hccs_portal_nonce');
+        foreach (array(
+            'audit_days' => __('Audit history retention', 'helpcenter-communication-suite'),
+            'quarantine_days' => __('Quarantined attachment retention', 'helpcenter-communication-suite'),
+            'inbound_event_days' => __('Inbound processing log retention', 'helpcenter-communication-suite'),
+        ) as $key => $label) {
+            echo '<label>' . esc_html($label) . '<select name="retention[' . esc_attr($key) . ']">';
+            foreach ($allowed as $option) {
+                $caption = $option === 0 ? __('Retain indefinitely', 'helpcenter-communication-suite') : sprintf(_n('%d day', '%d days', $option, 'helpcenter-communication-suite'), $option);
+                echo '<option value="' . esc_attr((string) $option) . '" ' . selected($days[$key], $option, false) . '>' . esc_html($caption) . '</option>';
+            }
+            echo '</select></label>';
+        }
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Save retention policy', 'helpcenter-communication-suite') . '</button></form></section>';
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Expiry preview', 'helpcenter-communication-suite') . '</h2><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Data category', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Retention window', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('UTC cutoff', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Eligible rows', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        foreach (array(
+            array(__('Audit history', 'helpcenter-communication-suite'),$days['audit_days'],$audit_expired),
+            array(__('Customer quarantined attachments', 'helpcenter-communication-suite'),$days['quarantine_days'],$customer_expired),
+            array(__('Internal chat quarantined attachments', 'helpcenter-communication-suite'),$days['quarantine_days'],$internal_expired),
+            array(__('Inbound diagnostic events', 'helpcenter-communication-suite'),$days['inbound_event_days'],$inbound_expired),
+        ) as $item) {
+            echo '<tr><td>' . esc_html($item[0]) . '</td><td>' . esc_html($item[1] ? sprintf(__('%d days', 'helpcenter-communication-suite'), $item[1]) : __('Disabled', 'helpcenter-communication-suite')) . '</td><td>' . esc_html($item[1] ? $cutoff($item[1]) : '—') . '</td><td>' . esc_html(number_format_i18n($item[2])) . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+        if ($days['inbound_event_days'] > 0) {
+            echo '<form method="post" action="' . esc_url(home_url('/control/?view=retention')) . '" style="margin-top:14px"><input type="hidden" name="hccs_portal_action" value="cleanup_inbound_events">';
+            wp_nonce_field('hccs_portal_retention_cleanup', 'hccs_portal_nonce');
+            echo '<button class="hccs-button" type="submit" ' . disabled($inbound_expired < 1, true, false) . '>' . esc_html__('Clean eligible inbound events', 'helpcenter-communication-suite') . '</button></form>';
+        }
+        echo '<p class="hccs-muted">' . esc_html__('Cleanup is manual, administrator-authorized, capped at 1,000 rows per run and recorded in Audit History. This action does not delete messages, threads, clean attachments or audit-chain records. Database backups and hosting snapshots may retain copies beyond application cleanup.', 'helpcenter-communication-suite') . '</p></section>';
+    }
+
+    private static function admin_health_screen(): void {
+        global $wpdb;
+        $mail = HCCS_Integrations::mail_transport_status();
+        $settings = HCCS_Integrations::settings();
+        $cron_disabled = defined('DISABLE_WP_CRON') && DISABLE_WP_CRON;
+        $next_outbox = wp_next_scheduled('hccs_process_outbox');
+        $next_reconcile = wp_next_scheduled('hccs_reconcile_delivery_events');
+        $outbox_table = $wpdb->prefix . 'hccs_outbox';
+        $pending = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$outbox_table} WHERE status='pending'");
+        $failed = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$outbox_table} WHERE status='failed'");
+        $worker_state = sanitize_key((string) ($settings['cloudflare_worker_status'] ?? 'not_deployed'));
+        $scanner_ready = class_exists('HCCS_Scanner') && HCCS_Scanner::clamav_configured();
+        echo '<h1>' . esc_html__('System health', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Operational status for mail transport, queue scheduling, inbound routing and attachment scanning. These are local configuration checks, not a substitute for live end-to-end testing.', 'helpcenter-communication-suite') . '</p>';
+        echo '<section class="hccs-panel"><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Component', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Details', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        $items = array(
+            array(__('Outbound mail transport','helpcenter-communication-suite'), ($mail['selected'] ?? 'unconfigured') !== 'unconfigured' ? 'READY' : 'ACTION REQUIRED', (string) ($mail['reason'] ?? '')),
+            array(__('WordPress cron','helpcenter-communication-suite'), $cron_disabled ? 'ACTION REQUIRED' : 'CHECK', $cron_disabled ? __('DISABLE_WP_CRON is enabled. Configure server cron.','helpcenter-communication-suite') : __('Confirm the scheduler is actually executing.','helpcenter-communication-suite')),
+            array(__('Outbound worker','helpcenter-communication-suite'), $next_outbox ? 'SCHEDULED' : 'MISSING', $next_outbox ? gmdate('Y-m-d H:i:s', $next_outbox) . ' UTC' : __('No worker event is scheduled.','helpcenter-communication-suite')),
+            array(__('Delivery reconciliation','helpcenter-communication-suite'), $next_reconcile ? 'SCHEDULED' : 'MISSING', $next_reconcile ? gmdate('Y-m-d H:i:s', $next_reconcile) . ' UTC' : __('No reconciliation event is scheduled.','helpcenter-communication-suite')),
+            array(__('Outbound queue','helpcenter-communication-suite'), $failed > 0 ? 'WARNING' : 'READY', sprintf(__('Pending: %1$d · Failed: %2$d','helpcenter-communication-suite'),$pending,$failed)),
+            array(__('Cloudflare inbound Worker','helpcenter-communication-suite'), strtoupper($worker_state), !empty($settings['cloudflare_worker_url']) ? (string) $settings['cloudflare_worker_url'] : __('Not deployed.','helpcenter-communication-suite')),
+            array(__('SMTP2GO delivery webhook','helpcenter-communication-suite'), sanitize_key((string) ($settings['smtp2go_webhook_status'] ?? 'not_configured')), !empty($settings['smtp2go_webhook_id']) ? 'ID ' . $settings['smtp2go_webhook_id'] : __('Not registered.','helpcenter-communication-suite')),
+            array(__('Local ClamAV scanner','helpcenter-communication-suite'), $scanner_ready ? 'READY' : 'NOT DETECTED', $scanner_ready ? __('Local daemon socket detected. Run the scanner self-test.','helpcenter-communication-suite') : __('No usable local socket detected; attachments remain pending until a trusted scanner clears them.','helpcenter-communication-suite')),
+        );
+        foreach ($items as $item) echo '<tr><td><strong>' . esc_html($item[0]) . '</strong></td><td>' . esc_html($item[1]) . '</td><td>' . esc_html($item[2]) . '</td></tr>';
+        echo '</tbody></table></div></section>';
+        echo '<div style="display:flex;gap:10px;flex-wrap:wrap"><a class="hccs-button" href="' . esc_url(add_query_arg('view','integration',home_url('/control/'))) . '">' . esc_html__('Open integrations','helpcenter-communication-suite') . '</a><a class="hccs-button" href="' . esc_url(add_query_arg('view','inbound-log',home_url('/control/'))) . '">' . esc_html__('Open inbound log','helpcenter-communication-suite') . '</a><a class="hccs-button" href="' . esc_url(add_query_arg('view','delivery',home_url('/control/'))) . '">' . esc_html__('Open delivery queue','helpcenter-communication-suite') . '</a></div>';
+    }
+
     private static function admin_integration_screen(): void {
         $settings = HCCS_Integrations::settings();
         $transport = HCCS_Integrations::mail_transport_status();
