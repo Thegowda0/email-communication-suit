@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '16';
+    public const DB_VERSION = '17';
 
     public static function activate(): void {
         self::install_schema();
@@ -262,6 +262,21 @@ final class HCCS_Installer {
             UNIQUE KEY provider_event_id (provider_event_id),
             KEY message_events (message_id,delivery_event_id),
             KEY provider_email_id (provider_email_id)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}sessions (
+            session_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            user_id bigint(20) unsigned NOT NULL,
+            session_token_hash char(64) NOT NULL,
+            session_scope varchar(16) NOT NULL,
+            expires_at datetime NOT NULL,
+            last_seen_at datetime NULL,
+            revoked_at datetime NULL,
+            created_at datetime NOT NULL,
+            PRIMARY KEY  (session_id),
+            UNIQUE KEY session_token_hash (session_token_hash),
+            KEY user_scope_active (user_id,session_scope,revoked_at,expires_at),
+            KEY expires_at (expires_at)
         ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}audit (
