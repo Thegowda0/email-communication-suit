@@ -718,6 +718,27 @@ JS;
         return array('ok' => true, 'worker_name' => $context['worker_name'], 'worker_url' => $worker_url);
     }
 
+    public static function test_cloudflare_worker() {
+        $settings = self::raw_settings();
+        $worker_url = rtrim(esc_url_raw((string) ($settings['cloudflare_worker_url'] ?? '')), '/');
+        if ($worker_url === '') return new WP_Error('hccs_cloudflare_worker_not_deployed', __('Deploy the inbound Worker before testing it.', 'helpcenter-communication-suite'));
+        $response = wp_remote_get($worker_url . '/health', array(
+            'timeout' => 15,
+            'redirection' => 0,
+            'headers' => array('Accept' => 'application/json'),
+        ));
+        if (is_wp_error($response)) return new WP_Error('hccs_cloudflare_worker_unreachable', __('The deployed Worker health endpoint could not be reached over HTTPS.', 'helpcenter-communication-suite'));
+        $code = (int) wp_remote_retrieve_response_code($response);
+        $data = json_decode((string) wp_remote_retrieve_body($response), true);
+        if ($code !== 200 || !is_array($data) || ($data['status'] ?? '') !== 'ok') {
+            return new WP_Error('hccs_cloudflare_worker_unhealthy', sprintf(__('Worker health check returned an unexpected response (HTTP %d).', 'helpcenter-communication-suite'), $code));
+        }
+        $settings['last_cloudflare_test_at'] = current_time('mysql', true);
+        $settings['cloudflare_worker_status'] = 'deployed';
+        self::save_raw($settings);
+        return array('ok' => true, 'worker_url' => $worker_url, 'message' => __('Cloudflare inbound Worker is responding to health checks.', 'helpcenter-communication-suite'));
+    }
+
     public static function cloudflare_mx_records(): array {
         $context = self::cloudflare_context();
         if ($context['zone_id'] === '') return array();
