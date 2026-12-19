@@ -144,7 +144,7 @@ final class HCCS_Portal {
 
     private static function admin_workspace(): void {
         $view = sanitize_key(wp_unslash($_GET['view'] ?? 'overview'));
-        if (!in_array($view, array('overview', 'inboxes', 'teams', 'delivery', 'attachments'), true)) $view = 'overview';
+        if (!in_array($view, array('overview', 'inboxes', 'teams', 'delivery', 'delivery-events', 'audit', 'integration', 'attachments'), true)) $view = 'overview';
         $notice = '';
         $notice_type = 'success';
 
@@ -161,6 +161,38 @@ final class HCCS_Portal {
                 $result = HCCS_Admin::retry_delivery_record(absint($_POST['outbox_id'] ?? 0));
                 $notice = $result === 'queued' ? __('Failed message queued for a fresh delivery attempt.', 'helpcenter-communication-suite') : ($result === 'invalid' ? __('This delivery cannot be retried. Refresh the queue and check its current status.', 'helpcenter-communication-suite') : __('Could not update the outbox record. Please refresh and retry.', 'helpcenter-communication-suite'));
                 if ($result !== 'queued') $notice_type = 'error';
+            } elseif ($action === 'reconcile_delivery_events') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_delivery_reconcile')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'delivery-events';
+                $result = HCCS_Delivery_Webhook::reconcile_unmatched(100);
+                $notice = sprintf(
+                    __('Reconciliation finished: %1$d matched, %2$d ambiguous, %3$d still unmatched, %4$d failed.', 'helpcenter-communication-suite'),
+                    (int) ($result['matched'] ?? 0),
+                    (int) ($result['ambiguous'] ?? 0),
+                    (int) ($result['unmatched'] ?? 0),
+                    (int) ($result['failed'] ?? 0)
+                );
+                if (!empty($result['failed'])) $notice_type = 'error';
+            } elseif ($action === 'save_integration') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_integration')) {
+                    wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'integration';
+                $url = esc_url_raw(trim((string) wp_unslash($_POST['service_api_url'] ?? '')));
+                $scheme = strtolower((string) wp_parse_url($url, PHP_URL_SCHEME));
+                if ($url !== '' && ($scheme !== 'https' || !wp_http_validate_url($url))) {
+                    $notice = __('Enter a valid HTTPS URL for the dedicated Communication Suite Cloudflare Worker.', 'helpcenter-communication-suite');
+                    $notice_type = 'error';
+                } else {
+                    $settings = get_option('hccs_settings', array());
+                    if (!is_array($settings)) $settings = array();
+                    $settings['service_api_url'] = $url;
+                    update_option('hccs_settings', $settings, false);
+                    HCCS_Inboxes::audit('integration.service_url_updated', 'integration', 0, array('configured' => $url !== ''));
+                    $notice = __('The Communication Suite service URL has been saved. Provider secrets remain outside WordPress options.', 'helpcenter-communication-suite');
+                }
             } elseif ($action === 'rescan_attachment') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_attachment_rescan')) {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
@@ -236,7 +268,7 @@ final class HCCS_Portal {
 
         self::html_start(__('Communication Suite administration', 'helpcenter-communication-suite'));
         self::portal_header('admin');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery-events' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery-events', home_url('/control/'))) . '">' . esc_html__('Delivery events', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'audit' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'audit', home_url('/control/'))) . '">' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'integration' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'integration', home_url('/control/'))) . '">' . esc_html__('Integration', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a></nav>';
         if ($notice !== '') echo '<div class="hccs-notice ' . esc_attr($notice_type) . '">' . esc_html($notice) . '</div>';
 
         if ($view === 'inboxes') {
@@ -245,6 +277,12 @@ final class HCCS_Portal {
             self::admin_teams_screen();
         } elseif ($view === 'delivery') {
             self::admin_delivery_screen();
+        } elseif ($view === 'delivery-events') {
+            self::admin_delivery_events_screen();
+        } elseif ($view === 'audit') {
+            self::admin_audit_screen();
+        } elseif ($view === 'integration') {
+            self::admin_integration_screen();
         } elseif ($view === 'attachments') {
             self::admin_attachment_security_screen();
         } else {
@@ -314,6 +352,123 @@ final class HCCS_Portal {
             echo '</td></tr>';
         }
         echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Manual retry controls will be moved here after their standalone action and audit flow are validated. Existing WordPress admin controls remain available in the meantime.', 'helpcenter-communication-suite') . '</p></section>';
+    }
+
+    /**
+     * Provider delivery events are operational records, not proof of mailbox
+     * delivery. Unmatched and ambiguous events remain visible for safe review.
+     */
+    private static function admin_delivery_events_screen(): void {
+        global $wpdb;
+        $events = $wpdb->prefix . 'hccs_delivery_events';
+        $messages = $wpdb->prefix . 'hccs_messages';
+        $filter = sanitize_key(wp_unslash($_GET['match'] ?? 'all'));
+        if (!in_array($filter, array('all', 'matched', 'unmatched'), true)) $filter = 'all';
+        $matched = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$events} WHERE message_id IS NOT NULL");
+        $unmatched = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$events} WHERE message_id IS NULL");
+        $where = $filter === 'matched' ? 'WHERE e.message_id IS NOT NULL' : ($filter === 'unmatched' ? 'WHERE e.message_id IS NULL' : '');
+        $rows = $wpdb->get_results(
+            "SELECT e.delivery_event_id,e.provider_event_id,e.message_id,e.provider_email_id,e.provider_message_id,
+                    e.event_type,e.event_time,e.recipient_email,e.detail_message,e.received_at,m.subject
+             FROM {$events} e LEFT JOIN {$messages} m ON m.message_id=e.message_id
+             {$where} ORDER BY e.delivery_event_id DESC LIMIT 75",
+            ARRAY_A
+        ) ?: array();
+        echo '<h1>' . esc_html__('Provider delivery events', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Events received from SMTP2GO. Unmatched events are never attached to a message unless provider identifiers resolve to exactly one candidate.', 'helpcenter-communication-suite') . '</p>';
+        echo '<div class="hccs-stats"><section class="hccs-panel"><small>' . esc_html__('Matched events', 'helpcenter-communication-suite') . '</small><strong>' . esc_html((string) $matched) . '</strong></section><section class="hccs-panel"><small>' . esc_html__('Unmatched events', 'helpcenter-communication-suite') . '</small><strong>' . esc_html((string) $unmatched) . '</strong></section></div>';
+        echo '<section class="hccs-panel"><div style="display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap"><h2>' . esc_html__('Recent provider events', 'helpcenter-communication-suite') . '</h2><div>';
+        foreach (array('all' => __('All', 'helpcenter-communication-suite'), 'matched' => __('Matched', 'helpcenter-communication-suite'), 'unmatched' => __('Unmatched', 'helpcenter-communication-suite')) as $key => $label) {
+            echo '<a class="hccs-button" style="margin:0 4px 6px 0" href="' . esc_url(add_query_arg(array('view'=>'delivery-events','match'=>$key), home_url('/control/'))) . '">' . esc_html($label) . '</a>';
+        }
+        echo '</div></div>';
+        if ($unmatched > 0) {
+            echo '<form method="post" action="' . esc_url(home_url('/control/')) . '" style="margin:10px 0 18px">';
+            echo '<input type="hidden" name="hccs_portal_action" value="reconcile_delivery_events">';
+            wp_nonce_field('hccs_portal_delivery_reconcile', 'hccs_portal_nonce');
+            echo '<button class="hccs-button" type="submit">' . esc_html__('Reconcile unmatched events (up to 100)', 'helpcenter-communication-suite') . '</button></form>';
+        }
+        echo '<div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Received (UTC)', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Provider event', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Event', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Message', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Recipient', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Details', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="6">' . esc_html__('No provider events match this filter.', 'helpcenter-communication-suite') . '</td></tr>';
+        foreach ($rows as $row) {
+            $event_id = (int) $row['delivery_event_id'];
+            $message_id = (int) ($row['message_id'] ?? 0);
+            echo '<tr><td><code>' . esc_html((string) $row['received_at']) . '</code></td>';
+            echo '<td><code>#' . esc_html((string) $event_id) . '</code><small>' . esc_html((string) $row['provider_event_id']) . '</small></td>';
+            echo '<td><strong>' . esc_html((string) $row['event_type']) . '</strong><small>' . esc_html((string) ($row['event_time'] ?: 'Provider time unavailable')) . '</small></td>';
+            echo '<td>' . ($message_id ? '<strong>' . esc_html((string) ($row['subject'] ?: __('(no subject)', 'helpcenter-communication-suite'))) . '</strong><small>#' . esc_html((string) $message_id) . '</small>' : '<span class="hccs-muted">' . esc_html__('Unmatched', 'helpcenter-communication-suite') . '</span>');
+            if (!empty($row['provider_email_id'])) echo '<small>Provider email: ' . esc_html((string) $row['provider_email_id']) . '</small>';
+            if (!empty($row['provider_message_id'])) echo '<small>Message-ID: ' . esc_html((string) $row['provider_message_id']) . '</small>';
+            echo '</td><td>' . esc_html((string) $row['recipient_email']) . '</td><td>' . esc_html((string) $row['detail_message']) . '</td></tr>';
+        }
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Only a unique provider-ID match is linked. Ambiguous events remain unmatched for investigation; this screen does not guess or alter message recipients.', 'helpcenter-communication-suite') . '</p></section>';
+    }
+
+    /** Read-only, paginated operational audit history in the standalone control centre. */
+    private static function admin_audit_screen(): void {
+        global $wpdb;
+        $table = $wpdb->prefix . 'hccs_audit';
+        $page = max(1, absint($_GET['paged'] ?? 1));
+        $per_page = 30;
+        $event = sanitize_text_field(wp_unslash($_GET['event'] ?? ''));
+        $object = sanitize_key(wp_unslash($_GET['object'] ?? ''));
+        $actor = absint($_GET['actor'] ?? 0);
+        $where = array('1=1');
+        $args = array();
+        if ($event !== '') { $where[] = 'event_type LIKE %s'; $args[] = '%' . $wpdb->esc_like($event) . '%'; }
+        if ($object !== '') { $where[] = 'object_type=%s'; $args[] = $object; }
+        if ($actor > 0) { $where[] = 'actor_user_id=%d'; $args[] = $actor; }
+        $where_sql = implode(' AND ', $where);
+        $count_sql = "SELECT COUNT(*) FROM {$table} WHERE {$where_sql}";
+        $total = (int) ($args ? $wpdb->get_var($wpdb->prepare($count_sql, $args)) : $wpdb->get_var($count_sql));
+        $rows_sql = "SELECT audit_id,actor_user_id,event_type,object_type,object_id,details_json,created_at
+                     FROM {$table} WHERE {$where_sql} ORDER BY audit_id DESC LIMIT %d OFFSET %d";
+        $rows = $wpdb->get_results($wpdb->prepare($rows_sql, array_merge($args, array($per_page, ($page - 1) * $per_page))), ARRAY_A) ?: array();
+        echo '<h1>' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Read-only record of security and operational events emitted by the Communication Suite. This is not a complete access log.', 'helpcenter-communication-suite') . '</p>';
+        echo '<form method="get" action="' . esc_url(home_url('/control/')) . '" class="hccs-form"><input type="hidden" name="view" value="audit">';
+        echo '<label>' . esc_html__('Event contains', 'helpcenter-communication-suite') . '<input type="search" name="event" value="' . esc_attr($event) . '" placeholder="attachment.scan"></label>';
+        echo '<label>' . esc_html__('Object type', 'helpcenter-communication-suite') . '<select name="object"><option value="">' . esc_html__('All objects', 'helpcenter-communication-suite') . '</option>';
+        foreach (array('attachment'=>'Attachment','internal_attachment'=>'Internal attachment','message'=>'Message','thread'=>'Thread','team'=>'Team','inbox'=>'Inbox','integration'=>'Integration') as $key=>$label) echo '<option value="' . esc_attr($key) . '"' . selected($object,$key,false) . '>' . esc_html($label) . '</option>';
+        echo '</select></label><label>' . esc_html__('Actor user ID', 'helpcenter-communication-suite') . '<input type="number" min="1" name="actor" value="' . ($actor ? esc_attr((string)$actor) : '') . '"></label><button class="hccs-button" type="submit">' . esc_html__('Filter history', 'helpcenter-communication-suite') . '</button></form>';
+        echo '<section class="hccs-panel"><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Time (UTC)', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Event', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Object', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Actor', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Details', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) echo '<tr><td colspan="5">' . esc_html__('No matching audit events.', 'helpcenter-communication-suite') . '</td></tr>';
+        foreach ($rows as $row) {
+            $details = json_decode((string) $row['details_json'], true);
+            $details_text = is_array($details) ? wp_json_encode($details, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) : (string) $row['details_json'];
+            $actor_id = (int) $row['actor_user_id'];
+            $user = $actor_id ? get_user_by('id', $actor_id) : false;
+            $actor_label = $user ? $user->display_name . ' (#' . $actor_id . ')' : ($actor_id ? 'User #' . $actor_id : __('System', 'helpcenter-communication-suite'));
+            echo '<tr><td><code>' . esc_html((string) $row['created_at']) . '</code></td><td><strong>' . esc_html((string) $row['event_type']) . '</strong><small>#' . esc_html((string) $row['audit_id']) . '</small></td>';
+            echo '<td>' . esc_html((string) $row['object_type']) . ' #' . esc_html((string) $row['object_id']) . '</td><td>' . esc_html($actor_label) . '</td><td><code style="white-space:pre-wrap;word-break:break-word">' . esc_html((string) $details_text) . '</code></td></tr>';
+        }
+        echo '</tbody></table></div><p>' . esc_html(sprintf(_n('%s matching event', '%s matching events', $total, 'helpcenter-communication-suite'), number_format_i18n($total))) . '</p>';
+        $pages = max(1, (int) ceil($total / $per_page));
+        if ($pages > 1) {
+            $base = add_query_arg(array('view'=>'audit','event'=>$event,'object'=>$object,'actor'=>$actor,'paged'=>'%#%'), home_url('/control/'));
+            echo '<div class="tablenav"><div class="tablenav-pages">' . wp_kses_post(paginate_links(array('base'=>$base,'format'=>'','current'=>$page,'total'=>$pages))) . '</div></div>';
+        }
+        echo '</section>';
+    }
+
+    /** Store only the public Worker URL; all credentials remain in server secrets. */
+    private static function admin_integration_screen(): void {
+        $settings = get_option('hccs_settings', array());
+        if (!is_array($settings)) $settings = array();
+        $url = (string) ($settings['service_api_url'] ?? '');
+        $smtp_key_ready = defined('HCCS_SMTP2GO_API_KEY') && is_string(HCCS_SMTP2GO_API_KEY) && HCCS_SMTP2GO_API_KEY !== '';
+        $webhook_ready = defined('HCCS_SMTP2GO_WEBHOOK_TOKEN') && is_string(HCCS_SMTP2GO_WEBHOOK_TOKEN) && strlen(trim(HCCS_SMTP2GO_WEBHOOK_TOKEN)) >= 32;
+        echo '<h1>' . esc_html__('Service integration', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Configure the dedicated Cloudflare Worker endpoint. This does not change the existing HelpCenter ticket API or SMTP2GO transport.', 'helpcenter-communication-suite') . '</p>';
+        echo '<section class="hccs-panel"><form method="post" action="' . esc_url(home_url('/control/')) . '" class="hccs-form">';
+        echo '<input type="hidden" name="hccs_portal_action" value="save_integration">';
+        wp_nonce_field('hccs_portal_integration', 'hccs_portal_nonce');
+        echo '<label>' . esc_html__('Communication API URL', 'helpcenter-communication-suite') . '<input type="url" name="service_api_url" value="' . esc_attr($url) . '" placeholder="https://communication-api.example.workers.dev" autocomplete="url"></label>';
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Save service URL', 'helpcenter-communication-suite') . '</button></form></section>';
+        echo '<section class="hccs-panel"><h2>' . esc_html__('Credential configuration', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('Secret values are never displayed or stored in WordPress options. The indicators below show whether the expected server-side constants are present.', 'helpcenter-communication-suite') . '</p>';
+        echo '<p>' . esc_html__('SMTP2GO API key', 'helpcenter-communication-suite') . ': <strong>' . esc_html($smtp_key_ready ? __('Configured', 'helpcenter-communication-suite') : __('Not configured', 'helpcenter-communication-suite')) . '</strong></p>';
+        echo '<p>' . esc_html__('SMTP2GO webhook token (32+ characters)', 'helpcenter-communication-suite') . ': <strong>' . esc_html($webhook_ready ? __('Configured', 'helpcenter-communication-suite') : __('Not configured', 'helpcenter-communication-suite')) . '</strong></p>';
+        echo '<p class="hccs-muted">' . esc_html__('Set credentials in wp-config.php or the appropriate secret store. Do not paste provider secrets into this page.', 'helpcenter-communication-suite') . '</p></section>';
     }
 
     /**
