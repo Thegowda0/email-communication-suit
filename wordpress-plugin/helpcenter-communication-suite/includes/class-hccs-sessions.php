@@ -13,6 +13,39 @@ final class HCCS_Sessions {
     public const DEFAULT_TTL = 43200;
     public const REMEMBER_TTL = 1209600;
 
+
+    /**
+     * Register lifecycle hooks that invalidate outstanding portal sessions
+     * when the underlying WordPress identity is removed or its password changes.
+     */
+    public static function init(): void {
+        add_action('wp_set_password', static function ($password, $user_id): void {
+            self::revoke_user((int) $user_id);
+        }, 10, 2);
+
+        add_action('password_reset', static function ($user): void {
+            if ($user instanceof WP_User) {
+                self::revoke_user((int) $user->ID);
+            }
+        }, 10, 1);
+
+        add_action('profile_update', static function ($user_id, $old_user_data): void {
+            $current = get_user_by('id', (int) $user_id);
+            if ($current && $old_user_data instanceof WP_User
+                && !hash_equals((string) $old_user_data->user_pass, (string) $current->user_pass)) {
+                self::revoke_user((int) $user_id);
+            }
+        }, 10, 2);
+
+        add_action('delete_user', static function ($user_id): void {
+            self::revoke_user((int) $user_id);
+        }, 10, 1);
+
+        add_action('wpmu_delete_user', static function ($user_id): void {
+            self::revoke_user((int) $user_id);
+        }, 10, 1);
+    }
+
     /**
      * Create a scoped session and return its one-time bearer token.
      * Only the SHA-256 token digest is persisted.
