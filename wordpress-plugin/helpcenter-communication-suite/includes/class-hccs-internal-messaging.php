@@ -400,7 +400,7 @@ final class HCCS_Internal_Messaging {
 
     public static function eligible_agents(): array {
         $users = get_users(array('fields'=>'all','number'=>500,'orderby'=>'display_name','order'=>'ASC'));
-        return array_values(array_filter($users, static function($user) { return HCCS_Authorization::can_access_agent_workspace($user); }));
+        return array_values(array_filter($users, static function($user) { return HCCS_Authorization::can_access_internal_messaging($user); }));
     }
 
     private static function eligible_agent(int $user_id): bool {
