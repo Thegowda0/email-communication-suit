@@ -31,4 +31,4 @@ hccs_portal_assert(strpos($login, 'wp_authenticate(') < min($admin_check, $agent
 hccs_portal_assert(max($admin_check, $agent_check) < $create, 'area authorization precedes session creation');
 hccs_portal_assert($create < $issue, 'session storage precedes cookie issuance');
 
-echo "Portal scoped-session login smoke tests passed (10 assertions).\\n";
+echo "Portal scoped-session login smoke tests passed (11 assertions).\\n";
