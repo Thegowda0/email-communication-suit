@@ -24,8 +24,14 @@ final class HCCS_Authorization {
             && (bool) hck_is_supervisor_user((int) $user->ID);
     }
 
+    /**
+     * Agent workspace access is an explicit agent permission.
+     * Administrator/supervisor status alone must never grant access to the
+     * agent-facing workspace or its REST endpoints. A person who genuinely
+     * performs both jobs must be granted both sets of permissions.
+     */
     public static function can_access_agent_workspace($user = null): bool {
-        return self::is_agent($user) || self::is_supervisor($user);
+        return self::is_agent($user);
     }
 
     public static function can_manage_suite($user = null): bool {
