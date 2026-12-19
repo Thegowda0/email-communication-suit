@@ -20,11 +20,59 @@ Dedicated workspaces:
 
 Agent access reuses the original HCK HelpCenter support-agent role and capability checks; no `hccs_email_agent`, `hccs_email_manager`, or `hccs_suite_admin` roles are required or created. Agents must also be assigned to the Communication Suite conversation to read or reply. Reply permission requires the original `hck_reply_tickets` capability. Supervisors use the existing HCK supervisor check and may review all conversations. Agent identity is derived server-side from the authenticated WordPress session.
 
-## WordPress-owned data
+## WordPress-owned data and outbound mail
 
 The plugin schema includes inboxes, teams, team membership, routing, threads, messages, attachments, outbox events and audit records. Agent thread listing, thread access checks, message history and reply persistence are handled by PHP against these WordPress tables.
 
-A reply is saved as an outbound message and a pending outbox event in one database transaction. The WordPress cron worker processes the outbox and sends through SMTP2GO `POST /v3/email/send`; it uses a transactional claim with a per-worker 256-bit lease token, fences stale workers from changing a newer attempt's state, uses the configured company inbox as the sender, preserves RFC `In-Reply-To`/`References` threading, and retries transient failures with exponential backoff (up to eight attempts). SMTP2GO API acceptance is recorded as `sent`; it is not proof of final recipient delivery. The worker uses at-least-once delivery semantics: a network timeout after provider acceptance can still result in a duplicate on retry because this integration does not have a provider idempotency guarantee.\n\nConfigure the key outside the repository in `wp-config.php`:\n\n```php\ndefine('HCCS_SMTP2GO_API_KEY', 'your-smtp2go-api-key');\n```\n\nThe sending inbox address must be authorized/verified in SMTP2GO. The key is read server-side only and is never stored in the WordPress options table or sent to the browser. The worker is scheduled by WordPress Cron approximately once per minute; production should have a reliable system cron trigger for WP-Cron. No live email is sent until a valid key is configured and a reply is queued.\n\nFor delivery reconciliation, define a separate random token of at least 32 characters in `wp-config.php`:\n\n```php\ndefine('HCCS_SMTP2GO_WEBHOOK_TOKEN', 'use-a-long-random-secret-at-least-32-characters');\n```\n\nConfigure an SMTP2GO webhook to POST JSON to `https://YOUR-WORDPRESS-SITE/wp-json/hccs/v1/webhooks/smtp2go`, with an Authorization header of `Bearer YOUR_TOKEN`. Select the email events `processed`, `delivered`, `bounce`, `reject`, `spam`, `unsubscribe`, `resubscribe`, `open`, and `click`. The receiver records each provider event in `hccs_delivery_events`, deduplicates by provider event ID, and matches messages by SMTP2GO `email_id` or RFC `Message-ID` plus recipient where available. It updates the message's provider delivery state when a unique message match is available. Events that arrive before a matching message is known are retained as unmatched history and are not discarded. After the SMTP2GO send response is saved, the worker automatically reconciles earlier events. Supervisors can also review the new **Unmatched Events** admin page and run a bounded reconciliation pass; events with ambiguous matches remain unlinked rather than being attached to a possibly incorrect message. The token is not stored in WordPress options or exposed to the browser.
+A customer-facing reply is saved as an outbound message and a pending outbox event in one database transaction. The WordPress worker sends the message using the outbound transport selected in **Control Centre → Integrations**. It preserves RFC `Message-ID`, `In-Reply-To` and `References` headers, applies sender policy, and processes approved attachments only after the scanner reports a clean result.
+
+### Automatic transport selection
+
+The default is **Automatic**:
+
+1. If exactly one supported SMTP/mailer plugin is active, the Suite reuses it through WordPress `wp_mail()`. It does not copy, reveal, overwrite or disable that plugin's SMTP settings.
+2. The official **SMTP2GO for WordPress – Email Made Easy** plugin is also detected and reused through `wp_mail()`. The SMTP2GO plugin documents that it replaces WordPress's built-in `wp_mail()` transport with SMTP2GO delivery. 【turn677485search3】
+3. If multiple supported mailer plugins are active, Automatic fails closed and asks the administrator to disable duplicates. Competing mail hooks can make delivery unpredictable.
+4. If no supported SMTP plugin is active but an SMTP2GO API key has been saved in the Suite, Automatic selects the direct SMTP2GO API.
+5. If no usable transport is available, the outbox does not attempt to send. The administrator sees the setup problem in the Control Centre.
+
+You can also explicitly select **WordPress mailer** or **SMTP2GO API**. The WordPress mailer option can use another supported SMTP plugin, the official SMTP2GO plugin, or the server's configured PHP mail transport. Always send the test email to a mailbox you control and confirm actual receipt; `wp_mail()` returning true only means WordPress accepted the send request.
+
+### SMTP2GO setup
+
+Open **`/control/` → Integrations**. Paste the SMTP2GO API key once and save. The key is encrypted at rest using authenticated encryption and is never echoed to the browser. The **Test SMTP2GO connection** action verifies API access without sending a customer email.
+
+When direct SMTP2GO API is selected, open **Sender verification** in the Control Centre and register the sending domain (recommended) or each individual From address. SMTP2GO requires a sender identity authorised for the account. It provides the DNS records or email-verification steps; complete those with your DNS host/provider and refresh the status in the Control Centre before sending. The sender-verification API uses the same encrypted management key.
+
+The Suite can register its delivery-status webhook at `/wp-json/hccs/v1/webhooks/smtp2go`. It generates and stores a unique bearer token, checks existing SMTP2GO webhooks to avoid duplicates, then creates or updates the matching URL with supported email events. SMTP2GO's webhook API supports a URL, event list, JSON output and bearer authentication fields. 【turn453590view3】【turn677485search1】【turn677485search6】 Webhook delivery confirms provider events; it is separate from whether an SMTP plugin accepted an email.
+
+When an existing SMTP plugin is selected for sending, its existing provider credentials remain managed by that plugin. If you also need SMTP2GO's management API for sender verification or webhook configuration, enter a separate SMTP2GO API key in the Suite. Do not enable two competing SMTP transports just to obtain delivery events.
+
+### Cloudflare inbound email setup
+
+Cloudflare inbound routing is independent of outbound SMTP. It is used to receive mail for the configured company addresses and forward the original RFC email to WordPress. WordPress remains the source of truth for inboxes, customer threads, assignments, messages and attachment storage.
+
+Open **`/control/` → Integrations** and provide:
+- a scoped Cloudflare API token;
+- the Cloudflare account ID;
+- the domain that contains the receiving inbox addresses;
+- an inbound Worker name (the default is supplied automatically).
+
+The token is encrypted in the WordPress options store and never returned to the browser. Use an account token with permission to read the account, deploy Workers Scripts, read the target zone and inspect DNS, manage zone settings, and read/write Email Routing rules. The Control Centre's **Verify Cloudflare account and domain** action checks the token and resolves the matching active zone; it does not change DNS.
+
+After verification, review the MX records displayed in the wizard. The **Deploy Worker and configure receiving inbox routes** action uploads the inbound email Worker, installs the generated HMAC secret as a Cloudflare Worker secret, enables Cloudflare Email Routing, and creates a Worker route for each active receiving-enabled inbox on the selected domain. The Worker is only a transport adapter: it forwards original MIME bytes to the authenticated WordPress inbound endpoint. Cloudflare Email Routing requires enabling the zone's DNS configuration, which adds and locks the necessary MX and SPF records. 【turn453590view1】 The routing rules API supports a Worker action for this route type. 【turn330762search0】【turn330762search2】
+
+**DNS/MX is a domain-wide change.** Existing Google Workspace, Microsoft 365 or other mail hosting may stop receiving mail if its MX records are replaced. The setup wizard previews the current MX records and asks for an explicit confirmation before enabling Cloudflare Email Routing. If the domain currently uses another inbound provider, plan and test the migration first; do not confirm the change simply to test the plugin.
+
+The Worker health-test button checks its deployed `/health` endpoint. It does not send a test email. Complete an approved end-to-end inbound test from an external mailbox to a controlled receiving inbox after routing and DNS propagation.
+
+### Secrets and backwards compatibility
+
+New installations do not need to edit `wp-config.php` to connect SMTP2GO, the inbound HMAC secret, the SMTP2GO webhook token, Cloudflare or the ClamAV socket. Those values are managed by the isolated Control Centre. Legacy constants previously used by earlier releases remain supported and take precedence if already defined. If WordPress authentication salts are changed, encrypted integration secrets may no longer decrypt; re-enter those credentials in the Control Centre.
+
+### Operational prerequisites
+
+WordPress must be able to make outbound HTTPS requests to SMTP2GO and Cloudflare. WP-Cron must run reliably; configure a server cron where the hosting environment does not reliably trigger WordPress cron. Sender-domain DNS verification, the Cloudflare email-routing DNS change, and installation/running of the local ClamAV daemon are the remaining operations that a WordPress plugin cannot safely perform without administrator/provider permission.
 
 ## Current API
 
@@ -35,9 +83,18 @@ A reply is saved as an outbound message and a pending outbox event in one databa
 - `GET /wp-json/hccs/v1/admin/pools` and `POST /wp-json/hccs/v1/admin/pools` — list or create named agent pools.
 - `POST /wp-json/hccs/v1/admin/pools/{pool_key}/members` and `DELETE /wp-json/hccs/v1/admin/pools/{pool_key}/members/{user_id}` — manage existing HelpCenter agent membership and automatic-assignment eligibility.
 
-## Not yet complete
+## Operational boundaries and remaining setup
 
-The supervisor-only team administration screen supports creating email teams and named agent pools, adding/removing existing HCK agents from either, marking team managers and assignment eligibility, and configuring team-specific, named-pool, shared-pool or manual inbox routing. Named pools have independent membership and eligibility; pool routing assigns only to available, eligible members of that named pool. Automatic assignment uses the configured route, eligible team/pool members, explicit email availability and workload caps. Manager designation remains organizational metadata and does not grant additional permissions. Agents can set email availability to Available, Away or Unavailable without changing HCK availability. The agent portal sends a heartbeat while open; the admin roster displays workspace Online/Offline separately from email availability. Internal direct/group chat supports participant management, encrypted file attachments, transactional unread notifications, incremental message polling and agent-wide notification counts. Agents may opt into browser desktop notifications while an agent workspace is open. True push after the workspace/browser is closed, SMTP2GO live transport, Cloudflare inbound forwarding/live MIME ingestion, trusted SPF/DKIM/DMARC validation, production malware scanning, optional notification email, channels, reporting and controlled HCK ticket linking remain future phases.
+The isolated Control Centre now manages the mail transport, encrypted provider credentials, SMTP2GO account tests and webhook registration, Cloudflare account/zone connection, inbound Worker deployment and route creation, plus local ClamAV scanner settings and self-test.
+
+The following actions still require external permission or server-level setup:
+- Supply an SMTP2GO API key or use an already configured WordPress SMTP plugin. The plugin cannot infer private provider credentials from an unrelated plugin's undocumented internal options.
+- Verify each sending identity with SMTP2GO when using direct API delivery. Complete DNS verification at the domain's authoritative DNS provider.
+- Supply a Cloudflare API token scoped to the account and zone. Review the domain's current MX records and explicitly approve Email Routing activation before the plugin changes domain-wide MX/SPF routing.
+- Install and run `clamd` on the WordPress host if local ClamAV is required. The plugin configures and tests the Unix-socket connection but does not install OS packages or start privileged services.
+- Run controlled live tests for outbound receipt, inbound delivery, provider callbacks and attachment scanning. CI mocks external providers; no production site or provider account was configured by these code changes.
+
+The scanner is fail-closed. Until a trusted scanner is configured and returns a definitive `clean` verdict, customer and internal attachments remain blocked from download or outbound delivery. True background push, optional notification email, additional channels, reporting and other roadmap items remain separate implementation work.
 
 ## Attachment security scanning integration
 - The plugin includes a fail-closed scanner coordinator and an admin Attachment Security page for customer-email and internal-chat uploads.
@@ -62,18 +119,16 @@ The supervisor-only team administration screen supports creating email teams and
 - This is logical deletion of the encrypted file, not a guarantee of forensic media sanitization. Filesystem snapshots, backups and storage-level copies follow the hosting provider's retention policy and must be handled separately.
 - Automatic age-based retention/purge is intentionally not enabled. Define a retention period and backup policy before adding unattended deletion.
 
-## Local ClamAV scanner adapter
-- A built-in ClamAV daemon adapter is available for self-hosted scanning. It uses ClamAV's local Unix-socket `INSTREAM` protocol and does not send attachment bytes to an external vendor.
-- To enable it, install and configure ClamAV/clamd on the WordPress host, ensure the PHP/web-server account has permission to access the clamd socket, and add these constants to `wp-config.php`:
-  ```php
-  define('HCCS_CLAMAV_SOCKET', '/run/clamav/clamd.ctl');
-  define('HCCS_CLAMAV_TIMEOUT', 15); // optional; 3–60 seconds
-  ```
-- Supported socket path prefixes are `/run/clamav/` and `/var/run/clamav/`. The adapter uses the local Unix socket only; remote TCP scanning endpoints are not accepted.
-- ClamAV `OK` maps to `clean`; `FOUND` maps to `quarantined`; daemon unavailable, timeout, protocol error or any unknown response maps to `pending` (fail closed).
-- Confirm the daemon's `StreamMaxLength` is greater than the maximum upload size and that virus definitions are updating successfully. Do not expose the clamd socket publicly.
-- The adapter is code-complete but has not been tested against a live ClamAV daemon in this environment. Validate clean test files, the EICAR test file in an isolated test environment, timeout/daemon-down behavior, and the PHP worker's socket permissions before production use.
-- Custom scanner providers may still integrate through the `hccs_scan_attachment` filter documented below.
+## Local ClamAV scanner configuration
+
+- The Control Centre **Integrations** screen exposes an enable/disable setting, the local socket path and a bounded scan timeout. Defaults are `/run/clamav/clamd.ctl` and 15 seconds.
+- The optional built-in ClamAV adapter uses the daemon's local Unix-socket `INSTREAM` protocol; attachment bytes are not sent to a remote scanning service.
+- The plugin detects a socket only under `/run/clamav/` or `/var/run/clamav/` and requires the PHP/web-server account to have access.
+- ClamAV `OK` maps to `clean`; `FOUND` maps to `quarantined`; missing daemon, socket error, timeout or unknown response maps to `pending` (fail closed).
+- The **Run ClamAV scanner self-test** action sends the standard EICAR test signature to the local daemon and expects a quarantined verdict. It does not store the test file as a customer attachment.
+- The plugin does not install or provision the ClamAV daemon or virus definitions. Install and start `clamd` on the WordPress host, confirm the PHP service account can access the socket, and ensure the daemon's `StreamMaxLength` exceeds the maximum attachment size.
+- If the server already defines legacy `HCCS_CLAMAV_SOCKET` or `HCCS_CLAMAV_TIMEOUT` constants, those override the dashboard values for backwards compatibility. New installations can configure the scanner entirely from the Control Centre.
+- Custom scanner providers can still integrate through the `hccs_scan_attachment` filter documented below. Only exact `clean`, `quarantined` or `pending` verdicts are accepted.
 
 ## Attachment lifecycle audit history
 - Communication Suite → Audit History is a supervisor-only, read-only view of plugin audit records, with filters for event text, object type and actor user ID.
@@ -90,11 +145,13 @@ The supervisor-only team administration screen supports creating email teams and
 - Authentication events are logged from the REST permission callback when the event table is available. Requests rejected by infrastructure before reaching WordPress cannot appear in this log.
 - The table is added by database version 12. The page does not expose log deletion or mutation. Existing log retention settings do not yet automatically purge inbound events.
 
-## System health diagnostics
-- Administrators can open **Communication Suite → System Health** for a read-only snapshot of WP-Cron scheduling, the SMTP2GO credential constant, outbound queue counts and stale processing locks, inbound HMAC configuration, enabled receiving inboxes, persisted inbound activity, delivery webhook configuration/activity, and attachment scanner/backlog status.
-- The page does not send test messages, contact SMTP2GO or Cloudflare, validate DNS/SPF/DKIM/DMARC, or probe the ClamAV daemon. It distinguishes local configuration from confirmed external connectivity.
-- A scheduled cron event is not proof that WP-Cron is executing. Configure and monitor a real server cron where required.
-- Missing plugin tables are reported as unavailable rather than treated as healthy zero counts.
+## Integration diagnostics and readiness
+
+- Open **`/control/` → Integrations** for the current outbound transport, detected active mailer plugins, saved-secret indicators, SMTP2GO webhook registration state, Cloudflare connection/Worker status, current MX records and local ClamAV socket detection.
+- Use **Test SMTP2GO connection** for API authentication, **Send WordPress mailer test** for one addressed test message, **Verify Cloudflare account and domain** for the API token/zone lookup, **Test deployed Worker** for its health endpoint, and **Run ClamAV scanner self-test** for the local EICAR scan.
+- These tests are separate. A successful API check does not prove mail delivery, a Worker health response does not prove inbound email routing, and a saved scanner socket path does not prove that the daemon is running.
+- Run `wp hccs readiness` or `wp hccs readiness --format=json` after activation and setup for a read-only database and scheduler preflight. A scheduled cron timestamp is not proof that WP-Cron executes; inspect server cron logs.
+- The staging readiness command does not send email or alter settings. Use controlled mailboxes and an approved test recipient for end-to-end acceptance.
 
 ## Audit integrity verification
 - New audit events are serialized with a MySQL advisory lock and receive an HMAC-SHA256 event hash linked to the previous hashed event.
