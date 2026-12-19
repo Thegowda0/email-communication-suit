@@ -128,6 +128,70 @@ final class HCCS_Retention_Admin {
         exit;
     }
 
+    /**
+     * Shared bounded cleanup primitive for the isolated /control/ portal.
+     * Callers must enforce supervisor authorization and request nonces.
+     */
+    public static function cleanup_events_for_portal(int $actor_user_id) {
+        global $wpdb;
+        $policy = self::normalize_settings(get_option('hccs_retention_policy', array()));
+        $days = (int) $policy['inbound_event_days'];
+        if ($days < 1) {
+            return new WP_Error('hccs_retention_disabled', __('Enable an inbound event retention period before cleanup.', 'helpcenter-communication-suite'));
+        }
+        $table = $wpdb->prefix . 'hccs_inbound_events';
+        $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table)));
+        if ($exists !== $table) {
+            return new WP_Error('hccs_inbound_table_missing', __('The inbound event table is unavailable; no cleanup was performed.', 'helpcenter-communication-suite'));
+        }
+        $cutoff = self::cutoff($days);
+        if ($wpdb->query('START TRANSACTION') === false) {
+            return new WP_Error('hccs_retention_transaction_failed', __('The cleanup transaction could not be started.', 'helpcenter-communication-suite'));
+        }
+        $before_audit_id = (int) $wpdb->get_var("SELECT COALESCE(MAX(audit_id),0) FROM {$wpdb->prefix}hccs_audit");
+        $deleted = $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$table} WHERE created_at < %s ORDER BY inbound_event_id ASC LIMIT %d",
+            $cutoff,
+            self::INBOUND_DELETE_BATCH
+        ));
+        if ($deleted === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_retention_delete_failed', __('The database could not delete eligible records; the operation was rolled back.', 'helpcenter-communication-suite'));
+        }
+        $details = array(
+            'retention_days' => $days,
+            'cutoff_utc' => $cutoff,
+            'deleted_count' => (int) $deleted,
+            'batch_limit' => self::INBOUND_DELETE_BATCH,
+            'actor_user_id' => $actor_user_id,
+            'requested_at_utc' => gmdate('Y-m-d H:i:s'),
+        );
+        HCCS_Inboxes::audit('retention.inbound_events_cleaned', 'inbound_events', 0, $details);
+        $audit_row = $wpdb->get_row($wpdb->prepare(
+            "SELECT audit_id, event_type FROM {$wpdb->prefix}hccs_audit
+             WHERE audit_id > %d AND event_type = %s AND object_type = %s AND object_id = 0 AND details_json = %s
+             ORDER BY audit_id DESC LIMIT 1",
+            $before_audit_id,
+            'retention.inbound_events_cleaned',
+            'inbound_events',
+            wp_json_encode($details)
+        ), ARRAY_A);
+        if (!$audit_row || $audit_row['event_type'] !== 'retention.inbound_events_cleaned') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_retention_audit_failed', __('The cleanup audit record could not be verified; the operation was rolled back.', 'helpcenter-communication-suite'));
+        }
+        if ($wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_retention_commit_failed', __('The cleanup transaction could not be committed.', 'helpcenter-communication-suite'));
+        }
+        return array(
+            'deleted' => (int) $deleted,
+            'batch_limit' => self::INBOUND_DELETE_BATCH,
+            'remaining_batch' => (int) $deleted === self::INBOUND_DELETE_BATCH,
+            'cutoff_utc' => $cutoff,
+        );
+    }
+
     private static function cutoff(int $days): ?string {
         if ($days < 1) return null;
         return gmdate('Y-m-d H:i:s', time() - ($days * DAY_IN_SECONDS));
