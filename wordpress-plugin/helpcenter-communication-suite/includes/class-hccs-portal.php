@@ -259,7 +259,7 @@ final class HCCS_Portal {
                 }
                 $view = 'integration';
                 $input = array();
-                foreach (array('mail_transport', 'smtp2go_api_key', 'cloudflare_api_token', 'cloudflare_account_id', 'cloudflare_domain', 'cloudflare_worker_name') as $field) {
+                foreach (array('mail_transport', 'smtp2go_api_key', 'cloudflare_api_token', 'cloudflare_account_id', 'cloudflare_domain', 'cloudflare_worker_name', 'clamav_enabled', 'clamav_socket', 'clamav_timeout') as $field) {
                     $value = $_POST[$field] ?? '';
                     $input[$field] = is_scalar($value) ? (string) wp_unslash($value) : '';
                 }
@@ -323,6 +323,18 @@ final class HCCS_Portal {
                     $notice_type = 'error';
                 } else {
                     $notice = sprintf(__('Cloudflare connected. Account: %1$s · Domain: %2$s. No DNS records have been changed.', 'helpcenter-communication-suite'), (string) ($result['account_name'] ?? ''), (string) ($result['domain'] ?? ''));
+                }
+            } elseif ($action === 'test_clamav') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_clamav_test')) {
+                    wp_die(esc_html__('The scanner test request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'integration';
+                $result = HCCS_Integrations::test_clamav();
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $notice = (string) ($result['message'] ?? __('ClamAV scanner test passed.', 'helpcenter-communication-suite'));
                 }
             } elseif ($action === 'test_cloudflare_worker') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_cloudflare_worker_test')) {
@@ -999,6 +1011,26 @@ final class HCCS_Portal {
             echo '<button class="hccs-button" type="submit">' . esc_html__('Deploy Worker and configure receiving inbox routes', 'helpcenter-communication-suite') . '</button></form>';
             echo '<p class="hccs-muted">' . esc_html__('The setup wizard creates routes only for active receiving inboxes on the domain above. Existing non-Worker routing rules are not overwritten; conflicts are reported for review.', 'helpcenter-communication-suite') . '</p>';
         }
+        echo '</section>';
+
+        $clamav_enabled = !empty($settings['clamav_enabled']);
+        $clamav_socket = (string) ($settings['clamav_socket'] ?? '/run/clamav/clamd.ctl');
+        $clamav_timeout = (int) ($settings['clamav_timeout'] ?? 15);
+        $clamav_socket_exists = $clamav_enabled && $clamav_socket !== '' && file_exists($clamav_socket);
+        echo '<section class="hccs-panel"><h2>' . esc_html__('4. Attachment malware scanning', 'helpcenter-communication-suite') . '</h2>';
+        echo '<p class="hccs-muted">' . esc_html__('The plugin automatically detects a local ClamAV daemon socket. If it exists and PHP can access it, attachments are scanned before they can be downloaded or sent. No wp-config.php constants are required for this setting.', 'helpcenter-communication-suite') . '</p>';
+        echo '<p><strong>' . esc_html__('Detected scanner:', 'helpcenter-communication-suite') . '</strong> ' . esc_html($clamav_socket_exists ? __('ClamAV socket detected', 'helpcenter-communication-suite') : __('No local ClamAV socket detected', 'helpcenter-communication-suite')) . '</p>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" class="hccs-form"><input type="hidden" name="hccs_portal_action" value="save_integration">';
+        wp_nonce_field('hccs_portal_integration', 'hccs_portal_nonce');
+        echo '<input type="hidden" name="mail_transport" value="' . esc_attr((string) ($transport['mode'] ?? 'auto')) . '"><input type="hidden" name="clamav_enabled" value="0">';
+        echo '<label class="hccs-checks"><input type="checkbox" name="clamav_enabled" value="1" ' . checked($clamav_enabled, true, false) . '> ' . esc_html__('Enable automatic local ClamAV scanning when the daemon socket is available', 'helpcenter-communication-suite') . '</label>';
+        echo '<label>' . esc_html__('ClamAV Unix socket path', 'helpcenter-communication-suite') . '<input type="text" name="clamav_socket" value="' . esc_attr($clamav_socket) . '" placeholder="/run/clamav/clamd.ctl"></label>';
+        echo '<label>' . esc_html__('Scan timeout (seconds)', 'helpcenter-communication-suite') . '<input type="number" name="clamav_timeout" min="3" max="60" value="' . esc_attr((string) $clamav_timeout) . '"></label>';
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Save scanner settings', 'helpcenter-communication-suite') . '</button></form>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" style="margin-top:12px"><input type="hidden" name="hccs_portal_action" value="test_clamav">';
+        wp_nonce_field('hccs_portal_clamav_test', 'hccs_portal_nonce');
+        echo '<button class="hccs-button" type="submit" ' . disabled(!$clamav_socket_exists, true, false) . '>' . esc_html__('Run ClamAV scanner self-test', 'helpcenter-communication-suite') . '</button></form>';
+        echo '<p class="hccs-muted">' . esc_html__('If no socket exists, install and start the clamd service on the WordPress host and grant the PHP worker account access to the Unix socket. The plugin cannot install operating-system packages or start a privileged system service. Until a scanner returns an explicit clean verdict, attachments remain blocked (fail closed).', 'helpcenter-communication-suite') . '</p>';
         echo '</section>';
 
         echo '<section class="hccs-panel"><h2>' . esc_html__('4. What happens when an SMTP plugin is already installed?', 'helpcenter-communication-suite') . '</h2>';
