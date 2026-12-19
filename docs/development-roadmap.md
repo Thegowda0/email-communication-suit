@@ -31,6 +31,7 @@
 - [x] Document token setup via wp-config.php without storing secrets in WordPress options.
 - [x] Locked From address from the original receiving inbox.
 - [ ] Delivery/bounce/complaint status webhooks and reconciliation.
+- [x] Standalone control-centre delivery-event history, matched/unmatched filtering and manual reconciliation.
 - [ ] Admin CRUD for teams, agents, pools and routes.
 - [ ] Availability, workload and fair round-robin assignment tests.
 
