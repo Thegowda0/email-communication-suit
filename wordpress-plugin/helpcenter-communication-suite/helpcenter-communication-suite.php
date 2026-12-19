@@ -18,6 +18,7 @@ require_once HCCS_DIR . 'includes/class-hccs-sessions.php';
 require_once HCCS_DIR . 'includes/class-hccs-session-auth.php';
 require_once HCCS_DIR . 'includes/class-hccs-authorization.php';
 require_once HCCS_DIR . 'includes/class-hccs-inboxes.php';
+require_once HCCS_DIR . 'includes/class-hccs-integrations.php';
 require_once HCCS_DIR . 'includes/class-hccs-teams.php';
 require_once HCCS_DIR . 'includes/class-hccs-threads.php';
 require_once HCCS_DIR . 'includes/class-hccs-inbound.php';
