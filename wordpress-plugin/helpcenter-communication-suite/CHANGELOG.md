@@ -2,6 +2,11 @@
 
 ## 0.1.3 — Unreleased
 
+- Add scoped HttpOnly admin and agent session cookies and a request-identity bridge for standalone portal pages and protected REST routes; enforce route-scope isolation and same-origin plus REST-nonce checks on session-authenticated mutations.
+- Switch portal sign-in/sign-out to issue and revoke scoped sessions without issuing or clearing WordPress authentication cookies.
+- Add integration coverage for admin/agent route separation and supervisor access to internal staff messaging.
+
+
 - Automatically revoke all Communication Suite sessions when a user's WordPress password is changed or reset, or the account is deleted.
 - Add database integration coverage proving password changes invalidate both admin- and agent-scoped sessions.
 
