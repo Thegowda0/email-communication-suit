@@ -1325,8 +1325,10 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
 
     public function test_wordpress_agent_thread_rest_routes_use_session_identity_and_assignment_scope(): void {
         global $wpdb;
-        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
-        wp_set_current_user($admin_id);
+        $agent_id = self::factory()->user->create(array('role' => 'subscriber'));
+        $agent = get_user_by('id', $agent_id);
+        $agent->add_cap('hc_agent_portal_access');
+        wp_set_current_user($agent_id);
         $address = 'rest-' . strtolower(wp_generate_password(12, false, false)) . '@example.net';
         $inbox = HCCS_Inboxes::create(array(
             'email_address' => $address,
@@ -1344,7 +1346,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             'customer_name' => 'REST Test Customer',
             'subject' => 'REST thread access test',
             'inbox_id' => $inbox_id,
-            'assigned_user_id' => null,
+            'assigned_user_id' => $agent_id,
             'status' => 'open',
             'priority' => 'normal',
             'last_message_at' => $now,
@@ -1370,7 +1372,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         } finally {
             $wpdb->delete($thread_table, array('thread_id' => $thread_id), array('%d'));
             $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
-            wp_delete_user($admin_id);
+            wp_delete_user($agent_id);
             wp_set_current_user(0);
         }
     }
