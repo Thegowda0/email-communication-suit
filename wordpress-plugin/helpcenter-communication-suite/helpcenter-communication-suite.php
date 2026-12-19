@@ -52,6 +52,7 @@ add_filter('cron_schedules', static function (array $schedules): array {
 
 add_action('plugins_loaded', static function (): void {
     HCCS_Installer::maybe_upgrade();
+    HCCS_Sessions::init();
     HCCS_REST::init();
     HCCS_Admin::init();
     add_action('hccs_reconcile_delivery_events', static function (): void {
