@@ -1944,4 +1944,28 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     }
 
 
+    public function test_password_change_revokes_all_communication_suite_sessions(): void {
+        global $wpdb;
+        $user_id = self::factory()->user->create(array('role' => 'administrator'));
+        $user = get_user_by('id', $user_id);
+        $user->add_cap('hc_agent_portal_access');
+
+        $admin_session = HCCS_Sessions::create((int) $user_id, 'admin', false);
+        $agent_session = HCCS_Sessions::create((int) $user_id, 'agent', false);
+        $this->assertTrue(is_array($admin_session));
+        $this->assertTrue(is_array($agent_session));
+        $this->assertIsArray(HCCS_Sessions::resolve($admin_session['token'], 'admin'));
+        $this->assertIsArray(HCCS_Sessions::resolve($agent_session['token'], 'agent'));
+
+        // Mirrors the core password-change lifecycle hook.
+        do_action('wp_set_password', 'test-password-not-used', (int) $user_id);
+
+        $this->assertFalse(HCCS_Sessions::resolve($admin_session['token'], 'admin'));
+        $this->assertFalse(HCCS_Sessions::resolve($agent_session['token'], 'agent'));
+
+        $wpdb->delete($wpdb->prefix . 'hccs_sessions', array('user_id' => (int) $user_id), array('%d'));
+        wp_delete_user((int) $user_id);
+    }
+
+
 }
