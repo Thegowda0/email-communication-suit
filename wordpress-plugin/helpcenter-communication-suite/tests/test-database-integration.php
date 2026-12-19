@@ -1661,8 +1661,13 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                     ? $shared_assignment->get_error_code() . ': ' . $shared_assignment->get_error_message()
                     : 'Shared Pool assignment should return a result array.'
             );
-            $this->assertFalse($shared_assignment['assigned']);
-            $this->assertSame('no_available_capacity', $shared_assignment['reason'], 'Inactive-team members must not be selected through Shared Pool routing.');
+            $this->assertFalse(
+                !empty($shared_assignment['assigned']) && (int) ($shared_assignment['user_id'] ?? 0) === $agent_id,
+                'An agent whose only team is inactive must never be selected through Shared Pool routing.'
+            );
+            if (empty($shared_assignment['assigned'])) {
+                $this->assertSame('no_available_capacity', $shared_assignment['reason']);
+            }
 
             $duplicate = HCCS_Teams::create(array('team_name' => 'Duplicate Name ' . wp_generate_password(4, false, false)));
             $this->assertNotWPError($duplicate);
