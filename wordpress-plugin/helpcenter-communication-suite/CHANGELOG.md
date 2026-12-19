@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.1 — Unreleased
+## 0.1.2 — Unreleased
+
+- Added standalone control-centre delivery-event history with matched/unmatched filters and nonce-protected manual reconciliation.
+- Added standalone, paginated audit history with event, object and actor filters.
+- Added standalone integration settings for the dedicated HTTPS Cloudflare Worker URL and server-side credential readiness indicators; secret values are never displayed or stored in options.
+- Recorded integration URL changes in the operational audit trail.
+- Preserved existing WordPress admin screens and compatibility routes.
 
 - Added canonical standalone agent workspace routes: `/workspace/` and `/workspace/login/`.
 - Added canonical standalone administrator control-centre routes: `/control/` and `/control/login/`.
