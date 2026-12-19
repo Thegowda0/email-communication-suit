@@ -65,6 +65,7 @@ final class HCCS_Session_Auth {
     public static function determine_current_user($user_id) {
         $scope = self::request_scope();
         if ($scope === null) return $user_id;
+        self::$resolved_session = null;
 
         $admin_token = self::current_cookie_token('admin');
         $agent_token = self::current_cookie_token('agent');
