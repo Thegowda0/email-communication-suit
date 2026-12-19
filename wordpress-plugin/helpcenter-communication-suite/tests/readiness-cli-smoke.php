@@ -8,6 +8,8 @@ namespace WP_CLI\Utils {
     }
 }
 namespace {
+    function wp_json_encode($value, int $options = 0) { return json_encode($value, $options); }
+
     define('ABSPATH', __DIR__ . '/');
     define('WP_CLI', true);
     define('HCCS_SMTP2GO_API_KEY', 'test-api-key-not-used');
