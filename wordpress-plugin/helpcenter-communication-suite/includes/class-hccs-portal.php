@@ -853,22 +853,119 @@ final class HCCS_Portal {
 
     /** Store only the public Worker URL; all credentials remain in server secrets. */
     private static function admin_integration_screen(): void {
-        $settings = get_option('hccs_settings', array());
-        if (!is_array($settings)) $settings = array();
-        $url = (string) ($settings['service_api_url'] ?? '');
-        $smtp_key_ready = defined('HCCS_SMTP2GO_API_KEY') && is_string(HCCS_SMTP2GO_API_KEY) && HCCS_SMTP2GO_API_KEY !== '';
-        $webhook_ready = defined('HCCS_SMTP2GO_WEBHOOK_TOKEN') && is_string(HCCS_SMTP2GO_WEBHOOK_TOKEN) && strlen(trim(HCCS_SMTP2GO_WEBHOOK_TOKEN)) >= 32;
-        echo '<h1>' . esc_html__('Service integration', 'helpcenter-communication-suite') . '</h1>';
-        echo '<p class="hccs-muted">' . esc_html__('Configure the dedicated Cloudflare Worker endpoint. This does not change the existing HelpCenter ticket API or SMTP2GO transport.', 'helpcenter-communication-suite') . '</p>';
-        echo '<section class="hccs-panel"><form method="post" action="' . esc_url(home_url('/control/')) . '" class="hccs-form">';
+        $settings = HCCS_Integrations::settings();
+        $transport = HCCS_Integrations::mail_transport_status();
+        $plugins = is_array($transport['plugins'] ?? null) ? $transport['plugins'] : array();
+        $smtp_ready = !empty($settings['smtp2go_api_key_configured']);
+        $webhook_ready = !empty($settings['smtp2go_webhook_configured']);
+        $cloudflare_token_ready = !empty($settings['cloudflare_api_token_configured']);
+        $cloudflare_connected = !empty($settings['cloudflare_zone_id']) && $cloudflare_token_ready;
+        $mx_records = $cloudflare_connected ? HCCS_Integrations::cloudflare_mx_records() : array();
+        $external_mx = array_values(array_filter($mx_records, static function ($record) {
+            return stripos((string) ($record['target'] ?? ''), '.mx.cloudflare.net') === false;
+        }));
+        $worker_status = sanitize_key((string) ($settings['cloudflare_worker_status'] ?? 'not_deployed'));
+        echo '<h1>' . esc_html__('Integrations & setup', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Connect outbound email and inbound email delivery here. The Communication Suite keeps these connections separate: your mailer sends replies, while Cloudflare receives email and forwards the original message into this WordPress inbox.', 'helpcenter-communication-suite') . '</p>';
+
+        echo '<section class="hccs-panel"><h2>' . esc_html__('1. Outbound email', 'helpcenter-communication-suite') . '</h2>';
+        echo '<p class="hccs-muted">' . esc_html__('Choose how agent replies are sent. Automatic mode detects a supported active WordPress SMTP plugin and reuses it through wp_mail(). It never copies or changes that plugin’s credentials.', 'helpcenter-communication-suite') . '</p>';
+        if ($plugins) {
+            echo '<p><strong>' . esc_html__('Detected active mailer plugin(s):', 'helpcenter-communication-suite') . '</strong> ';
+            echo esc_html(implode(', ', array_column($plugins, 'name'))) . '</p>';
+        } else {
+            echo '<p class="hccs-muted">' . esc_html__('No supported SMTP plugin was detected as active. Automatic mode will use SMTP2GO API if you connect it below. Otherwise, choose WordPress mailer and test the server mail function.', 'helpcenter-communication-suite') . '</p>';
+        }
+        if (count($plugins) > 1) {
+            echo '<div class="hccs-notice error">' . esc_html__('Multiple SMTP/mailer plugins are active. They may compete for the same wp_mail() hook. Disable duplicate mailer plugins and leave one primary provider before sending customer replies.', 'helpcenter-communication-suite') . '</div>';
+        }
+        echo '<p><strong>' . esc_html__('Currently selected transport:', 'helpcenter-communication-suite') . '</strong> ' . esc_html(strtoupper((string) ($transport['selected'] ?? 'unconfigured'))) . '</p>';
+        echo '<p class="hccs-muted">' . esc_html((string) ($transport['reason'] ?? '')) . '</p>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" class="hccs-form">';
         echo '<input type="hidden" name="hccs_portal_action" value="save_integration">';
         wp_nonce_field('hccs_portal_integration', 'hccs_portal_nonce');
-        echo '<label>' . esc_html__('Communication API URL', 'helpcenter-communication-suite') . '<input type="url" name="service_api_url" value="' . esc_attr($url) . '" placeholder="https://communication-api.example.workers.dev" autocomplete="url"></label>';
-        echo '<button class="hccs-button" type="submit">' . esc_html__('Save service URL', 'helpcenter-communication-suite') . '</button></form></section>';
-        echo '<section class="hccs-panel"><h2>' . esc_html__('Credential configuration', 'helpcenter-communication-suite') . '</h2><p>' . esc_html__('Secret values are never displayed or stored in WordPress options. The indicators below show whether the expected server-side constants are present.', 'helpcenter-communication-suite') . '</p>';
-        echo '<p>' . esc_html__('SMTP2GO API key', 'helpcenter-communication-suite') . ': <strong>' . esc_html($smtp_key_ready ? __('Configured', 'helpcenter-communication-suite') : __('Not configured', 'helpcenter-communication-suite')) . '</strong></p>';
-        echo '<p>' . esc_html__('SMTP2GO webhook token (32+ characters)', 'helpcenter-communication-suite') . ': <strong>' . esc_html($webhook_ready ? __('Configured', 'helpcenter-communication-suite') : __('Not configured', 'helpcenter-communication-suite')) . '</strong></p>';
-        echo '<p class="hccs-muted">' . esc_html__('Set credentials in wp-config.php or the appropriate secret store. Do not paste provider secrets into this page.', 'helpcenter-communication-suite') . '</p></section>';
+        echo '<label>' . esc_html__('Mail transport', 'helpcenter-communication-suite') . '<select name="mail_transport">';
+        foreach (array('auto' => __('Automatic — reuse an active SMTP plugin, otherwise SMTP2GO', 'helpcenter-communication-suite'), 'wordpress' => __('WordPress mailer — use wp_mail() and the active SMTP plugin', 'helpcenter-communication-suite'), 'smtp2go' => __('SMTP2GO API — send directly through SMTP2GO', 'helpcenter-communication-suite')) as $key => $label) {
+            echo '<option value="' . esc_attr($key) . '"' . selected((string) ($transport['mode'] ?? 'auto'), $key, false) . '>' . esc_html($label) . '</option>';
+        }
+        echo '</select></label>';
+        echo '<label>' . esc_html__('SMTP2GO API key', 'helpcenter-communication-suite') . '<input type="password" name="smtp2go_api_key" value="" autocomplete="new-password" placeholder="' . esc_attr($smtp_ready ? __('Already saved securely — leave blank to keep it', 'helpcenter-communication-suite') : __('Paste your SMTP2GO API key', 'helpcenter-communication-suite')) . '"></label>';
+        echo '<div class="hccs-checks"><span>' . esc_html($smtp_ready ? __('SMTP2GO API key saved', 'helpcenter-communication-suite') : __('SMTP2GO API key not saved', 'helpcenter-communication-suite')) . '</span></div>';
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Save outbound settings', 'helpcenter-communication-suite') . '</button></form>';
+
+        echo '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:18px">';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '"><input type="hidden" name="hccs_portal_action" value="test_smtp2go">';
+        wp_nonce_field('hccs_portal_smtp2go_test', 'hccs_portal_nonce');
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Test SMTP2GO connection', 'helpcenter-communication-suite') . '</button></form>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" class="hccs-form" style="display:flex;align-items:end">';
+        echo '<input type="hidden" name="hccs_portal_action" value="test_wordpress_mailer">';
+        wp_nonce_field('hccs_portal_mailer_test', 'hccs_portal_nonce');
+        echo '<label>' . esc_html__('Test recipient email', 'helpcenter-communication-suite') . '<input type="email" name="test_recipient" required placeholder="you@example.com"></label>';
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Send WordPress mailer test', 'helpcenter-communication-suite') . '</button></form></div>';
+        echo '<p class="hccs-muted">' . esc_html__('The WordPress mailer test sends one clearly labelled test email to the recipient you enter. SMTP2GO connection test checks API authentication only; it does not send a message.', 'helpcenter-communication-suite') . '</p>';
+        echo '</section>';
+
+        echo '<section class="hccs-panel"><h2>' . esc_html__('2. SMTP2GO delivery notifications', 'helpcenter-communication-suite') . '</h2>';
+        echo '<p class="hccs-muted">' . esc_html__('When SMTP2GO is selected, register its delivery webhook automatically. The plugin creates a private bearer token and stores it encrypted; you do not need to paste a webhook URL or token into SMTP2GO manually.', 'helpcenter-communication-suite') . '</p>';
+        echo '<p><strong>' . esc_html__('Webhook endpoint:', 'helpcenter-communication-suite') . '</strong> <code>' . esc_html(rest_url('hccs/v1/webhooks/smtp2go')) . '</code></p>';
+        echo '<p><strong>' . esc_html__('Webhook token:', 'helpcenter-communication-suite') . '</strong> ' . esc_html($webhook_ready ? __('Generated and stored securely', 'helpcenter-communication-suite') : __('Will be generated during registration', 'helpcenter-communication-suite')) . '</p>';
+        $webhook_state = sanitize_key((string) ($settings['smtp2go_webhook_status'] ?? 'not_configured'));
+        echo '<p><strong>' . esc_html__('Registration state:', 'helpcenter-communication-suite') . '</strong> ' . esc_html($webhook_state) . '</p>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '"><input type="hidden" name="hccs_portal_action" value="register_smtp2go_webhook">';
+        wp_nonce_field('hccs_portal_smtp2go_webhook', 'hccs_portal_nonce');
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Register / refresh SMTP2GO webhook', 'helpcenter-communication-suite') . '</button></form>';
+        echo '<p class="hccs-muted">' . esc_html__('This registration calls the SMTP2GO account API. It requires the SMTP2GO API key above and permission to manage webhooks in that SMTP2GO account.', 'helpcenter-communication-suite') . '</p>';
+        echo '</section>';
+
+        echo '<section class="hccs-panel"><h2>' . esc_html__('3. Cloudflare inbound email', 'helpcenter-communication-suite') . '</h2>';
+        echo '<p class="hccs-muted">' . esc_html__('Connect Cloudflare to deploy the thin inbound email Worker and route each enabled receiving inbox to WordPress. Your WordPress database remains the source of truth; Cloudflare only forwards raw email.', 'helpcenter-communication-suite') . '</p>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" class="hccs-form">';
+        echo '<input type="hidden" name="hccs_portal_action" value="save_integration">';
+        wp_nonce_field('hccs_portal_integration', 'hccs_portal_nonce');
+        echo '<label>' . esc_html__('Cloudflare API token', 'helpcenter-communication-suite') . '<input type="password" name="cloudflare_api_token" value="" autocomplete="new-password" placeholder="' . esc_attr($cloudflare_token_ready ? __('Already saved securely — leave blank to keep it', 'helpcenter-communication-suite') : __('Paste a scoped Cloudflare API token', 'helpcenter-communication-suite')) . '"></label>';
+        echo '<label>' . esc_html__('Cloudflare account ID', 'helpcenter-communication-suite') . '<input type="text" name="cloudflare_account_id" value="' . esc_attr((string) ($settings['cloudflare_account_id'] ?? '')) . '" maxlength="32" placeholder="32-character account ID"></label>';
+        echo '<label>' . esc_html__('Email domain', 'helpcenter-communication-suite') . '<input type="text" name="cloudflare_domain" value="' . esc_attr((string) ($settings['cloudflare_domain'] ?? '')) . '" placeholder="example.com"></label>';
+        echo '<label>' . esc_html__('Inbound Worker name', 'helpcenter-communication-suite') . '<input type="text" name="cloudflare_worker_name" value="' . esc_attr((string) ($settings['cloudflare_worker_name'] ?? 'hccs-email-ingress')) . '" maxlength="63"></label>';
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Save Cloudflare connection', 'helpcenter-communication-suite') . '</button></form>';
+        echo '<p class="hccs-muted">' . esc_html__('Token permissions: Workers Scripts Write on the account; Zone Read and DNS Edit / Email Routing Rules Write on the target zone. The token is encrypted in this site’s database and is never returned to the browser.', 'helpcenter-communication-suite') . '</p>';
+        echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" style="margin-top:14px"><input type="hidden" name="hccs_portal_action" value="connect_cloudflare">';
+        wp_nonce_field('hccs_portal_cloudflare_connect', 'hccs_portal_nonce');
+        echo '<button class="hccs-button" type="submit">' . esc_html__('Verify Cloudflare account and domain', 'helpcenter-communication-suite') . '</button></form>';
+        echo '<p><strong>' . esc_html__('Cloudflare connection:', 'helpcenter-communication-suite') . '</strong> ' . esc_html($cloudflare_connected ? __('Connected', 'helpcenter-communication-suite') : __('Not connected', 'helpcenter-communication-suite')) . ' · ';
+        echo '<strong>' . esc_html__('Inbound Worker:', 'helpcenter-communication-suite') . '</strong> ' . esc_html($worker_status) . '</p>';
+        if (!empty($settings['cloudflare_worker_url'])) {
+            echo '<p><strong>' . esc_html__('Worker URL:', 'helpcenter-communication-suite') . '</strong> <a href="' . esc_url((string) $settings['cloudflare_worker_url']) . '" target="_blank" rel="noopener noreferrer">' . esc_html((string) $settings['cloudflare_worker_url']) . '</a></p>';
+        }
+        if ($cloudflare_connected) {
+            echo '<h3>' . esc_html__('Current MX records', 'helpcenter-communication-suite') . '</h3>';
+            if ($mx_records) {
+                echo '<div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Mail domain', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('MX destination', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Priority', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+                foreach ($mx_records as $record) {
+                    echo '<tr><td>' . esc_html((string) ($record['name'] ?? '')) . '</td><td>' . esc_html((string) ($record['target'] ?? '')) . '</td><td>' . esc_html((string) ($record['priority'] ?? 0)) . '</td></tr>';
+                }
+                echo '</tbody></table></div>';
+            } else {
+                echo '<p class="hccs-muted">' . esc_html__('No MX records were returned by Cloudflare, or the zone has not been configured for email routing.', 'helpcenter-communication-suite') . '</p>';
+            }
+            if ($external_mx) {
+                echo '<div class="hccs-notice error"><strong>' . esc_html__('Existing external mail routing detected.', 'helpcenter-communication-suite') . '</strong> ' . esc_html__('Enabling Cloudflare Email Routing changes inbound MX routing for the whole domain, not just these inboxes. If Google Workspace, Microsoft 365 or another provider currently receives email for this domain, stop and plan the migration before continuing.', 'helpcenter-communication-suite') . '</div>';
+            }
+            echo '<form method="post" action="' . esc_url(home_url('/control/?view=integration')) . '" class="hccs-form" style="margin-top:18px">';
+            echo '<input type="hidden" name="hccs_portal_action" value="setup_cloudflare_inbound">';
+            wp_nonce_field('hccs_portal_cloudflare_setup', 'hccs_portal_nonce');
+            echo '<label class="hccs-checks"><input type="checkbox" name="confirm_cloudflare_dns_change" value="1" required> ' . esc_html__('I understand that enabling Cloudflare Email Routing may change MX records and affect all inbound email addresses on this domain. I have checked the current MX records and approve the change.', 'helpcenter-communication-suite') . '</label>';
+            echo '<button class="hccs-button" type="submit">' . esc_html__('Deploy Worker and configure receiving inbox routes', 'helpcenter-communication-suite') . '</button></form>';
+            echo '<p class="hccs-muted">' . esc_html__('The setup wizard creates routes only for active receiving inboxes on the domain above. Existing non-Worker routing rules are not overwritten; conflicts are reported for review.', 'helpcenter-communication-suite') . '</p>';
+        }
+        echo '</section>';
+
+        echo '<section class="hccs-panel"><h2>' . esc_html__('4. What happens when an SMTP plugin is already installed?', 'helpcenter-communication-suite') . '</h2>';
+        echo '<ol class="hccs-muted">';
+        echo '<li>' . esc_html__('One supported SMTP plugin is active: Automatic mode detects it and reuses it through wp_mail(). Keep its existing server, port, encryption and credentials; the Communication Suite does not overwrite them.', 'helpcenter-communication-suite') . '</li>';
+        echo '<li>' . esc_html__('No SMTP plugin is active: Automatic mode uses the SMTP2GO API when its key is saved. Otherwise the outbound transport remains unconfigured and customer replies stay queued/failed closed.', 'helpcenter-communication-suite') . '</li>';
+        echo '<li>' . esc_html__('More than one SMTP plugin is active: disable duplicate mailers first, then send a test email. Competing wp_mail() hooks can cause unpredictable routing.', 'helpcenter-communication-suite') . '</li>';
+        echo '<li>' . esc_html__('Cloudflare inbound is separate from outbound SMTP. You can keep your existing outbound SMTP plugin and still use Cloudflare only for inbound email routing.', 'helpcenter-communication-suite') . '</li>';
+        echo '</ol></section>';
     }
 
     /** Export a bounded audit snapshot with spreadsheet-formula neutralization. */
