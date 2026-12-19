@@ -2,6 +2,10 @@
 
 ## 0.1.3 — Unreleased
 
+- Automatically revoke all Communication Suite sessions when a user's WordPress password is changed or reset, or the account is deleted.
+- Add database integration coverage proving password changes invalidate both admin- and agent-scoped sessions.
+
+
 - Added the dedicated scoped-session storage schema and opaque bearer-token primitives, including hashed token persistence, expiry, role revalidation, scoped revocation and per-user session revocation. These primitives are not yet wired into portal/REST/attachment request authentication; the existing login compatibility path remains active until that coordinated migration is complete.
 - Added database integration coverage for token hashing, scope enforcement, resolution and revocation.
 - Hardened standalone portal login so credentials are authenticated and the requested admin/agent area is authorized before a WordPress compatibility cookie is issued; rejected area access no longer calls `wp_logout()` or terminates an existing session. Dedicated Communication Suite session isolation remains a separate implementation milestone.
