@@ -37,7 +37,7 @@ final class HCCS_Audit_Admin {
      * Verify HMAC-SHA256 links in audit_id order. Pre-existing rows without
      * hashes are reported as legacy and are not represented as verified.
      */
-    private static function verify_chain(): array {
+    public static function verify_chain(): array {
         global $wpdb;
         $table = $wpdb->prefix . 'hccs_audit';
         $rows = $wpdb->get_results(
