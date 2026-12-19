@@ -1820,6 +1820,37 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     }
 
 
+    public function test_admin_and_agent_workspace_permissions_are_separated(): void {
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_id = self::factory()->user->create(array('role' => 'subscriber'));
+        $agent = get_user_by('id', $agent_id);
+        $agent->add_cap('hc_agent_portal_access');
+        $admin = get_user_by('id', $admin_id);
+        try {
+            $this->assertTrue(HCCS_Authorization::can_manage_suite($admin));
+            $this->assertFalse(HCCS_Authorization::can_access_agent_workspace($admin), 'Administrator status alone must not grant the customer-email agent desk.');
+            $this->assertTrue(HCCS_Authorization::can_access_internal_messaging($admin), 'Supervisors must retain staff group-chat access.');
+
+            wp_set_current_user($admin_id);
+            $this->assertTrue(HCCS_REST::admin_permission());
+            $this->assertFalse(HCCS_REST::agent_permission());
+            $this->assertTrue(HCCS_REST::internal_messaging_permission());
+
+            $this->assertFalse(HCCS_Authorization::can_manage_suite($agent));
+            $this->assertTrue(HCCS_Authorization::can_access_agent_workspace($agent));
+            $this->assertTrue(HCCS_Authorization::can_access_internal_messaging($agent));
+
+            wp_set_current_user($agent_id);
+            $this->assertFalse(HCCS_REST::admin_permission());
+            $this->assertTrue(HCCS_REST::agent_permission());
+            $this->assertTrue(HCCS_REST::internal_messaging_permission());
+        } finally {
+            wp_set_current_user(0);
+            wp_delete_user($admin_id);
+            wp_delete_user($agent_id);
+        }
+    }
+
     public function test_supervisor_group_chat_membership_message_notifications_and_revocation(): void {
         global $wpdb;
         add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access' => true));
