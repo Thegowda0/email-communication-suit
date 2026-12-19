@@ -2278,4 +2278,147 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+
+    public function test_supervisor_queue_and_manual_assignment_round_trip_preserves_agent_boundaries(): void {
+        global $wpdb;
+        $role = 'hccs_assignment_test_agent';
+        add_role($role, 'Communication Suite Assignment Test Agent', array('read' => true, 'hc_agent_portal_access' => true));
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_one_id = self::factory()->user->create(array('role' => $role));
+        $agent_two_id = self::factory()->user->create(array('role' => $role));
+        $customer_id = self::factory()->user->create(array('role' => 'subscriber'));
+        $inbox_id = 0;
+        $thread_ids = array();
+
+        try {
+            wp_set_current_user($admin_id);
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'assignment-' . strtolower(wp_generate_password(12, false, false)) . '@example.net',
+                'display_name' => 'Manual assignment integration test',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'manual',
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+
+            $now = current_time('mysql', true);
+            $fixtures = array(
+                array('customer_email' => 'unassigned@example.net', 'subject' => 'Unassigned queue fixture', 'assigned_user_id' => null, 'status' => 'open'),
+                array('customer_email' => 'assigned@example.net', 'subject' => 'Assigned agent fixture', 'assigned_user_id' => $agent_one_id, 'status' => 'open'),
+                array('customer_email' => 'closed@example.net', 'subject' => 'Closed fixture', 'assigned_user_id' => $agent_one_id, 'status' => 'closed'),
+            );
+            foreach ($fixtures as $fixture) {
+                $inserted = $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                    'customer_email' => $fixture['customer_email'],
+                    'customer_name' => '',
+                    'subject' => $fixture['subject'],
+                    'inbox_id' => $inbox_id,
+                    'assigned_user_id' => $fixture['assigned_user_id'],
+                    'assigned_team_id' => null,
+                    'status' => $fixture['status'],
+                    'priority' => 'normal',
+                    'last_message_at' => $now,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ));
+                $this->assertSame(1, $inserted);
+                $thread_ids[] = (int) $wpdb->insert_id;
+            }
+
+            $unassigned = HCCS_Threads::for_admin('unassigned');
+            $unassigned_ids = array_map('intval', array_column($unassigned, 'thread_id'));
+            $this->assertContains($thread_ids[0], $unassigned_ids);
+            $this->assertNotContains($thread_ids[1], $unassigned_ids);
+            $this->assertNotContains($thread_ids[2], $unassigned_ids);
+
+            $open = HCCS_Threads::for_admin('open');
+            $open_ids = array_map('intval', array_column($open, 'thread_id'));
+            $this->assertContains($thread_ids[0], $open_ids);
+            $this->assertContains($thread_ids[1], $open_ids);
+            $this->assertNotContains($thread_ids[2], $open_ids);
+
+            $closed = HCCS_Threads::for_admin('closed');
+            $closed_ids = array_map('intval', array_column($closed, 'thread_id'));
+            $this->assertContains($thread_ids[2], $closed_ids);
+            $this->assertNotContains($thread_ids[0], $closed_ids);
+
+            wp_set_current_user($agent_one_id);
+            $forbidden = HCCS_Threads::assign_to_agent($thread_ids[0], $agent_one_id);
+            $this->assertWPError($forbidden);
+            $this->assertSame('hccs_assignment_forbidden', $forbidden->get_error_code());
+
+            wp_set_current_user($admin_id);
+            $invalid_agent = HCCS_Threads::assign_to_agent($thread_ids[0], $customer_id);
+            $this->assertWPError($invalid_agent);
+            $this->assertSame('hccs_assignment_agent_invalid', $invalid_agent->get_error_code());
+
+            $first = HCCS_Threads::assign_to_agent($thread_ids[0], $agent_two_id);
+            $this->assertIsArray($first);
+            $this->assertTrue($first['changed']);
+            $this->assertSame($agent_two_id, (int) $first['assigned_user_id']);
+
+            $unchanged = HCCS_Threads::assign_to_agent($thread_ids[0], $agent_two_id);
+            $this->assertIsArray($unchanged);
+            $this->assertFalse($unchanged['changed']);
+
+            $reassigned = HCCS_Threads::assign_to_agent($thread_ids[0], $agent_one_id);
+            $this->assertIsArray($reassigned);
+            $this->assertTrue($reassigned['changed']);
+            $this->assertSame($agent_two_id, (int) $reassigned['previous_user_id']);
+            $this->assertSame($agent_one_id, (int) $reassigned['assigned_user_id']);
+
+            $saved_owner = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT assigned_user_id FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_ids[0]
+            ));
+            $this->assertSame($agent_one_id, $saved_owner);
+
+            wp_set_current_user($agent_one_id);
+            $agent_open = HCCS_Threads::for_agent($agent_one_id, 'assigned');
+            $agent_open_ids = array_map('intval', array_column($agent_open, 'thread_id'));
+            $this->assertContains($thread_ids[0], $agent_open_ids);
+            $this->assertContains($thread_ids[1], $agent_open_ids);
+
+            $agent_two_open = HCCS_Threads::for_agent($agent_two_id, 'assigned');
+            $agent_two_open_ids = array_map('intval', array_column($agent_two_open, 'thread_id'));
+            $this->assertNotContains($thread_ids[0], $agent_two_open_ids);
+            $this->assertNotContains($thread_ids[1], $agent_two_open_ids);
+
+            $closed_assignment = HCCS_Threads::assign_to_agent($thread_ids[2], $agent_two_id);
+            $this->assertWPError($closed_assignment);
+            $this->assertSame('hccs_thread_not_assignable', $closed_assignment->get_error_code());
+
+            wp_set_current_user($admin_id);
+            $unassigned_result = HCCS_Threads::assign_to_agent($thread_ids[0], 0);
+            $this->assertIsArray($unassigned_result);
+            $this->assertTrue($unassigned_result['changed']);
+            $this->assertSame(0, (int) $unassigned_result['assigned_user_id']);
+            $saved_unassigned = $wpdb->get_var($wpdb->prepare(
+                "SELECT assigned_user_id FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_ids[0]
+            ));
+            $this->assertNull($saved_unassigned);
+            $after_unassign = HCCS_Threads::for_admin('unassigned');
+            $after_unassign_ids = array_map('intval', array_column($after_unassign, 'thread_id'));
+            $this->assertContains($thread_ids[0], $after_unassign_ids);
+        } finally {
+            wp_set_current_user(0);
+            if ($thread_ids) {
+                foreach ($thread_ids as $thread_id) {
+                    $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+                }
+            }
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            wp_delete_user($admin_id);
+            wp_delete_user($agent_one_id);
+            wp_delete_user($agent_two_id);
+            wp_delete_user($customer_id);
+            remove_role($role);
+        }
+    }
+
 }
