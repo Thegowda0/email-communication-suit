@@ -16,7 +16,7 @@ The agent directory is read-only with respect to WordPress account creation and 
 
 ## Active and inactive behavior
 
-Deactivating a team or pool is reversible and preserves its memberships and inbox route references. A route attached to an inactive team or named pool remains visible in /control/, but automatic assignment pauses while that target is inactive. Reactivating the target resumes its existing route. Pool keys remain stable when the display name changes so inboxes do not lose their routing reference.
+Deactivating a team or pool is reversible and preserves its memberships and inbox route references. A route attached to an inactive team or named pool remains visible in /control/, but automatic assignment pauses while that target is inactive. Inactive teams are also excluded from Shared Pool candidate selection, so their members cannot bypass a deactivation through another inbox's shared route. Reactivating the target resumes its existing route. Pool keys remain stable when the display name changes so inboxes do not lose their routing reference.
 
 Changing a route or membership affects future automatic assignment only. It does not move existing conversations. Manual assignment overrides continue to take precedence until a supervisor changes the conversation assignment.
 

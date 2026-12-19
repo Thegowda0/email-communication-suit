@@ -1588,7 +1588,28 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $pool_id = 0;
         $team_inbox_id = 0;
         $pool_inbox_id = 0;
+        $shared_inbox_id = 0;
+        $thread_ids = array();
         $pool_key = 'management-pool-' . strtolower(wp_generate_password(8, false, false));
+
+        $create_test_thread = static function (int $inbox_id) use ($wpdb): int {
+            $now = current_time('mysql', true);
+            $inserted = $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                'customer_email' => 'route-check-' . strtolower(wp_generate_uuid4()) . '@example.net',
+                'customer_name' => 'Route Check',
+                'subject' => 'Inactive route test',
+                'inbox_id' => $inbox_id,
+                'assigned_user_id' => null,
+                'assigned_team_id' => null,
+                'assignment_locked' => 0,
+                'status' => 'open',
+                'priority' => 'normal',
+                'last_message_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ));
+            return $inserted ? (int) $wpdb->insert_id : 0;
+        };
 
         try {
             $team_id = HCCS_Teams::create(array('team_name' => 'Initial Team ' . wp_generate_password(5, false, false)));
@@ -1612,6 +1633,31 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $members = HCCS_Teams::members((int) $team_id);
             $this->assertCount(1, $members);
             $this->assertSame(4, (int) $members[0]['max_open_threads'], 'Team workload override must survive a team rename/deactivation.');
+            $this->assertTrue(HCCS_Teams::set_agent_presence($agent_id, 'available', 20));
+
+            $team_thread_id = $create_test_thread($team_inbox_id);
+            $this->assertGreaterThan(0, $team_thread_id);
+            $thread_ids[] = $team_thread_id;
+            $team_assignment = HCCS_Teams::assign_thread($team_thread_id);
+            $this->assertIsArray($team_assignment);
+            $this->assertFalse($team_assignment['assigned']);
+            $this->assertSame('team_inactive', $team_assignment['reason']);
+
+            $shared_inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'shared-route-' . strtolower(wp_generate_password(8, false, false)) . '@example.net',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'shared_pool',
+            ));
+            $this->assertNotWPError($shared_inbox);
+            $shared_inbox_id = (int) $shared_inbox['inbox_id'];
+            $shared_thread_id = $create_test_thread($shared_inbox_id);
+            $this->assertGreaterThan(0, $shared_thread_id);
+            $thread_ids[] = $shared_thread_id;
+            $shared_assignment = HCCS_Teams::assign_thread($shared_thread_id);
+            $this->assertIsArray($shared_assignment);
+            $this->assertFalse($shared_assignment['assigned']);
+            $this->assertSame('no_available_capacity', $shared_assignment['reason'], 'Inactive-team members must not be selected through Shared Pool routing.');
 
             $duplicate = HCCS_Teams::create(array('team_name' => 'Duplicate Name ' . wp_generate_password(4, false, false)));
             $this->assertNotWPError($duplicate);
@@ -1645,10 +1691,24 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertCount(1, $pool_data);
             $this->assertSame('Renamed Pool', $pool_data[0]['pool_name']);
             $this->assertSame(1, (int) $pool_data[0]['member_count']);
+            $pool_thread_id = $create_test_thread($pool_inbox_id);
+            $this->assertGreaterThan(0, $pool_thread_id);
+            $thread_ids[] = $pool_thread_id;
+            $pool_assignment = HCCS_Teams::assign_thread($pool_thread_id);
+            $this->assertIsArray($pool_assignment);
+            $this->assertFalse($pool_assignment['assigned']);
+            $this->assertSame('pool_not_configured', $pool_assignment['reason']);
             $this->assertTrue(HCCS_Teams::save_pool_member($pool_key, $agent_id, false), 'Supervisors can maintain membership while a pool is inactive.');
             $this->assertTrue(HCCS_Teams::update_pool($pool_key, 'Renamed Pool', 'active'));
             $this->assertTrue(HCCS_Teams::is_active_pool($pool_key));
         } finally {
+            foreach ($thread_ids as $thread_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($shared_inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $shared_inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $shared_inbox_id), array('%d'));
+            }
             if ($team_inbox_id) {
                 $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $team_inbox_id), array('%d'));
                 $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $team_inbox_id), array('%d'));

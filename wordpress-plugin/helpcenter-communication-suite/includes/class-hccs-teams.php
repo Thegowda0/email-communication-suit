@@ -425,6 +425,7 @@ final class HCCS_Teams {
         $routes = $wpdb->prefix . 'hccs_routes';
         $presence = $wpdb->prefix . 'hccs_agent_presence';
         $members = $wpdb->prefix . 'hccs_team_members';
+        $team_table = $wpdb->prefix . 'hccs_teams';
         $now = current_time('mysql', true);
 
         $wpdb->query('START TRANSACTION');
@@ -513,6 +514,7 @@ final class HCCS_Teams {
                          WHERE active_t.assigned_user_id=tm.user_id
                            AND active_t.status NOT IN ('closed','archived')) AS open_count
                  FROM {$members} tm
+                 INNER JOIN {$team_table} active_team ON active_team.team_id=tm.team_id AND active_team.status='active'
                  INNER JOIN {$presence} ap ON ap.user_id=tm.user_id
                  WHERE tm.is_eligible=1 AND ap.availability_status='available'
                  GROUP BY tm.user_id, ap.max_open_threads, ap.last_assigned_at

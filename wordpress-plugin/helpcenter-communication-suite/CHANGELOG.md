@@ -6,6 +6,7 @@
 - Expose existing agent membership controls for team-manager status, automatic-assignment eligibility and per-team open-thread capacity overrides.
 - Add authenticated REST edit endpoints for teams and pools, plus database regression coverage for status changes, route-reference preservation, pool-key stability, membership retention and duplicate team names.
 - Keep agent identity and HelpCenter roles authoritative in the existing HelpCenter user system; the Communication Suite only manages email-team membership, email availability and email workload limits.
+- Exclude inactive team memberships from Shared Pool routing candidates. Repair the authenticated pool-edit route registration and add assignment-level tests for inactive team, shared-pool and named-pool routes.
 
 
 ## 0.2.2 — 2026-12-19
