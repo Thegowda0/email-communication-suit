@@ -2004,4 +2004,49 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     }
 
 
+    public function test_scoped_rest_authentication_enforces_origin_and_nonce(): void {
+        global $wpdb;
+        $user_id = self::factory()->user->create(array('role' => 'administrator'));
+        $session = HCCS_Sessions::create((int) $user_id, 'admin', false);
+        $this->assertTrue(is_array($session));
+
+        $old_uri = $_SERVER['REQUEST_URI'] ?? null;
+        $old_method = $_SERVER['REQUEST_METHOD'] ?? null;
+        $old_origin = $_SERVER['HTTP_ORIGIN'] ?? null;
+        $old_nonce = $_SERVER['HTTP_X_WP_NONCE'] ?? null;
+        $old_cookies = $_COOKIE;
+        try {
+            wp_set_current_user((int) $user_id);
+            $_COOKIE = array('hccs_admin_session' => $session['token']);
+            $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/admin/inboxes';
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_SERVER['HTTP_ORIGIN'] = home_url('/');
+            $_SERVER['HTTP_X_WP_NONCE'] = wp_create_nonce('wp_rest');
+
+            $accepted = HCCS_Session_Auth::authenticate_rest_session(null);
+            $this->assertTrue($accepted === true);
+
+            $_SERVER['HTTP_ORIGIN'] = 'https://attacker.invalid';
+            $rejected_origin = HCCS_Session_Auth::authenticate_rest_session(null);
+            $this->assertWPError($rejected_origin);
+            $this->assertSame('hccs_csrf_origin', $rejected_origin->get_error_code());
+
+            $_SERVER['HTTP_ORIGIN'] = home_url('/');
+            $_SERVER['HTTP_X_WP_NONCE'] = 'invalid-nonce';
+            $rejected_nonce = HCCS_Session_Auth::authenticate_rest_session(null);
+            $this->assertWPError($rejected_nonce);
+            $this->assertSame('hccs_csrf_nonce', $rejected_nonce->get_error_code());
+        } finally {
+            if ($old_uri === null) unset($_SERVER['REQUEST_URI']); else $_SERVER['REQUEST_URI'] = $old_uri;
+            if ($old_method === null) unset($_SERVER['REQUEST_METHOD']); else $_SERVER['REQUEST_METHOD'] = $old_method;
+            if ($old_origin === null) unset($_SERVER['HTTP_ORIGIN']); else $_SERVER['HTTP_ORIGIN'] = $old_origin;
+            if ($old_nonce === null) unset($_SERVER['HTTP_X_WP_NONCE']); else $_SERVER['HTTP_X_WP_NONCE'] = $old_nonce;
+            $_COOKIE = $old_cookies;
+            wp_set_current_user(0);
+            $wpdb->delete($wpdb->prefix . 'hccs_sessions', array('user_id' => (int) $user_id), array('%d'));
+            wp_delete_user((int) $user_id);
+        }
+    }
+
+
 }
