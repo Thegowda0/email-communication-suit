@@ -1,0 +1,101 @@
+<?php
+/**
+ * Dependency-free behavioral coverage for the staging readiness WP-CLI command.
+ */
+namespace WP_CLI\\Utils {
+    function format_items($format, $items, $fields): void {
+        $GLOBALS['hccs_readiness_table_output'] = array($format, $items, $fields);
+    }
+}
+namespace {
+    define('ABSPATH', __DIR__ . '/');
+    define('WP_CLI', true);
+    define('HCCS_SMTP2GO_API_KEY', 'test-api-key-not-used');
+    define('HCCS_INBOUND_WEBHOOK_SECRET', str_repeat('i', 40));
+    define('HCCS_SMTP2GO_WEBHOOK_TOKEN', str_repeat('w', 40));
+
+    final class WP_CLI {
+        public static array $commands = array();
+        public static array $lines = array();
+        public static array $errors = array();
+        public static array $warnings = array();
+        public static function add_command(string $name, $callback): void { self::$commands[$name] = $callback; }
+        public static function line(string $line): void { self::$lines[] = $line; }
+        public static function error(string $message): void { self::$errors[] = $message; throw new \\RuntimeException($message); }
+        public static function warning(string $message): void { self::$warnings[] = $message; }
+    }
+
+    final class HCCS_Readiness_Test_WPDB {
+        public string $prefix = 'wp_';
+        public array $tables = array(
+            'wp_hccs_inboxes', 'wp_hccs_threads', 'wp_hccs_messages',
+            'wp_hccs_outbox', 'wp_hccs_sender_verifications', 'wp_hccs_delivery_events'
+        );
+        public int $receiving_count = 1;
+        public int $verified_count = 1;
+        public int $writes = 0;
+        public function esc_like(string $value): string { return $value; }
+        public function prepare(string $query, ...$args): string {
+            foreach ($args as $arg) {
+                $replacement = is_int($arg) ? (string) $arg : "'" . addslashes((string) $arg) . "'";
+                $query = preg_replace('/%[sd]/', $replacement, $query, 1);
+            }
+            return $query;
+        }
+        public function get_var(string $query) {
+            if (preg_match("/SHOW TABLES LIKE '([^']+)'/", $query, $match)) {
+                return in_array($match[1], $this->tables, true) ? $match[1] : null;
+            }
+            if (stripos($query, 'SELECT COUNT(*)') === 0 && preg_match('/FROM\\s+([a-zA-Z0-9_]+)/i', $query, $match)) {
+                if ($match[1] === 'wp_hccs_inboxes') return $this->receiving_count;
+                if ($match[1] === 'wp_hccs_sender_verifications') return $this->verified_count;
+                return 0;
+            }
+            throw new \\RuntimeException('Unexpected query in read-only readiness test: ' . $query);
+        }
+        public function query(string $query): int { $this->writes++; return 1; }
+    }
+
+    function wp_next_scheduled(string $hook) {
+        return !empty($GLOBALS['hccs_readiness_scheduled'][$hook]) ? time() + 60 : false;
+    }
+    function hccs_readiness_assert(bool $condition, string $message): void {
+        if (!$condition) { fwrite(STDERR, 'FAIL: ' . $message . "\\n"); exit(1); }
+    }
+
+    $GLOBALS['wpdb'] = new HCCS_Readiness_Test_WPDB();
+    $GLOBALS['hccs_readiness_scheduled'] = array(
+        'hccs_process_outbox' => true,
+        'hccs_reconcile_delivery_events' => true,
+    );
+    require_once dirname(__DIR__) . '/includes/class-hccs-readiness-cli.php';
+    HCCS_Readiness_CLI::init();
+    hccs_readiness_assert(isset(WP_CLI::$commands['hccs readiness']), 'the readiness command is registered when WP-CLI is available');
+
+    HCCS_Readiness_CLI::run(array(), array('format' => 'json'));
+    $pass = json_decode(end(WP_CLI::$lines), true);
+    hccs_readiness_assert(is_array($pass) && $pass['ready'] === true, 'complete local prerequisites return ready=true');
+    hccs_readiness_assert($pass['failed'] === 0 && $pass['warnings'] === 1, 'only cron execution remains a warning');
+    hccs_readiness_assert($GLOBALS['wpdb']->writes === 0, 'the command performs no database writes');
+    hccs_readiness_assert(count(WP_CLI::$warnings) === 1, 'the cron caveat is surfaced as a warning');
+
+    HCCS_Readiness_CLI::run(array(), array('format' => 'table'));
+    hccs_readiness_assert(isset($GLOBALS['hccs_readiness_table_output']), 'table output uses WP-CLI formatter');
+    hccs_readiness_assert(str_contains(end(WP_CLI::$lines), 'READY FOR CONTROLLED STAGING'), 'table output includes the readiness summary');
+
+    $GLOBALS['wpdb']->tables = array_values(array_diff($GLOBALS['wpdb']->tables, array('wp_hccs_inboxes')));
+    $GLOBALS['wpdb']->receiving_count = 0;
+    $GLOBALS['wpdb']->verified_count = 0;
+    try {
+        HCCS_Readiness_CLI::run(array(), array('format' => 'json'));
+        hccs_readiness_assert(false, 'blocking prerequisites cause a non-zero WP-CLI error');
+    } catch (\\RuntimeException $error) {
+        $fail = json_decode(end(WP_CLI::$lines), true);
+        hccs_readiness_assert(is_array($fail) && $fail['ready'] === false, 'missing tables/inbox/sender are reported as not ready');
+        hccs_readiness_assert($fail['failed'] >= 3, 'all blocking conditions are counted');
+        hccs_readiness_assert(count(WP_CLI::$errors) === 1, 'blocking conditions call WP_CLI::error');
+    }
+    hccs_readiness_assert($GLOBALS['wpdb']->writes === 0, 'failure reporting also remains read-only');
+
+    echo "Readiness CLI smoke tests passed (11 assertions).\\n";
+}

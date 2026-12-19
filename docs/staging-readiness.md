@@ -34,3 +34,7 @@ Only after the preflight has no blockers:
 6. Record timestamps, provider event IDs and message/thread IDs; redact email addresses and all credentials from shared logs.
 
 Do not run this test against production customer inboxes. This checklist is not authorization to send email; obtain explicit approval for the test recipient and send action first.
+
+## Automated command coverage
+
+The CI suite runs `tests/readiness-cli-smoke.php`. It verifies WP-CLI command registration, successful JSON/table output, cron warning behavior, blocking prerequisite counts and the non-mutating database boundary. It uses a local WordPress database stub and does not require a live WP-CLI installation or provider credentials.

@@ -34,6 +34,8 @@ jobs:
         run: php wordpress-plugin/helpcenter-communication-suite/tests/retention-policy-smoke.php
       - name: Run portal login isolation smoke tests
         run: php wordpress-plugin/helpcenter-communication-suite/tests/portal-login-isolation-smoke.php
+      - name: Run staging readiness CLI smoke tests
+        run: php wordpress-plugin/helpcenter-communication-suite/tests/readiness-cli-smoke.php
       - name: Install WordPress test suite
         run: |
           curl -fsSL https://raw.githubusercontent.com/wp-cli/scaffold-command/master/templates/install-wp-tests.sh -o /tmp/install-wp-tests.sh
