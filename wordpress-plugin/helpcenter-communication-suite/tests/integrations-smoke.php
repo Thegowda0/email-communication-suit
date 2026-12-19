@@ -110,8 +110,10 @@ function hccs_integrations_assert(bool $condition, string $message): void {
     }
 }
 final class WP_Error {
+    private string $code;
     private string $message;
-    public function __construct($code = '', $message = '') { $this->message = (string) $message; }
+    public function __construct($code = '', $message = '') { $this->code = (string) $code; $this->message = (string) $message; }
+    public function get_error_code() { return $this->code; }
     public function get_error_message() { return $this->message; }
 }
 final class HCCS_Inboxes {
