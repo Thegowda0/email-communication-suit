@@ -2115,7 +2115,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
 
     public function test_attachment_download_permissions_enforce_assignment_and_internal_participation(): void {
         global $wpdb;
-        add_role('hccs_attachment_test_agent', 'Attachment Test Agent', array('read' => true, 'hc_agent_portal_access' => true));
+        add_role('hccs_attachment_test_agent', 'Attachment Test Agent', array('read' => true, 'hc_agent_portal_access' => true, 'hck_reply_tickets' => true));
         $agent_one = self::factory()->user->create(array('role' => 'hccs_attachment_test_agent'));
         $agent_two = self::factory()->user->create(array('role' => 'hccs_attachment_test_agent'));
         $outsider = self::factory()->user->create(array('role' => 'hccs_attachment_test_agent'));
@@ -2386,6 +2386,26 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertNotContains($thread_ids[1], $agent_two_open_ids);
 
             wp_set_current_user($admin_id);
+            $agent_close = HCCS_Threads::close_for_agent($thread_ids[1], $agent_one_id);
+            $this->assertIsArray($agent_close);
+            $this->assertTrue($agent_close['changed']);
+            $this->assertSame('closed', $agent_close['status']);
+
+            $wrong_owner_close = HCCS_Threads::close_for_agent($thread_ids[0], $agent_two_id);
+            $this->assertWPError($wrong_owner_close);
+            $this->assertSame('hccs_close_forbidden', $wrong_owner_close->get_error_code());
+
+            wp_set_current_user($admin_id);
+            $admin_reopen = HCCS_Threads::reopen_for_admin($thread_ids[1]);
+            $this->assertIsArray($admin_reopen);
+            $this->assertTrue($admin_reopen['changed']);
+            $this->assertSame('open', $admin_reopen['status']);
+            $reopened_status = $wpdb->get_var($wpdb->prepare(
+                "SELECT status FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_ids[1]
+            ));
+            $this->assertSame('open', $reopened_status);
+
             $closed_assignment = HCCS_Threads::assign_to_agent($thread_ids[2], $agent_two_id);
             $this->assertWPError($closed_assignment);
             $this->assertSame('hccs_thread_not_assignable', $closed_assignment->get_error_code());
