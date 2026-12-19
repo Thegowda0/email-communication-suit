@@ -314,7 +314,7 @@ final class HCCS_Admin {
     }
 
     /** Transactional retry primitive, kept separate for integration testing. */
-    private static function retry_delivery_record(int $outbox_id): string {
+    public static function retry_delivery_record(int $outbox_id): string {
         global $wpdb;
         $table = $wpdb->prefix . 'hccs_outbox';
         $message_table = $wpdb->prefix . 'hccs_messages';
