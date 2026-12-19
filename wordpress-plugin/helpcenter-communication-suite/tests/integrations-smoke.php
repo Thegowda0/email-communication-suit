@@ -37,6 +37,7 @@ function wp_remote_retrieve_body($response) { return (string) ($response['body']
 function is_wp_error($thing) { return $thing instanceof WP_Error; }
 function wp_strip_all_tags($text) { return strip_tags((string) $text); }
 function wp_tempnam($name = '') { return tempnam(sys_get_temp_dir(), 'hccs-'); }
+function wp_generate_password($length = 12, $special = true, $extra = false) { return str_repeat('A', (int) $length); }
 function wp_remote_post($url, $args) {
     $GLOBALS['hccs_test_http'][] = array('url' => $url, 'args' => $args);
     if (str_ends_with($url, '/webhook/view')) {
@@ -55,6 +56,27 @@ function wp_remote_post($url, $args) {
 }
 function wp_remote_request($url, $args) {
     $GLOBALS['hccs_test_http'][] = array('url' => $url, 'args' => $args);
+    if (str_ends_with($url, '/user/tokens/verify')) {
+        return array('response' => array('code' => 200), 'body' => '{"success":true,"result":{"status":"active"}}');
+    }
+    if (str_ends_with($url, '/accounts/0123456789abcdef0123456789abcdef')) {
+        return array('response' => array('code' => 200), 'body' => '{"success":true,"result":{"id":"0123456789abcdef0123456789abcdef","name":"Test Cloudflare Account"}}');
+    }
+    if (strpos($url, '/zones?name=example.test') !== false) {
+        return array('response' => array('code' => 200), 'body' => '{"success":true,"result":[{"id":"fedcba9876543210fedcba9876543210","name":"example.test","account":{"id":"0123456789abcdef0123456789abcdef"}}]}');
+    }
+    if (str_ends_with($url, '/workers/subdomain')) {
+        return array('response' => array('code' => 200), 'body' => '{"success":true,"result":{"subdomain":"test-account"}}');
+    }
+    if (strpos($url, '/dns_records?type=MX') !== false || str_ends_with($url, '/email/routing/rules')) {
+        return array('response' => array('code' => 200), 'body' => '{"success":true,"result":[]}');
+    }
+    if (str_ends_with($url, '/email/routing/dns')) {
+        return array('response' => array('code' => 200), 'body' => '{"success":true,"result":{"enabled":true,"status":"ready"}}');
+    }
+    if (strpos($url, '/workers/scripts/hccs-email-ingress') !== false) {
+        return array('response' => array('code' => 200), 'body' => '{"success":true,"result":{"id":"worker-version-1"}}');
+    }
     return array('response' => array('code' => 200), 'body' => '{"success":true,"result":[]}');
 }
 function wp_remote_get($url, $args = array()) {
@@ -85,6 +107,20 @@ final class HCCS_Inboxes {
     public static array $audit = array();
     public static function audit($event, $object = '', $id = 0, $details = array()) {
         self::$audit[] = array($event, $object, $id, $details);
+    }
+}
+
+final class HCCS_Integration_Test_WPDB {
+    public string $prefix = 'wp_';
+    public function prepare($query, ...$args) {
+        foreach ($args as $arg) {
+            $value = is_int($arg) ? (string) $arg : "'" . addslashes((string) $arg) . "'";
+            $query = preg_replace('/%[ds]/', $value, $query, 1);
+        }
+        return $query;
+    }
+    public function get_col($query) {
+        return array('support@example.test');
     }
 }
 
@@ -171,4 +207,27 @@ hccs_integrations_assert(count($send_calls) === 1, 'direct SMTP2GO sends through
 $send_args = json_decode($send_calls[0]['args']['body'], true);
 hccs_integrations_assert(($send_args['attachments'][0]['fileblob'] ?? '') === base64_encode('attachment bytes'), 'direct SMTP2GO transport encodes attachments for the provider');
 
-echo "Integration smoke tests passed (24 assertions).\n";
+
+$GLOBALS['wpdb'] = new HCCS_Integration_Test_WPDB();
+$cf_connection = HCCS_Integrations::connect_cloudflare();
+hccs_integrations_assert(!is_wp_error($cf_connection) && $cf_connection['zone_id'] === 'fedcba9876543210fedcba9876543210', 'Cloudflare account token and matching zone connection are verified without changing DNS');
+$dns_before_confirmation = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return str_ends_with($call['url'], '/email/routing/dns'); }));
+hccs_integrations_assert(count($dns_before_confirmation) === 0, 'Cloudflare connection verification does not enable Email Routing or alter MX records');
+$no_consent = HCCS_Integrations::setup_cloudflare_email_routing(false);
+hccs_integrations_assert(is_wp_error($no_consent), 'Cloudflare Email Routing refuses to start without explicit DNS confirmation');
+$dns_after_refusal = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return str_ends_with($call['url'], '/email/routing/dns'); }));
+hccs_integrations_assert(count($dns_after_refusal) === 0, 'refusing DNS confirmation does not call the Cloudflare Email Routing enable endpoint');
+$cf_setup = HCCS_Integrations::setup_cloudflare_email_routing(true);
+hccs_integrations_assert(!is_wp_error($cf_setup) && $cf_setup['created'] === array('support@example.test'), 'confirmed setup deploys the inbound Worker and creates the matching receiving route');
+hccs_integrations_assert($cf_setup['worker_url'] === 'https://hccs-email-ingress.test-account.workers.dev', 'Worker URL is discovered and stored from the connected Cloudflare account');
+$worker_uploads = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return strpos($call['url'], '/workers/scripts/hccs-email-ingress') !== false && strtoupper((string) ($call['args']['method'] ?? 'GET')) === 'PUT'; }));
+hccs_integrations_assert(count($worker_uploads) === 2, 'Cloudflare setup uploads Worker module and installs its private HMAC secret');
+hccs_integrations_assert(strpos((string) $worker_uploads[0]['args']['body'], 'INBOUND_WORDPRESS_URL') !== false, 'Worker upload binds the authenticated WordPress inbound endpoint');
+$dns_changes = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return str_ends_with($call['url'], '/email/routing/dns'); }));
+hccs_integrations_assert(count($dns_changes) === 1, 'explicitly confirmed Cloudflare setup enables Email Routing exactly once');
+$route_calls = array_values(array_filter($GLOBALS['hccs_test_http'], static function ($call) { return str_ends_with($call['url'], '/email/routing/rules') && strtoupper((string) ($call['args']['method'] ?? 'GET')) === 'POST'; }));
+hccs_integrations_assert(count($route_calls) === 1, 'Cloudflare setup creates one route for each active receiving inbox on the selected domain');
+$route_payload = json_decode((string) $route_calls[0]['args']['body'], true);
+hccs_integrations_assert(($route_payload['matchers'][0]['value'] ?? '') === 'support@example.test' && ($route_payload['actions'][0]['type'] ?? '') === 'worker', 'the receiving address is routed to the deployed Worker');
+
+echo "Integration smoke tests passed (33 assertions).\n";
