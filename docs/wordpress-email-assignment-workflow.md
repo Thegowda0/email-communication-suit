@@ -86,3 +86,16 @@ The REST list endpoints accept `page` (minimum 1) and `per_page` (10, 25 or 50),
 Agents can save and reuse their own inbox filters from `/workspace/`; supervisors can do the same in `/control/?view=conversations`. A saved view captures search text, priority, sort order and the date range. Applying a saved view restores those filters and starts at the first page. Each user can save up to 10 views in each workspace; a view is updated when a new view is saved under the same normalized name.
 
 Saved views are held in WordPress user metadata, with separate `agent` and `admin` keys. They are not shared among agents, do not alter inbox routing or assignment, and require the corresponding existing agent-workspace or supervisor permission. No database schema change is required.
+
+## End-to-end lifecycle integration test
+
+The WordPress database integration suite includes `test_end_to_end_inbound_agent_reply_smtp_delivery_customer_reply_and_closure`. It exercises a complete email support lifecycle against the WordPress persistence layer:
+
+1. A signed raw-MIME customer email is dispatched through the inbound REST route and routed to an available team agent.
+2. The assigned agent posts a customer-facing reply through the agent REST endpoint; the test verifies the transactional message/outbox records and RFC `In-Reply-To` / `References` headers.
+3. The normal outbound batch worker claims and delivers the queued email. WordPress's `pre_http_request` filter intercepts only the SMTP2GO send URL and returns a deterministic provider response, so no external email is sent and no live SMTP2GO credential is required.
+4. An authenticated SMTP2GO `delivered` webhook is dispatched and the message/provider delivery state is verified.
+5. A customer reply referencing the outbound RFC Message-ID is received and must append to the original thread, preserving assignment and generating the assigned agent's customer-reply notification.
+6. The agent closes the thread, a supervisor reopens it, and the agent closes it again.
+
+This is an automated integration test rather than a live-provider acceptance test. It validates the WordPress workflow, worker state transitions, webhook authentication and email threading without sending real customer messages. Live SMTP2GO account verification, provider-side delivery and actual mailbox receipt still require a separately controlled staging test with approved test addresses.

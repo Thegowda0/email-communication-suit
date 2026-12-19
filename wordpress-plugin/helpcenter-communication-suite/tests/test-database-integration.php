@@ -2899,4 +2899,346 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     }
 
 
+
+    public function test_end_to_end_inbound_agent_reply_smtp_delivery_customer_reply_and_closure(): void {
+        global $wpdb;
+        if (!defined('HCCS_SMTP2GO_API_KEY')) {
+            define('HCCS_SMTP2GO_API_KEY', 'test-key-not-a-real-credential');
+        }
+        if (!defined('HCCS_SMTP2GO_WEBHOOK_TOKEN')) {
+            define('HCCS_SMTP2GO_WEBHOOK_TOKEN', 'test-only-smtp2go-webhook-token-0123456789');
+        }
+
+        $role = 'hc_support_agent';
+        $agent_role = get_role($role);
+        if (!$agent_role) {
+            add_role($role, 'HelpCenter Support Agent', array(
+                'read' => true,
+                'hc_agent_portal_access' => true,
+                'hck_reply_tickets' => true,
+            ));
+        } else {
+            $agent_role->add_cap('hc_agent_portal_access');
+            $agent_role->add_cap('hck_reply_tickets');
+        }
+
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_id = self::factory()->user->create(array('role' => $role));
+        $team_id = 0;
+        $inbox_id = 0;
+        $thread_id = 0;
+        $outbound_message_id = 0;
+        $outbox_id = 0;
+        $provider_email_id = 'smtp2go-e2e-' . wp_generate_uuid4();
+        $provider_event_id = 'smtp2go-event-e2e-' . wp_generate_uuid4();
+        $first_provider_message_id = '<e2e-inbound-' . wp_generate_uuid4() . '@example.org>';
+        $second_provider_message_id = '<e2e-customer-reply-' . wp_generate_uuid4() . '@example.org>';
+        $sender_domain = 'hccs-' . strtolower(wp_generate_password(12, false, false)) . '.example.net';
+        $inbox_address = 'support@' . $sender_domain;
+        $customer_address = 'lifecycle-customer@example.org';
+        $smtp_requests = array();
+
+        $smtp_mock = static function ($preempt, $args, $url) use (&$smtp_requests, $provider_email_id) {
+            if ((string) $url !== 'https://api.smtp2go.com/v3/email/send') {
+                return $preempt;
+            }
+            $smtp_requests[] = array(
+                'url' => (string) $url,
+                'headers' => $args['headers'] ?? array(),
+                'payload' => json_decode((string) ($args['body'] ?? ''), true),
+            );
+            return array(
+                'headers' => array(),
+                'body' => wp_json_encode(array(
+                    'data' => array(
+                        'succeeded' => 1,
+                        'failed' => 0,
+                        'email_id' => $provider_email_id,
+                    ),
+                )),
+                'response' => array('code' => 200, 'message' => 'OK'),
+                'cookies' => array(),
+                'filename' => null,
+            );
+        };
+
+        try {
+            wp_set_current_user($admin_id);
+            $created_team = HCCS_Teams::create(array(
+                'team_name' => 'End-to-end email lifecycle ' . wp_generate_password(6, false, false),
+            ));
+            $this->assertNotWPError($created_team);
+            $team_id = (int) $created_team;
+            $this->assertTrue(HCCS_Teams::save_member($team_id, $agent_id, false, true, 5));
+            $this->assertTrue(HCCS_Teams::set_agent_presence($agent_id, 'available', 5));
+
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => $inbox_address,
+                'display_name' => 'End-to-end Support',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'team',
+                'team_id' => $team_id,
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+
+            $sender_table = $wpdb->prefix . 'hccs_sender_verifications';
+            $now = current_time('mysql', true);
+            $this->assertSame(1, $wpdb->insert($sender_table, array(
+                'sender_type' => 'domain',
+                'sender_value' => $sender_domain,
+                'provider_status' => 'verified',
+                'provider_data' => wp_json_encode(array('test_fixture' => true)),
+                'last_checked_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            )));
+            $this->assertTrue(HCCS_Sender_Verification::is_verified_sender($inbox_address));
+
+            do_action('rest_api_init', rest_get_server());
+
+            // 1. Receive a signed inbound email and verify automatic team assignment.
+            $first_raw = "From: Lifecycle Customer <{$customer_address}>\r\n"
+                . "To: {$inbox_address}\r\n"
+                . "Message-ID: {$first_provider_message_id}\r\n"
+                . "Subject: End-to-end email lifecycle\r\n"
+                . "MIME-Version: 1.0\r\n"
+                . "Content-Type: text/plain; charset=UTF-8\r\n"
+                . "Content-Transfer-Encoding: 8bit\r\n\r\n"
+                . "I need help with an order. Please reply by email.";
+            $first_body = wp_json_encode(array(
+                'raw_mime' => base64_encode($first_raw),
+                'envelope_recipient' => $inbox_address,
+            ));
+            $first_timestamp = (string) time();
+            $first_request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+            $first_request->set_body($first_body);
+            $first_request->set_header('content-type', 'application/json');
+            $first_request->set_header('x-hccs-timestamp', $first_timestamp);
+            $first_request->set_header(
+                'x-hccs-signature',
+                'sha256=' . hash_hmac('sha256', $first_timestamp . '.' . $first_body, HCCS_INBOUND_WEBHOOK_SECRET)
+            );
+            $first_response = rest_get_server()->dispatch($first_request);
+            $this->assertInstanceOf(WP_REST_Response::class, $first_response);
+            $this->assertSame(201, $first_response->get_status(), wp_json_encode($first_response->get_data()));
+            $first_data = $first_response->get_data();
+            $this->assertTrue($first_data['accepted']);
+            $this->assertTrue($first_data['new_thread']);
+            $thread_id = (int) $first_data['thread_id'];
+
+            $thread = $wpdb->get_row($wpdb->prepare(
+                "SELECT assigned_user_id,assigned_team_id,status FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_id
+            ), ARRAY_A);
+            $this->assertSame($agent_id, (int) $thread['assigned_user_id']);
+            $this->assertSame($team_id, (int) $thread['assigned_team_id']);
+            $this->assertSame('open', $thread['status']);
+
+            // Confirm the automatically assigned thread appears in the agent inbox.
+            wp_set_current_user($agent_id);
+            $agent_list_request = new WP_REST_Request('GET', '/hccs/v1/agent/threads');
+            $agent_list_response = rest_get_server()->dispatch($agent_list_request);
+            $this->assertInstanceOf(WP_REST_Response::class, $agent_list_response);
+            $this->assertSame(200, $agent_list_response->get_status());
+            $agent_visible_ids = array_map('intval', wp_list_pluck($agent_list_response->get_data()['items'], 'thread_id'));
+            $this->assertContains($thread_id, $agent_visible_ids);
+
+            // 2. The assigned agent replies through the real REST endpoint.
+            $reply_request = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/reply');
+            $reply_request->set_header('content-type', 'application/json');
+            $reply_request->set_body(wp_json_encode(array(
+                'body' => 'Thank you for contacting support. We are checking your order now.',
+            )));
+            $reply_response = rest_get_server()->dispatch($reply_request);
+            $this->assertInstanceOf(WP_REST_Response::class, $reply_response);
+            $this->assertSame(202, $reply_response->get_status(), wp_json_encode($reply_response->get_data()));
+            $this->assertSame('queued', $reply_response->get_data()['delivery_status']);
+            $outbound_message_id = (int) $reply_response->get_data()['message_id'];
+            $this->assertGreaterThan(0, $outbound_message_id);
+
+            $queued_message = $wpdb->get_row($wpdb->prepare(
+                "SELECT direction,visibility,delivery_status,actor_user_id,in_reply_to,references_header,text_body
+                 FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $outbound_message_id
+            ), ARRAY_A);
+            $this->assertSame('outbound', $queued_message['direction']);
+            $this->assertSame('customer', $queued_message['visibility']);
+            $this->assertSame('queued', $queued_message['delivery_status']);
+            $this->assertSame($agent_id, (int) $queued_message['actor_user_id']);
+            $this->assertSame($first_provider_message_id, $queued_message['in_reply_to']);
+            $this->assertStringContainsString($first_provider_message_id, (string) $queued_message['references_header']);
+
+            $outbox_id = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT outbox_id FROM {$wpdb->prefix}hccs_outbox WHERE aggregate_id=%d AND event_type='email.send'",
+                $outbound_message_id
+            ));
+            $this->assertGreaterThan(0, $outbox_id);
+
+            // 3. Run the actual outbox worker with an intercepted SMTP2GO transport.
+            add_filter('pre_http_request', $smtp_mock, 10, 3);
+            HCCS_Outbound::process_batch();
+            $this->assertCount(1, $smtp_requests, 'The worker should issue one SMTP2GO send request for this fixture.');
+            $smtp_payload = $smtp_requests[0]['payload'];
+            $this->assertSame($customer_address, $smtp_payload['to'][0]);
+            $this->assertSame($inbox_address, (string) preg_replace('/^.*<([^>]+)>.*$/', '$1', $smtp_payload['sender']));
+            $this->assertSame('Thank you for contacting support. We are checking your order now.', $smtp_payload['text_body']);
+            $custom_headers = $smtp_payload['custom_headers'] ?? array();
+            $reply_header_values = array();
+            foreach ($custom_headers as $custom_header) {
+                if (in_array($custom_header['header'] ?? '', array('In-Reply-To', 'References'), true)) {
+                    $reply_header_values[$custom_header['header']] = (string) ($custom_header['value'] ?? '');
+                }
+            }
+            $this->assertSame($first_provider_message_id, $reply_header_values['In-Reply-To'] ?? '');
+            $this->assertStringContainsString($first_provider_message_id, $reply_header_values['References'] ?? '');
+            $this->assertArrayHasKey('X-Smtp2go-Api-Key', $smtp_requests[0]['headers']);
+
+            $sent_message = $wpdb->get_row($wpdb->prepare(
+                "SELECT provider_message_id,provider_email_id,delivery_status,provider_delivery_status
+                 FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $outbound_message_id
+            ), ARRAY_A);
+            $this->assertNotEmpty($sent_message['provider_message_id']);
+            $this->assertSame($provider_email_id, $sent_message['provider_email_id']);
+            $this->assertSame('sent', $sent_message['delivery_status']);
+            $this->assertSame('processed', $sent_message['provider_delivery_status']);
+            $outbox = $wpdb->get_row($wpdb->prepare(
+                "SELECT status,attempts FROM {$wpdb->prefix}hccs_outbox WHERE outbox_id=%d",
+                $outbox_id
+            ), ARRAY_A);
+            $this->assertSame('sent', $outbox['status']);
+            $this->assertSame(1, (int) $outbox['attempts']);
+
+            // 4. Apply an authenticated SMTP2GO delivered webhook.
+            $webhook_request = new WP_REST_Request('POST', '/hccs/v1/webhooks/smtp2go');
+            $webhook_request->set_header('content-type', 'application/json');
+            $webhook_request->set_header('authorization', 'Bearer ' . HCCS_SMTP2GO_WEBHOOK_TOKEN);
+            $webhook_request->set_body(wp_json_encode(array(
+                'event' => 'delivered',
+                'id' => $provider_event_id,
+                'email_id' => $provider_email_id,
+                'rcpt' => $customer_address,
+                'message' => 'Delivered to recipient mail server.',
+                'time' => gmdate('Y-m-d H:i:s', time() + 5),
+            )));
+            $webhook_response = rest_get_server()->dispatch($webhook_request);
+            $this->assertInstanceOf(WP_REST_Response::class, $webhook_response);
+            $this->assertSame(200, $webhook_response->get_status(), wp_json_encode($webhook_response->get_data()));
+            $delivered = $wpdb->get_row($wpdb->prepare(
+                "SELECT delivery_status,provider_delivery_status FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $outbound_message_id
+            ), ARRAY_A);
+            $this->assertSame('delivered', $delivered['delivery_status']);
+            $this->assertSame('delivered', $delivered['provider_delivery_status']);
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_delivery_events WHERE provider_event_id=%s AND message_id=%d",
+                $provider_event_id,
+                $outbound_message_id
+            )));
+
+            // 5. A customer reply referencing the outbound Message-ID reuses the same thread.
+            $second_raw = "From: Lifecycle Customer <{$customer_address}>\r\n"
+                . "To: {$inbox_address}\r\n"
+                . "Message-ID: {$second_provider_message_id}\r\n"
+                . "In-Reply-To: {$sent_message['provider_message_id']}\r\n"
+                . "References: {$first_provider_message_id} {$sent_message['provider_message_id']}\r\n"
+                . "Subject: Re: End-to-end email lifecycle\r\n"
+                . "MIME-Version: 1.0\r\n"
+                . "Content-Type: text/plain; charset=UTF-8\r\n"
+                . "Content-Transfer-Encoding: 8bit\r\n\r\n"
+                . "Thank you. I have the order details ready.";
+            $second_body = wp_json_encode(array(
+                'raw_mime' => base64_encode($second_raw),
+                'envelope_recipient' => $inbox_address,
+            ));
+            $second_timestamp = (string) time();
+            $second_request = new WP_REST_Request('POST', '/hccs/v1/inbound');
+            $second_request->set_body($second_body);
+            $second_request->set_header('content-type', 'application/json');
+            $second_request->set_header('x-hccs-timestamp', $second_timestamp);
+            $second_request->set_header(
+                'x-hccs-signature',
+                'sha256=' . hash_hmac('sha256', $second_timestamp . '.' . $second_body, HCCS_INBOUND_WEBHOOK_SECRET)
+            );
+            $second_response = rest_get_server()->dispatch($second_request);
+            $this->assertInstanceOf(WP_REST_Response::class, $second_response);
+            $this->assertSame(201, $second_response->get_status(), wp_json_encode($second_response->get_data()));
+            $second_data = $second_response->get_data();
+            $this->assertFalse($second_data['new_thread']);
+            $this->assertSame($thread_id, (int) $second_data['thread_id']);
+            $after_customer_reply = $wpdb->get_row($wpdb->prepare(
+                "SELECT assigned_user_id,status FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_id
+            ), ARRAY_A);
+            $this->assertSame($agent_id, (int) $after_customer_reply['assigned_user_id']);
+            $this->assertSame('open', $after_customer_reply['status']);
+            $this->assertSame(2, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE thread_id=%d AND direction='inbound'",
+                $thread_id
+            )));
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_thread_notifications WHERE thread_id=%d AND user_id=%d AND event_type='customer_reply'",
+                $thread_id,
+                $agent_id
+            )));
+
+            // 6. Agent closure and supervisor reopening follow the existing role boundary.
+            $closed = HCCS_Threads::close_for_agent($thread_id, $agent_id);
+            $this->assertIsArray($closed);
+            $this->assertSame('closed', $closed['status']);
+            wp_set_current_user($admin_id);
+            $reopened = HCCS_Threads::reopen_for_admin($thread_id);
+            $this->assertIsArray($reopened);
+            $this->assertSame('open', $reopened['status']);
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_thread_notifications WHERE thread_id=%d AND user_id=%d AND event_type='reopened'",
+                $thread_id,
+                $agent_id
+            )));
+            wp_set_current_user($agent_id);
+            $closed_again = HCCS_Threads::close_for_agent($thread_id, $agent_id);
+            $this->assertIsArray($closed_again);
+            $this->assertSame('closed', $closed_again['status']);
+
+        } finally {
+            remove_filter('pre_http_request', $smtp_mock, 10);
+            wp_set_current_user(0);
+            if ($thread_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_thread_notifications', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($outbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('outbox_id' => $outbox_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_delivery_events', array('provider_event_id' => $provider_event_id), array('%s'));
+            $inbound_request_ids = $wpdb->get_col($wpdb->prepare(
+                "SELECT DISTINCT request_id FROM {$wpdb->prefix}hccs_inbound_events WHERE provider_message_id IN (%s,%s)",
+                $first_provider_message_id,
+                $second_provider_message_id
+            ));
+            foreach ($inbound_request_ids as $request_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_inbound_events', array('request_id' => $request_id), array('%s'));
+            }
+            foreach (array($first_provider_message_id, $second_provider_message_id) as $provider_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_inbound_events', array('provider_message_id' => $provider_id), array('%s'));
+            }
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            if ($team_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_team_members', array('team_id' => $team_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $agent_id), array('%d'));
+            $wpdb->delete($wpdb->prefix . 'hccs_sender_verifications', array('sender_type' => 'domain', 'sender_value' => $sender_domain), array('%s', '%s'));
+            wp_delete_user($agent_id);
+            wp_delete_user($admin_id);
+        }
+    }
+
+
 }
