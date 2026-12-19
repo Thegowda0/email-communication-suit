@@ -1968,4 +1968,40 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
     }
 
 
+    public function test_session_auth_bridge_enforces_route_scope_and_allows_staff_scope(): void {
+        global $wpdb;
+        $user_id = self::factory()->user->create(array('role' => 'administrator'));
+        $user = get_user_by('id', $user_id);
+        $user->add_cap('hc_agent_portal_access');
+        $admin = HCCS_Sessions::create((int) $user_id, 'admin', false);
+        $agent = HCCS_Sessions::create((int) $user_id, 'agent', false);
+        $this->assertTrue(is_array($admin));
+        $this->assertTrue(is_array($agent));
+
+        $old_uri = $_SERVER['REQUEST_URI'] ?? null;
+        $old_cookies = $_COOKIE;
+        try {
+            $_COOKIE = array('hccs_admin_session' => $admin['token']);
+            $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/admin/inboxes';
+            $this->assertSame((int) $user_id, HCCS_Session_Auth::determine_current_user(0));
+            $this->assertTrue(HCCS_Session_Auth::has_session_for_scope('admin'));
+            $this->assertFalse(HCCS_Session_Auth::has_session_for_scope('agent'));
+
+            $_COOKIE = array('hccs_admin_session' => $admin['token']);
+            $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/agent/threads';
+            $this->assertSame(0, HCCS_Session_Auth::determine_current_user(0));
+
+            $_COOKIE = array('hccs_admin_session' => $admin['token']);
+            $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/agent/internal-updates';
+            $this->assertSame((int) $user_id, HCCS_Session_Auth::determine_current_user(0));
+            $this->assertTrue(HCCS_Session_Auth::has_session_for_scope('staff'));
+        } finally {
+            if ($old_uri === null) unset($_SERVER['REQUEST_URI']); else $_SERVER['REQUEST_URI'] = $old_uri;
+            $_COOKIE = $old_cookies;
+            $wpdb->delete($wpdb->prefix . 'hccs_sessions', array('user_id' => (int) $user_id), array('%d'));
+            wp_delete_user((int) $user_id);
+        }
+    }
+
+
 }
