@@ -48,7 +48,7 @@ final class HCCS_Readiness_CLI {
         if (($assoc_args['format'] ?? 'table') === 'json') {
             WP_CLI::line(wp_json_encode(array('ready'=>$failed===0,'failed'=>$failed,'warnings'=>$warnings,'checks'=>$checks), JSON_PRETTY_PRINT));
         } else {
-            WP_CLI\\Utils\\format_items('table', $checks, array('check','state','detail'));
+            WP_CLI\Utils\format_items('table', $checks, array('check','state','detail'));
             WP_CLI::line(sprintf('Readiness: %s · %d blocker(s) · %d warning(s).', $failed===0 ? 'READY FOR CONTROLLED STAGING' : 'NOT READY', $failed, $warnings));
         }
         if ($failed > 0) WP_CLI::error('Resolve failed prerequisites before live staging delivery.');
