@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.3 — Unreleased
+## 0.1.3 — 2026-12-19
 - Tighten staging readiness to validate every active sending-enabled inbox against its exact verified sender or verified domain, preventing unrelated verified sender records from producing a false ready result; add regression coverage.
 - Add dependency-free WP-CLI readiness smoke tests for command registration, JSON/table output, prerequisite blocker reporting, warning behavior and zero database writes.
 - Add a read-only WP-CLI staging preflight for required tables, SMTP2GO credential presence, inbound and delivery webhook secrets, worker schedules, active receiving inboxes and locally verified senders. Supports table and JSON output; makes no provider requests, queue mutations or email sends.

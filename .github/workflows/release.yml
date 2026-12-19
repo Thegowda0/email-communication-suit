@@ -1,26 +1,94 @@
 name: Publish WordPress plugin release
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: "Optional branch, tag or commit to release (defaults to the selected branch head)"
+        required: false
+        type: string
+        default: ""
+      tag_name:
+        description: "Optional release tag override (defaults to the plugin Version header)"
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark this release as a pre-release instead of a stable WordPress update"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: publish-wordpress-plugin-release
+  cancel-in-progress: false
+
 jobs:
   release:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publish-release]')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Select release source
+        uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.target_ref != '' && inputs.target_ref || github.sha }}
+          fetch-depth: 0
+
+      - name: Validate version and release tag
+        id: release_meta
+        env:
+          TAG_NAME_INPUT: ${{ inputs.tag_name || '' }}
+          TARGET_REF_INPUT: ${{ inputs.target_ref || '' }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease || false }}
+        run: |
+          set -euo pipefail
+          PLUGIN_FILE="wordpress-plugin/helpcenter-communication-suite/helpcenter-communication-suite.php"
+          VERSION="$(awk -F': ' '/^Version:/ {print $2; exit}' "$PLUGIN_FILE" | tr -d '\r')"
+          test -n "$VERSION"
+          TAG_NAME="${TAG_NAME_INPUT:-v$VERSION}"
+          TARGET_REF="${TARGET_REF_INPUT:-$GITHUB_SHA}"
+          [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+            echo "Invalid release tag: $TAG_NAME" >&2
+            exit 1
+          }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "target_ref=$TARGET_REF" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE_INPUT" >> "$GITHUB_OUTPUT"
+
       - name: Build installable WordPress plugin ZIP
         run: |
+          set -euo pipefail
+          test -f wordpress-plugin/helpcenter-communication-suite/helpcenter-communication-suite.php
           cd wordpress-plugin
-          zip -r ../helpcenter-communication-suite.zip helpcenter-communication-suite
-      - name: Publish GitHub Release and plugin ZIP
-        uses: softprops/action-gh-release@v2
-        with:
-          name: HelpCenter Communication Suite ${{ github.ref_name }}
-          generate_release_notes: true
-          files: helpcenter-communication-suite.zip
+          zip -qr ../helpcenter-communication-suite.zip helpcenter-communication-suite
+          test -s ../helpcenter-communication-suite.zip
+
+      - name: Publish versioned GitHub Release and attach plugin ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.release_meta.outputs.tag_name }}
+          TARGET_REF: ${{ steps.release_meta.outputs.target_ref }}
+          VERSION: ${{ steps.release_meta.outputs.version }}
+          PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists; refusing to overwrite a published version." >&2
+            exit 1
+          fi
+          args=(release create "$TAG_NAME" helpcenter-communication-suite.zip
+            --repo "$GITHUB_REPOSITORY"
+            --target "$TARGET_REF"
+            --title "HelpCenter Communication Suite v$VERSION"
+            --generate-notes
+            --latest)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
