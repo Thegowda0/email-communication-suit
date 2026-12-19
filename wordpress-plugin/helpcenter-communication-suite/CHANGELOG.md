@@ -2,7 +2,7 @@
 
 ## 0.1.3 — Unreleased
 
-- Add scoped HttpOnly admin and agent session cookies and a request-identity bridge for standalone portal pages and protected REST routes; enforce route-scope isolation and same-origin plus REST-nonce checks on session-authenticated mutations.
+- Add scoped HttpOnly admin and agent session cookies and a request-identity bridge for standalone portal pages and protected REST routes; enforce route-scope isolation and same-origin plus per-session CSRF nonce checks on session-authenticated REST mutations.
 - Switch portal sign-in/sign-out to issue and revoke scoped sessions without issuing or clearing WordPress authentication cookies.
 - Add integration coverage for admin/agent route separation and supervisor access to internal staff messaging.
 
