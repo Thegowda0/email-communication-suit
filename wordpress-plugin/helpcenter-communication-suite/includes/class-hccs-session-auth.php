@@ -134,7 +134,9 @@ final class HCCS_Session_Auth {
 
     private static function request_scope(): ?string {
         $path = (string) wp_parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
-        if ($path === '' && isset($_GET['rest_route'])) $path = (string) wp_unslash($_GET['rest_route']);
+        // WordPress can expose REST routes through ?rest_route= when pretty
+        // permalinks are unavailable; prefer that canonical route when present.
+        if (isset($_GET['rest_route'])) $path = (string) wp_unslash($_GET['rest_route']);
         if (preg_match('~/(?:control)(?:/|$)~', $path)) return 'admin';
         if (preg_match('~/(?:workspace)(?:/|$)~', $path)) return 'agent';
         if (strpos($path, '/hccs/v1/admin/') !== false || strpos($path, '/hccs/v1/admin') !== false) return 'admin';
