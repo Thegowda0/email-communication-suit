@@ -1,0 +1,43 @@
+# WordPress email assignment workflow
+
+This document describes the supervisor queue and agent inbox in the WordPress Communication Suite plugin. It is separate from the Cloudflare service API documentation.
+
+## Supervisor queue
+
+Open the standalone admin workspace at \`/control/?view=conversations\`. The queue offers four views:
+
+- **Unassigned** — active conversations with no agent.
+- **All open** — active conversations whether assigned or unassigned.
+- **Closed** — closed conversations, shown read-only.
+- **All conversations** — all statuses, including archived records, shown read-only where assignment is not allowed.
+
+For an open conversation, a supervisor can assign it to an eligible HelpCenter agent, reassign it to another agent, or set it to **Unassigned**. Assignment changes are recorded in the audit log.
+
+## Manual assignment override
+
+Manual assignment and manual unassignment are deliberate overrides of inbox auto-routing. The thread's \`assignment_locked\` flag records that override. Automatic inbound assignment and the unassigned-thread retry job skip a thread with this flag, so a supervisor's unassignment does not get silently undone by the next customer email or retry pass.
+
+The inbox routing rule itself is not changed by a per-thread assignment. Agent availability and capacity continue to apply to automatic assignment; a supervisor's manual assignment is an administrative override.
+
+Closed and archived threads cannot be assigned. The supervisor must first use a supported status workflow to make a thread active again.
+
+## Agent workspace
+
+Agents use \`/workspace/\` and the **Assigned to me** and **Closed conversations** views. Agent thread queries remain scoped to the authenticated agent's own assignments. The existing supervisor visibility rule does not grant supervisor-only accounts access to the agent workspace; the user must also have the agent capability.
+
+Agent reply persistence still rechecks the current assignment while holding the thread row lock. A reassigned agent therefore cannot continue to reply using a previously loaded page.
+
+## REST endpoints
+
+The WordPress REST namespace is \`/wp-json/hccs/v1\`:
+
+- \`GET /admin/threads?view=unassigned|open|closed|all\` — supervisor-only queue.
+- \`POST /admin/threads/{thread_id}/assignment\` — supervisor-only assignment mutation. JSON body: \`{"assigned_user_id": 123}\` to assign, or \`{"assigned_user_id": 0}\` to return the thread to the manually unassigned queue.
+- \`GET /agent/threads?view=assigned|closed\` — authenticated agent's own thread list.
+- \`GET /agent/threads/{thread_id}\` — thread detail, restricted to its assigned agent (or an agent who is also a supervisor).
+
+Admin and agent routes continue to use their separate Communication Suite sessions and route-specific REST authentication. Assignment mutations require the admin session and the session-bound CSRF nonce.
+
+## Schema
+
+Database version 18 adds \`hccs_threads.assignment_locked\` and an index used by assignment retry selection. Existing rows default to unlocked, preserving the configured automatic routing behavior for historical unassigned threads.
