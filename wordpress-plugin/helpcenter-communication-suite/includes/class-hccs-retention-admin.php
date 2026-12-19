@@ -10,7 +10,7 @@ final class HCCS_Retention_Admin {
     private const INBOUND_DELETE_BATCH = 1000;
 
     public static function init(): void {
-        add_action('admin_menu', array(__CLASS__, 'menu'));
+        // Operational management is exposed through the standalone /control/ portal only.
         add_action('admin_post_hccs_save_retention', array(__CLASS__, 'save'));
         add_action('admin_post_hccs_cleanup_inbound_events', array(__CLASS__, 'cleanup_inbound_events'));
     }
