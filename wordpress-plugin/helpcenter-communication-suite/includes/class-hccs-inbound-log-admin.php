@@ -4,7 +4,7 @@ if (!defined('ABSPATH')) { exit; }
 /** Read-only, privacy-conscious inbound transport and processing log. */
 final class HCCS_Inbound_Log_Admin {
     public static function init(): void {
-        add_action('admin_menu', array(__CLASS__, 'menu'));
+        // Operational management is exposed through the standalone /control/ portal only.
     }
 
     public static function menu(): void {
