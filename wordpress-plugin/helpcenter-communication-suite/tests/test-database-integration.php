@@ -1576,6 +1576,137 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_team_and_pool_updates_preserve_memberships_and_routes(): void {
+        global $wpdb;
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        $agent_id = self::factory()->user->create();
+        $agent = get_user_by('id', $agent_id);
+        $agent->add_role('hc_support_agent');
+        wp_set_current_user($admin_id);
+
+        $team_id = 0;
+        $pool_id = 0;
+        $team_inbox_id = 0;
+        $pool_inbox_id = 0;
+        $pool_key = 'management-pool-' . strtolower(wp_generate_password(8, false, false));
+
+        try {
+            $team_id = HCCS_Teams::create(array('team_name' => 'Initial Team ' . wp_generate_password(5, false, false)));
+            $this->assertNotWPError($team_id);
+            $this->assertTrue(HCCS_Teams::save_member((int) $team_id, $agent_id, true, true, 4));
+            $team_inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'team-route-' . strtolower(wp_generate_password(8, false, false)) . '@example.net',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'team',
+                'team_id' => (int) $team_id,
+            ));
+            $this->assertNotWPError($team_inbox);
+            $team_inbox_id = (int) $team_inbox['inbox_id'];
+
+            $renamed_team = 'Renamed Team ' . wp_generate_password(5, false, false);
+            $this->assertTrue(HCCS_Teams::update_team((int) $team_id, $renamed_team, 'inactive'));
+            $this->assertFalse(HCCS_Teams::is_active_team((int) $team_id));
+            $team_route = HCCS_Teams::route_for_inbox($team_inbox_id);
+            $this->assertSame((int) $team_id, (int) $team_route['team_id'], 'Deactivating a team must preserve the inbox route reference.');
+            $members = HCCS_Teams::members((int) $team_id);
+            $this->assertCount(1, $members);
+            $this->assertSame(4, (int) $members[0]['max_open_threads'], 'Team workload override must survive a team rename/deactivation.');
+
+            $duplicate = HCCS_Teams::create(array('team_name' => 'Duplicate Name ' . wp_generate_password(4, false, false)));
+            $this->assertNotWPError($duplicate);
+            $duplicate_name = (string) $wpdb->get_var($wpdb->prepare("SELECT team_name FROM {$wpdb->prefix}hccs_teams WHERE team_id=%d", (int) $duplicate));
+            $this->assertWPError(HCCS_Teams::update_team((int) $team_id, $duplicate_name, 'active'));
+            $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => (int) $duplicate), array('%d'));
+
+            $this->assertTrue(HCCS_Teams::update_team((int) $team_id, $renamed_team, 'active'));
+            $this->assertTrue(HCCS_Teams::is_active_team((int) $team_id));
+
+            $pool_id = HCCS_Teams::create_pool(array('pool_name' => 'Initial Pool', 'pool_key' => $pool_key));
+            $this->assertNotWPError($pool_id);
+            $this->assertTrue(HCCS_Teams::save_pool_member($pool_key, $agent_id, true));
+            $pool_inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'pool-route-' . strtolower(wp_generate_password(8, false, false)) . '@example.net',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'pool',
+                'pool_key' => $pool_key,
+            ));
+            $this->assertNotWPError($pool_inbox);
+            $pool_inbox_id = (int) $pool_inbox['inbox_id'];
+
+            $this->assertTrue(HCCS_Teams::update_pool($pool_key, 'Renamed Pool', 'inactive'));
+            $this->assertFalse(HCCS_Teams::is_active_pool($pool_key));
+            $pool_route = HCCS_Teams::route_for_inbox($pool_inbox_id);
+            $this->assertSame($pool_key, (string) $pool_route['pool_key'], 'Renaming a pool must not change its stable routing key.');
+            $pool_data = array_values(array_filter(HCCS_Teams::all_pools(), static function (array $pool) use ($pool_key): bool {
+                return (string) $pool['pool_key'] === $pool_key;
+            }));
+            $this->assertCount(1, $pool_data);
+            $this->assertSame('Renamed Pool', $pool_data[0]['pool_name']);
+            $this->assertSame(1, (int) $pool_data[0]['member_count']);
+            $this->assertTrue(HCCS_Teams::save_pool_member($pool_key, $agent_id, false), 'Supervisors can maintain membership while a pool is inactive.');
+            $this->assertTrue(HCCS_Teams::update_pool($pool_key, 'Renamed Pool', 'active'));
+            $this->assertTrue(HCCS_Teams::is_active_pool($pool_key));
+        } finally {
+            if ($team_inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $team_inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $team_inbox_id), array('%d'));
+            }
+            if ($pool_inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $pool_inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $pool_inbox_id), array('%d'));
+            }
+            if ($team_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_team_members', array('team_id' => $team_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            }
+            if ($pool_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_pool_members', array('pool_id' => $pool_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_pools', array('pool_id' => $pool_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $agent_id), array('%d'));
+            wp_delete_user($agent_id);
+            wp_delete_user($admin_id);
+            wp_set_current_user(0);
+        }
+    }
+
+    public function test_admin_can_update_team_and_pool_through_supervisor_rest_routes(): void {
+        global $wpdb;
+        $admin_id = self::factory()->user->create(array('role' => 'administrator'));
+        wp_set_current_user($admin_id);
+        $team_id = 0;
+        $pool_id = 0;
+        $pool_key = 'rest-management-' . strtolower(wp_generate_password(8, false, false));
+        try {
+            do_action('rest_api_init', rest_get_server());
+            $team_id = HCCS_Teams::create(array('team_name' => 'REST Original Team ' . wp_generate_password(4, false, false)));
+            $this->assertNotWPError($team_id);
+            $team_update = new WP_REST_Request('PUT', '/hccs/v1/admin/teams/' . (int) $team_id);
+            $team_update->set_header('content-type', 'application/json');
+            $team_update->set_body(wp_json_encode(array('team_name' => 'REST Updated Team ' . wp_generate_password(4, false, false), 'status' => 'inactive')));
+            $team_response = rest_get_server()->dispatch($team_update);
+            $this->assertSame(200, $team_response->get_status(), wp_json_encode($team_response->get_data()));
+            $this->assertFalse(HCCS_Teams::is_active_team((int) $team_id));
+
+            $pool_id = HCCS_Teams::create_pool(array('pool_name' => 'REST Original Pool', 'pool_key' => $pool_key));
+            $this->assertNotWPError($pool_id);
+            $pool_update = new WP_REST_Request('PUT', '/hccs/v1/admin/pools/' . $pool_key);
+            $pool_update->set_header('content-type', 'application/json');
+            $pool_update->set_body(wp_json_encode(array('pool_name' => 'REST Updated Pool', 'status' => 'inactive')));
+            $pool_response = rest_get_server()->dispatch($pool_update);
+            $this->assertSame(200, $pool_response->get_status(), wp_json_encode($pool_response->get_data()));
+            $this->assertFalse(HCCS_Teams::is_active_pool($pool_key));
+            $this->assertTrue(HCCS_Teams::update_pool($pool_key, 'REST Updated Pool', 'active'));
+        } finally {
+            if ($team_id) $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            if ($pool_id) $wpdb->delete($wpdb->prefix . 'hccs_pools', array('pool_id' => $pool_id), array('%d'));
+            wp_delete_user($admin_id);
+            wp_set_current_user(0);
+        }
+    }
+
     public function test_admin_named_pool_rest_api_manages_members_and_eligibility(): void {
         global $wpdb;
         $admin_id = self::factory()->user->create(array('role' => 'administrator'));

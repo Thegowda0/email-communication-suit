@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3 — 2026-12-19
+
+- Complete the isolated /control/ team and pool management workflow with safe rename and Active/Inactive controls. Deactivation preserves memberships, stable pool keys and inbox route references; inactive routes pause automatic assignment until reactivated.
+- Expose existing agent membership controls for team-manager status, automatic-assignment eligibility and per-team open-thread capacity overrides.
+- Add authenticated REST edit endpoints for teams and pools, plus database regression coverage for status changes, route-reference preservation, pool-key stability, membership retention and duplicate team names.
+- Keep agent identity and HelpCenter roles authoritative in the existing HelpCenter user system; the Communication Suite only manages email-team membership, email availability and email workload limits.
+
+
 ## 0.2.2 — 2026-12-19
 
 - Read sender authentication from the original top-level MIME headers and trust only the first `Authentication-Results` field when its authserv-id is `mx.cloudflare.net`; later duplicate fields are never used as a fallback.

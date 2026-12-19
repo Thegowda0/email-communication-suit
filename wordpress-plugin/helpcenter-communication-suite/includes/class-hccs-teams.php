@@ -77,9 +77,49 @@ final class HCCS_Teams {
         return $id;
     }
 
+    /**
+     * Rename or deactivate a team without deleting its membership or route references.
+     * Inactive teams stay visible to supervisors but are excluded from auto-assignment.
+     */
+    public static function update_team(int $team_id, string $name, string $status = 'active') {
+        global $wpdb;
+        $name = sanitize_text_field($name);
+        $status = sanitize_key($status);
+        if ($team_id < 1 || $name === '' || (function_exists('mb_strlen') ? mb_strlen($name) : strlen($name)) > 100) {
+            return new WP_Error('hccs_team_update_invalid', __('Enter a valid team name of up to 100 characters.', 'helpcenter-communication-suite'));
+        }
+        if (!in_array($status, array('active', 'inactive'), true)) {
+            return new WP_Error('hccs_team_status', __('Choose Active or Inactive for the team.', 'helpcenter-communication-suite'));
+        }
+        $table = $wpdb->prefix . 'hccs_teams';
+        $exists = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE team_id=%d", $team_id));
+        if (!$exists) return new WP_Error('hccs_team_missing', __('The selected team does not exist.', 'helpcenter-communication-suite'));
+        $slug = sanitize_title($name);
+        if ($slug === '') return new WP_Error('hccs_team_slug', __('This team name cannot be used.', 'helpcenter-communication-suite'));
+        $duplicate = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE team_slug=%s AND team_id<>%d", $slug, $team_id));
+        if ($duplicate) return new WP_Error('hccs_team_exists', __('Another team already uses this name. Choose a different team name.', 'helpcenter-communication-suite'));
+
+        $previous = $wpdb->get_row($wpdb->prepare("SELECT team_name,status FROM {$table} WHERE team_id=%d", $team_id), ARRAY_A);
+        $updated = $wpdb->update(
+            $table,
+            array('team_name' => $name, 'team_slug' => $slug, 'status' => $status, 'updated_at' => current_time('mysql', true)),
+            array('team_id' => $team_id),
+            array('%s', '%s', '%s', '%s'),
+            array('%d')
+        );
+        if ($updated === false) return new WP_Error('hccs_team_update_failed', __('Could not update this team.', 'helpcenter-communication-suite'));
+        HCCS_Inboxes::audit('team.updated', 'team', $team_id, array(
+            'previous_name' => (string) ($previous['team_name'] ?? ''),
+            'team_name' => $name,
+            'previous_status' => (string) ($previous['status'] ?? ''),
+            'status' => $status,
+        ));
+        return true;
+    }
+
     public static function save_member(int $team_id, int $user_id, bool $manager, bool $eligible = true, int $max_open_threads = 0) {
         global $wpdb;
-        if (!self::team_exists($team_id)) {
+        if (!self::team_record_exists($team_id)) {
             return new WP_Error('hccs_team_missing', __('The selected team does not exist.', 'helpcenter-communication-suite'));
         }
         $user = get_user_by('id', $user_id);
@@ -127,6 +167,42 @@ final class HCCS_Teams {
         return $id;
     }
 
+    /**
+     * Change a pool's display name or status while preserving its stable key.
+     * Inbox routes continue to point to the same key when a pool is renamed.
+     */
+    public static function update_pool(string $pool_key, string $name, string $status = 'active') {
+        global $wpdb;
+        $pool_key = sanitize_key($pool_key);
+        $name = sanitize_text_field($name);
+        $status = sanitize_key($status);
+        if ($pool_key === '' || $name === '' || (function_exists('mb_strlen') ? mb_strlen($name) : strlen($name)) > 100) {
+            return new WP_Error('hccs_pool_update_invalid', __('Enter a valid pool name of up to 100 characters.', 'helpcenter-communication-suite'));
+        }
+        if (!in_array($status, array('active', 'inactive'), true)) {
+            return new WP_Error('hccs_pool_status', __('Choose Active or Inactive for the pool.', 'helpcenter-communication-suite'));
+        }
+        $table = $wpdb->prefix . 'hccs_pools';
+        $previous = $wpdb->get_row($wpdb->prepare("SELECT pool_id,pool_name,status FROM {$table} WHERE pool_key=%s LIMIT 1", $pool_key), ARRAY_A);
+        if (!$previous) return new WP_Error('hccs_pool_missing', __('The selected pool does not exist.', 'helpcenter-communication-suite'));
+        $updated = $wpdb->update(
+            $table,
+            array('pool_name' => $name, 'status' => $status, 'updated_at' => current_time('mysql', true)),
+            array('pool_id' => (int) $previous['pool_id']),
+            array('%s', '%s', '%s'),
+            array('%d')
+        );
+        if ($updated === false) return new WP_Error('hccs_pool_update_failed', __('Could not update this pool.', 'helpcenter-communication-suite'));
+        HCCS_Inboxes::audit('pool.updated', 'pool', (int) $previous['pool_id'], array(
+            'pool_key' => $pool_key,
+            'previous_name' => (string) $previous['pool_name'],
+            'pool_name' => $name,
+            'previous_status' => (string) $previous['status'],
+            'status' => $status,
+        ));
+        return true;
+    }
+
     public static function all_pools(): array {
         global $wpdb;
         $pools = $wpdb->get_results("SELECT p.*,COUNT(pm.user_id) AS member_count FROM {$wpdb->prefix}hccs_pools p LEFT JOIN {$wpdb->prefix}hccs_pool_members pm ON pm.pool_id=p.pool_id GROUP BY p.pool_id ORDER BY p.pool_name ASC", ARRAY_A) ?: array();
@@ -145,8 +221,9 @@ final class HCCS_Teams {
 
     public static function save_pool_member(string $pool_key, int $user_id, bool $eligible = true) {
         global $wpdb;
-        $pool = self::get_active_pool($pool_key);
-        if (!$pool) return new WP_Error('hccs_pool_missing', __('Select an active pool.', 'helpcenter-communication-suite'));
+        $pool_key = sanitize_key($pool_key);
+        $pool = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->prefix}hccs_pools WHERE pool_key=%s LIMIT 1", $pool_key), ARRAY_A);
+        if (!$pool) return new WP_Error('hccs_pool_missing', __('Select an existing pool.', 'helpcenter-communication-suite'));
         $user = get_user_by('id', $user_id);
         if (!$user || !HCCS_Authorization::is_agent($user)) return new WP_Error('hccs_agent_invalid', __('Select an existing HelpCenter support agent.', 'helpcenter-communication-suite'));
         $ok = $wpdb->replace($wpdb->prefix . 'hccs_pool_members', array('pool_id'=>(int)$pool['pool_id'],'user_id'=>$user_id,'is_eligible'=>$eligible?1:0,'created_at'=>current_time('mysql',true)), array('%d','%d','%d','%s'));
@@ -157,7 +234,7 @@ final class HCCS_Teams {
 
     public static function remove_pool_member(string $pool_key, int $user_id): bool {
         global $wpdb;
-        $pool = self::get_active_pool($pool_key);
+        $pool = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->prefix}hccs_pools WHERE pool_key=%s LIMIT 1", sanitize_key($pool_key)), ARRAY_A);
         if (!$pool) return false;
         $deleted = $wpdb->delete($wpdb->prefix . 'hccs_pool_members', array('pool_id'=>(int)$pool['pool_id'],'user_id'=>$user_id), array('%d','%d'));
         if ($deleted) HCCS_Inboxes::audit('pool.member_removed', 'pool', (int)$pool['pool_id'], array('user_id'=>$user_id));
@@ -396,6 +473,10 @@ final class HCCS_Teams {
                 $wpdb->query('COMMIT');
                 return array('assigned' => false, 'reason' => 'team_not_configured');
             }
+            if (!self::team_exists($team_id)) {
+                $wpdb->query('COMMIT');
+                return array('assigned' => false, 'reason' => 'team_inactive');
+            }
             $candidate_sql = $wpdb->prepare(
                 "SELECT tm.user_id, tm.team_id, tm.max_open_threads AS team_limit,
                         ap.max_open_threads AS global_limit, ap.last_assigned_at,
@@ -546,9 +627,17 @@ final class HCCS_Teams {
         return $team_id > 0 && self::team_exists($team_id);
     }
 
+    private static function team_record_exists(int $team_id): bool {
+        global $wpdb;
+        return $team_id > 0 && (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_teams WHERE team_id=%d",
+            $team_id
+        )) > 0;
+    }
+
     private static function team_exists(int $team_id): bool {
         global $wpdb;
-        return (int) $wpdb->get_var($wpdb->prepare(
+        return $team_id > 0 && (int) $wpdb->get_var($wpdb->prepare(
             "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_teams WHERE team_id=%d AND status='active'",
             $team_id
         )) > 0;

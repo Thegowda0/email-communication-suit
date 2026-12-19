@@ -1,34 +1,45 @@
 # Team, agent and pool administration
 
-The authenticated Cloudflare admin API provides:
+The Communication Suite uses WordPress as its management database and HelpCenter as the source of agent identities and roles. Supervisors manage this configuration from the isolated **/control/** workspace under **Teams & agents**.
 
-- `GET/POST /v1/admin/teams` to list and create teams.
-- `POST /v1/admin/teams/:id/members` to add or update an agent's team role, eligibility and team capacity override.
-- `GET /v1/admin/agents` to inspect agent availability and workload counters.
-- `PUT /v1/admin/agents/:agentId/presence` to set availability and the global maximum open-thread limit.
-- `GET/POST /v1/admin/pools` to list and create shared pools.
-- `POST /v1/admin/pools/:poolKey/members` to add or update pool eligibility.
+## Supervisor workspace
 
-All routes require the server-side bearer token. Agent IDs are opaque WordPress user identifiers represented as strings; no browser-supplied sender identity is accepted. Newly registered agents start unavailable. A zero capacity means no explicit cap. Setting an agent unavailable prevents future automatic assignment but does not reassign existing threads.
+- Create and rename email teams.
+- Add existing HelpCenter support-agent accounts to a team; set team-manager status, automatic-assignment eligibility, and an optional per-team open-thread cap.
+- Remove an agent from an email team without changing their WordPress account or HCK ticket permissions.
+- Set each agent's email availability to Available, Away or Unavailable and configure their global maximum number of open email threads.
+- Create and rename named agent pools, add/remove existing agents, and change their routing eligibility.
+- Activate or deactivate teams and pools without deleting membership data or changing their stable IDs/keys.
+- Configure each inbox to route to a specific team, a named pool, the shared eligible-agent pool, or manual assignment.
+
+The agent directory is read-only with respect to WordPress account creation and role assignment. New agent accounts must first be created or authorized through the existing HelpCenter user-management process; this plugin does not create or change HelpCenter/HCK roles.
+
+## Active and inactive behavior
+
+Deactivating a team or pool is reversible and preserves its memberships and inbox route references. A route attached to an inactive team or named pool remains visible in /control/, but automatic assignment pauses while that target is inactive. Reactivating the target resumes its existing route. Pool keys remain stable when the display name changes so inboxes do not lose their routing reference.
+
+Changing a route or membership affects future automatic assignment only. It does not move existing conversations. Manual assignment overrides continue to take precedence until a supervisor changes the conversation assignment.
 
 ## Assignment behavior
 
-- The inbox's `routing_mode` is authoritative. `team` considers eligible members of active team routes; `shared_pool` considers eligible members of active pool routes; `manual` deliberately does not auto-assign.
-- Candidates must be marked available.
-- Team-specific capacity overrides the global agent cap when set; if both are set, the lower positive limit applies. A zero limit means inherit/unlimited.
-- Load-aware routing prefers the lowest open-thread count. Round-robin routing prefers the agent with the oldest assignment timestamp, then lower workload and stable agent ID.
-- Capacity reservation and thread claim are performed in one D1 batch. A unique reservation token links the presence reservation to the claimed thread.
-- Migration `0007_assignment_capacity_triggers.sql` reconciles workload counters from canonical open/pending threads whenever assignment, status or deletion changes occur.
+- An inbox route is authoritative: Team routes use eligible team members; Named Pool routes use eligible pool members; Shared Pool routes consider eligible team members across teams; Manual routes do not auto-assign.
+- Candidates must be marked Available and remain within their effective capacity.
+- A positive per-team capacity overrides the agent's global limit when lower; zero means inherit the global agent limit.
+- Agents marked Away or Unavailable are excluded from future automatic assignment. Existing assigned conversations remain with their current agent.
+- The email workload counter includes open and pending email threads; it does not include HelpCenter/HCK tickets.
 
-These changes are the initial assignment implementation. Full D1 integration/concurrency tests, assignment lifecycle endpoints, agent self-service presence and the complete agent workspace remain outstanding. Do not treat this milestone as production-ready.
+## Authenticated REST endpoints
 
-## Management UI
+All admin endpoints require the authenticated Communication Suite supervisor session and the existing same-origin/CSRF checks:
 
-The prior WordPress wp-admin management menu has been removed from plugin initialization. The isolated application entry points are:
+- `GET/POST /wp-json/hccs/v1/admin/teams` — list and create teams.
+- `PUT/PATCH /wp-json/hccs/v1/admin/teams/{team_id}` — rename or change team status.
+- `POST /wp-json/hccs/v1/admin/teams/{team_id}/members` and `DELETE /wp-json/hccs/v1/admin/teams/{team_id}/members/{user_id}` — manage team memberships, manager status, eligibility and team capacity.
+- `GET /wp-json/hccs/v1/admin/agents` and `POST /wp-json/hccs/v1/admin/agents/{user_id}/presence` — view the agent directory and update email availability/global capacity.
+- `GET/POST /wp-json/hccs/v1/admin/pools` and `PUT/PATCH /wp-json/hccs/v1/admin/pools/{pool_key}` — list/create/rename/activate/deactivate named pools.
+- `POST /wp-json/hccs/v1/admin/pools/{pool_key}/members` and `DELETE /wp-json/hccs/v1/admin/pools/{pool_key}/members/{user_id}` — manage pool membership and eligibility.
+- `POST /wp-json/hccs/v1/admin/inboxes/{inbox_id}/route` — save the routing mode, team or named pool for an inbox.
 
-- Administrator sign-in: `/communication/admin/login/`
-- Administrator workspace: `/communication/admin/`
-- Agent sign-in: `/communication/agent/login/`
-- Agent workspace: `/communication/agent/`
+## Operational boundaries
 
-The current portal is an access-controlled shell; team, inbox, routing and sender-management screens still need to be migrated into the isolated administrator workspace. The old wp-admin screen must not be used as the management interface.
+These settings affect Communication Suite email only. They do not create WordPress users, grant HelpCenter roles, change HCK ticket assignments, or alter the customer's existing WordPress/HelpCenter identity. Production mail delivery still depends on the configured SMTP2GO or WordPress transport and verified senders.
