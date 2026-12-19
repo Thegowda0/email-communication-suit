@@ -80,13 +80,15 @@ final class HCCS_Threads {
         }
 
         $previous_user_id = (int) ($thread['assigned_user_id'] ?? 0);
-        if ($previous_user_id === $assigned_user_id) {
+        $was_locked = !empty($thread['assignment_locked']);
+        if ($previous_user_id === $assigned_user_id && $was_locked) {
             $wpdb->query('COMMIT');
             return array(
                 'changed' => false,
                 'thread_id' => $thread_id,
                 'previous_user_id' => $previous_user_id,
                 'assigned_user_id' => $assigned_user_id,
+                'assignment_locked' => true,
             );
         }
 
@@ -94,10 +96,11 @@ final class HCCS_Threads {
             $table,
             array(
                 'assigned_user_id' => $assigned_user_id > 0 ? $assigned_user_id : null,
+                'assignment_locked' => 1,
                 'updated_at' => $now,
             ),
             array('thread_id' => $thread_id),
-            array('%d', '%s'),
+            array('%d', '%d', '%s'),
             array('%d')
         );
         if ($updated !== 1) {
@@ -122,6 +125,7 @@ final class HCCS_Threads {
             'thread_id' => $thread_id,
             'previous_user_id' => $previous_user_id,
             'assigned_user_id' => $assigned_user_id,
+            'assignment_locked' => true,
         );
     }
 
