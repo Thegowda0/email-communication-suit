@@ -1,0 +1,78 @@
+name: Publish WordPress plugin release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag (for example v0.1.1)"
+        required: true
+        type: string
+        default: "v0.1.1"
+      target_ref:
+        description: "Validated branch, tag, or commit to release"
+        required: true
+        type: string
+        default: "42db78a4dc4000db8e03dd7e09471623040f1617"
+      prerelease:
+        description: "Mark this release as a pre-release"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-release-${{ inputs.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release inputs
+        env:
+          TAG_NAME: ${{ inputs.tag_name }}
+          TARGET_REF: ${{ inputs.target_ref }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || {
+            echo "Invalid release tag: $TAG_NAME" >&2
+            exit 1
+          }
+          [[ -n "$TARGET_REF" ]] || {
+            echo "target_ref must not be empty" >&2
+            exit 1
+          }
+
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+          fetch-depth: 0
+
+      - name: Build installable WordPress plugin ZIP
+        run: |
+          set -euo pipefail
+          test -d wordpress-plugin/helpcenter-communication-suite
+          cd wordpress-plugin
+          zip -qr ../helpcenter-communication-suite.zip helpcenter-communication-suite
+          test -s ../helpcenter-communication-suite.zip
+
+      - name: Publish GitHub Release and attach plugin ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag_name }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          args=(release create "$TAG_NAME" helpcenter-communication-suite.zip
+            --repo "$GITHUB_REPOSITORY"
+            --target "$TARGET_REF"
+            --title "HelpCenter Communication Suite $TAG_NAME"
+            --generate-notes)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
