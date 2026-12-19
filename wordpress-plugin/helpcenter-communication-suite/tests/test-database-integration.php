@@ -1995,6 +1995,15 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $_SERVER['REQUEST_URI'] = '/wp-json/hccs/v1/agent/internal-updates';
             $this->assertSame((int) $user_id, HCCS_Session_Auth::determine_current_user(0));
             $this->assertTrue(HCCS_Session_Auth::has_session_for_scope('staff'));
+
+            // A stale admin cookie must not mask a valid agent session on a
+            // staff-only endpoint that explicitly accepts either scope.
+            $_COOKIE = array(
+                'hccs_admin_session' => 'invalid-admin-session-token-000000000000000000',
+                'hccs_agent_session' => $agent['token'],
+            );
+            $this->assertSame((int) $user_id, HCCS_Session_Auth::determine_current_user(0));
+            $this->assertTrue(HCCS_Session_Auth::has_session_for_scope('staff'));
         } finally {
             if ($old_uri === null) unset($_SERVER['REQUEST_URI']); else $_SERVER['REQUEST_URI'] = $old_uri;
             $_COOKIE = $old_cookies;
