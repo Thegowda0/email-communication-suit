@@ -170,7 +170,7 @@ final class HCCS_Portal {
 
     private static function admin_workspace(): void {
         $view = sanitize_key(wp_unslash($_GET['view'] ?? 'overview'));
-        if (!in_array($view, array('overview', 'inboxes', 'teams', 'delivery', 'delivery-events', 'audit', 'integration', 'attachments'), true)) $view = 'overview';
+        if (!in_array($view, array('overview', 'conversations', 'inboxes', 'teams', 'delivery', 'delivery-events', 'audit', 'integration', 'attachments'), true)) $view = 'overview';
         $notice = '';
         $notice_type = 'success';
 
@@ -253,6 +253,25 @@ final class HCCS_Portal {
                 $result = HCCS_Attachments::delete_quarantined(absint($_POST['attachment_id'] ?? 0), sanitize_key(wp_unslash($_POST['attachment_kind'] ?? '')));
                 $notice = is_wp_error($result) ? __('The quarantined attachment could not be deleted.', 'helpcenter-communication-suite') : __('The quarantined attachment and encrypted file were deleted.', 'helpcenter-communication-suite');
                 if (is_wp_error($result)) $notice_type = 'error';
+            } elseif ($action === 'assign_thread') {
+                if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_thread_assignment')) {
+                    wp_die(esc_html__('The assignment form expired. Refresh and try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
+                }
+                $view = 'conversations';
+                $result = HCCS_Threads::assign_to_agent(
+                    absint($_POST['thread_id'] ?? 0),
+                    (int) ($_POST['assigned_user_id'] ?? 0)
+                );
+                if (is_wp_error($result)) {
+                    $notice = $result->get_error_message();
+                    $notice_type = 'error';
+                } elseif (empty($result['changed'])) {
+                    $notice = __('This conversation already has that assignment.', 'helpcenter-communication-suite');
+                } else {
+                    $notice = !empty($result['assigned_user_id'])
+                        ? __('The conversation has been assigned to the selected agent.', 'helpcenter-communication-suite')
+                        : __('The conversation has been returned to the unassigned queue.', 'helpcenter-communication-suite');
+                }
             } elseif ($action === 'create_inbox') {
                 if (!isset($_POST['hccs_portal_nonce']) || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['hccs_portal_nonce'])), 'hccs_portal_inbox')) {
                     wp_die(esc_html__('The request expired. Please try again.', 'helpcenter-communication-suite'), '', array('response' => 403));
@@ -312,10 +331,12 @@ final class HCCS_Portal {
 
         self::html_start(__('Communication Suite administration', 'helpcenter-communication-suite'));
         self::portal_header('admin');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery-events' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery-events', home_url('/control/'))) . '">' . esc_html__('Delivery events', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'audit' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'audit', home_url('/control/'))) . '">' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'integration' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'integration', home_url('/control/'))) . '">' . esc_html__('Integration', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($view === 'overview' ? 'active' : '') . '" href="' . esc_url(home_url('/control/')) . '">' . esc_html__('Overview', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'conversations' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'conversations', home_url('/control/'))) . '">' . esc_html__('Conversations', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'inboxes' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'inboxes', home_url('/control/'))) . '">' . esc_html__('Email inboxes', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'teams' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'teams', home_url('/control/'))) . '">' . esc_html__('Teams & agents', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery', home_url('/control/'))) . '">' . esc_html__('Delivery queue', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'delivery-events' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'delivery-events', home_url('/control/'))) . '">' . esc_html__('Delivery events', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'audit' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'audit', home_url('/control/'))) . '">' . esc_html__('Audit history', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'integration' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'integration', home_url('/control/'))) . '">' . esc_html__('Integration', 'helpcenter-communication-suite') . '</a><a class="' . ($view === 'attachments' ? 'active' : '') . '" href="' . esc_url(add_query_arg('view', 'attachments', home_url('/control/'))) . '">' . esc_html__('Attachment security', 'helpcenter-communication-suite') . '</a></nav>';
         if ($notice !== '') echo '<div class="hccs-notice ' . esc_attr($notice_type) . '">' . esc_html($notice) . '</div>';
 
-        if ($view === 'inboxes') {
+        if ($view === 'conversations') {
+            self::admin_conversations_screen(sanitize_key(wp_unslash($_GET['queue'] ?? 'unassigned')));
+        } elseif ($view === 'inboxes') {
             self::admin_inboxes_screen();
         } elseif ($view === 'teams') {
             self::admin_teams_screen();
@@ -341,6 +362,66 @@ final class HCCS_Portal {
         }
         echo '</main>';
         self::html_end();
+    }
+
+    /**
+     * Supervisor queue for reviewing and manually assigning customer email.
+     * Agents only see conversations assigned to them in /workspace/.
+     */
+    private static function admin_conversations_screen(string $filter = 'unassigned'): void {
+        $filter = in_array($filter, array('unassigned', 'open', 'closed', 'all'), true) ? $filter : 'unassigned';
+        $rows = HCCS_Threads::for_admin($filter);
+        $agents = HCCS_Teams::agent_presence();
+        $labels = array(
+            'unassigned' => __('Unassigned', 'helpcenter-communication-suite'),
+            'open' => __('All open', 'helpcenter-communication-suite'),
+            'closed' => __('Closed', 'helpcenter-communication-suite'),
+            'all' => __('All conversations', 'helpcenter-communication-suite'),
+        );
+
+        echo '<h1>' . esc_html__('Customer email conversations', 'helpcenter-communication-suite') . '</h1>';
+        echo '<p class="hccs-muted">' . esc_html__('Review incoming email, assign or reassign a conversation to a support agent, or return it to the unassigned queue. Agents only receive threads assigned to their own account.', 'helpcenter-communication-suite') . '</p>';
+        echo '<div class="hccs-nav" style="margin:0 0 18px">';
+        foreach ($labels as $key => $label) {
+            echo '<a class="' . ($filter === $key ? 'active' : '') . '" href="' . esc_url(add_query_arg(array('view' => 'conversations', 'queue' => $key), home_url('/control/'))) . '">' . esc_html($label) . '</a>';
+        }
+        echo '</div>';
+        echo '<section class="hccs-panel"><div class="hccs-table-wrap"><table class="hccs-table"><thead><tr><th>' . esc_html__('Customer / subject', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Inbox', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Status', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Assigned agent', 'helpcenter-communication-suite') . '</th><th>' . esc_html__('Assignment', 'helpcenter-communication-suite') . '</th></tr></thead><tbody>';
+        if (!$rows) {
+            echo '<tr><td colspan="5">' . esc_html__('No conversations are available in this queue.', 'helpcenter-communication-suite') . '</td></tr>';
+        }
+        foreach ($rows as $row) {
+            $thread_id = absint($row['thread_id']);
+            $customer = (string) ($row['customer_name'] ?: $row['customer_email']);
+            $subject = (string) ($row['subject'] ?: __('(No subject)', 'helpcenter-communication-suite'));
+            $assigned_id = (int) ($row['assigned_user_id'] ?? 0);
+            $assigned_name = (string) ($row['assigned_agent_name'] ?? '');
+            echo '<tr><td><strong>' . esc_html($customer) . '</strong><small>' . esc_html($subject) . '</small><small>#' . esc_html((string) $thread_id) . ' · ' . esc_html((string) $row['last_message_at']) . '</small></td>';
+            echo '<td>' . esc_html((string) $row['inbox_email']) . '</td><td>' . esc_html(ucfirst((string) $row['status'])) . '<small>' . esc_html((string) $row['priority']) . '</small></td>';
+            echo '<td>' . esc_html($assigned_name !== '' ? $assigned_name : ($assigned_id ? __('Agent account unavailable', 'helpcenter-communication-suite') : __('Unassigned', 'helpcenter-communication-suite'))) . '</td>';
+            echo '<td>';
+            if (!in_array((string) $row['status'], array('closed', 'archived'), true)) {
+                echo '<form method="post" class="hccs-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">';
+                echo '<input type="hidden" name="hccs_portal_action" value="assign_thread"><input type="hidden" name="thread_id" value="' . esc_attr((string) $thread_id) . '">';
+                wp_nonce_field('hccs_portal_thread_assignment', 'hccs_portal_nonce');
+                echo '<select name="assigned_user_id"><option value="0">' . esc_html__('Unassigned', 'helpcenter-communication-suite') . '</option>';
+                $current_agent_found = false;
+                foreach ($agents as $agent) {
+                    $agent_id = (int) $agent['user_id'];
+                    if ($agent_id === $assigned_id) $current_agent_found = true;
+                    $agent_label = (string) $agent['display_name'] . ' — ' . (string) $agent['availability_status'];
+                    echo '<option value="' . esc_attr((string) $agent_id) . '" ' . selected($assigned_id, $agent_id, false) . '>' . esc_html($agent_label) . '</option>';
+                }
+                if ($assigned_id > 0 && !$current_agent_found) {
+                    echo '<option value="' . esc_attr((string) $assigned_id) . '" selected>' . esc_html($assigned_name !== '' ? $assigned_name . ' — ' . __('no longer eligible', 'helpcenter-communication-suite') : __('Current agent account unavailable', 'helpcenter-communication-suite')) . '</option>';
+                }
+                echo '</select><button class="hccs-button" type="submit">' . esc_html($assigned_id ? __('Update assignment', 'helpcenter-communication-suite') : __('Assign', 'helpcenter-communication-suite')) . '</button></form>';
+            } else {
+                echo '<span class="hccs-muted">—</span>';
+            }
+            echo '</td></tr>';
+        }
+        echo '</tbody></table></div><p class="hccs-muted">' . esc_html__('Manual assignment is a supervisor override and does not change the inbox routing rule or an agent’s availability setting. Closed and archived threads remain read-only in this queue.', 'helpcenter-communication-suite') . '</p></section>';
     }
 
     /**
