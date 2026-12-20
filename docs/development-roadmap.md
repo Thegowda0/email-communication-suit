@@ -41,7 +41,8 @@
 ## Phase 4 — Agent workspace and internal communications
 - [x] Staff-only internal notes in the agent conversation view, with assigned-agent checks, a distinct REST action, audit history, and tests proving notes never enter the customer email outbox or customer-visible history.
 - [x] Private per-agent email reply drafts with debounced autosave, server-side restoration, assignment authorization and transactional cleanup after reply queueing.
-- [ ] Responsive agent email inbox, conversation view, attachments and follow-ups.
+- [x] Agent follow-up reminders with due dates, optional notes, completion/cancellation actions, current-assignee notifications and duplicate-safe scheduled dispatch.
+- [ ] Responsive agent email inbox, conversation view and attachments.
 - [ ] Server-side read/reply authorization.
 - [ ] Direct messages, group chats, channels, moderators, mentions and search.
 - [ ] Durable internal chat messages and outbox-based notifications.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.6 — 2026-12-20
+
+- Add conversation-linked agent follow-up reminders with UTC-normalized due dates, optional notes, pending/completed/cancelled states and a 20-pending-reminder safety limit per conversation.
+- Add assigned-agent and supervisor REST authorization for scheduling and completing/cancelling reminders; expose reminder history and actions in the agent conversation workspace.
+- Dispatch due reminders in bounded five-minute WP-Cron batches to the conversation's current assignee, keep unassigned-thread reminders pending, cancel reminders for closed/archived threads, and prevent duplicate notifications with row-locked dispatch markers.
+- Add a dedicated in-app follow-up-due notification event and database integration coverage for assignment protection, reminder lifecycle, due dispatch idempotency and reassignment-aware delivery.
+
 ## 0.2.5 — 2026-12-20
 
 - Add durable private reply drafts per agent and conversation, with automatic debounced saving, server-side restoration, and a protected authenticated REST save/clear endpoint.

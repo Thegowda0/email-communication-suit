@@ -621,6 +621,224 @@ final class HCCS_Threads {
         return true;
     }
 
+    /**
+     * Schedule a reminder for an assigned email conversation.
+     * ISO-8601 instants are normalized to UTC before persistence.
+     */
+    public static function schedule_follow_up(int $thread_id, int $user_id, string $due_at, string $note = '') {
+        global $wpdb;
+        $due_at = trim($due_at);
+        $note = trim(sanitize_textarea_field($note));
+        $note_length = function_exists('mb_strlen') ? mb_strlen($note) : strlen($note);
+        if ($thread_id < 1 || $user_id < 1 || $note_length > 500) {
+            return new WP_Error('hccs_follow_up_invalid', __('Enter a valid follow-up with a note of up to 500 characters.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        if (!preg_match('/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$/', $due_at)) {
+            return new WP_Error('hccs_follow_up_date', __('Choose a valid ISO-8601 follow-up date and time.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        try {
+            $due = (new DateTimeImmutable($due_at))->setTimezone(new DateTimeZone('UTC'));
+        } catch (Exception $exception) {
+            return new WP_Error('hccs_follow_up_date', __('Choose a valid follow-up date and time.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $now_timestamp = time();
+        $due_timestamp = $due->getTimestamp();
+        if ($due_timestamp < $now_timestamp + 60 || $due_timestamp > $now_timestamp + (365 * DAY_IN_SECONDS)) {
+            return new WP_Error('hccs_follow_up_range', __('Choose a follow-up at least one minute from now and within the next 365 days.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
+            return new WP_Error('hccs_follow_up_forbidden', __('Your account cannot schedule agent follow-ups.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $is_supervisor = HCCS_Authorization::is_supervisor($user);
+        if (!$is_supervisor && !user_can($user, 'hck_reply_tickets')) {
+            return new WP_Error('hccs_follow_up_forbidden', __('Your HCK account does not have permission to manage email conversations.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+
+        $threads_table = $wpdb->prefix . 'hccs_threads';
+        $followups_table = $wpdb->prefix . 'hccs_follow_ups';
+        if ($wpdb->query('START TRANSACTION') === false) {
+            return new WP_Error('hccs_follow_up_transaction', __('Could not start follow-up scheduling. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT thread_id, assigned_user_id, status FROM {$threads_table} WHERE thread_id=%d FOR UPDATE",
+            $thread_id
+        ), ARRAY_A);
+        if (!$thread || (!$is_supervisor && (int) $thread['assigned_user_id'] !== $user_id)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_assignment', __('You can schedule follow-ups only for conversations assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if (in_array((string) $thread['status'], array('closed', 'archived'), true)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_closed', __('Reopen this conversation before scheduling a follow-up.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+        $active_count = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$followups_table} WHERE thread_id=%d AND status='pending'",
+            $thread_id
+        ));
+        if ($active_count >= 20) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_limit', __('This conversation already has 20 pending follow-ups. Complete or cancel one before adding another.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+
+        $now = current_time('mysql', true);
+        $due_sql = $due->format('Y-m-d H:i:s');
+        $inserted = $wpdb->insert($followups_table, array(
+            'thread_id' => $thread_id,
+            'created_by_user_id' => $user_id,
+            'due_at' => $due_sql,
+            'note' => $note,
+            'status' => 'pending',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ), array('%d', '%d', '%s', '%s', '%s', '%s', '%s'));
+        if (!$inserted) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_save_failed', __('The follow-up could not be saved. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $follow_up_id = (int) $wpdb->insert_id;
+        if ($wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_commit_failed', __('The follow-up could not be committed. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        HCCS_Inboxes::audit('thread.follow_up_scheduled', 'follow_up', $follow_up_id, array(
+            'thread_id' => $thread_id,
+            'created_by_user_id' => $user_id,
+            'due_at' => $due_sql,
+        ));
+        return array('follow_up_id' => $follow_up_id, 'thread_id' => $thread_id, 'due_at' => $due_sql, 'status' => 'pending');
+    }
+
+    /**
+     * Complete or cancel a pending follow-up after rechecking access while
+     * holding the associated conversation lock.
+     */
+    public static function update_follow_up(int $follow_up_id, int $user_id, string $action) {
+        global $wpdb;
+        $action = sanitize_key($action);
+        if ($follow_up_id < 1 || $user_id < 1 || !in_array($action, array('complete', 'cancel'), true)) {
+            return new WP_Error('hccs_follow_up_action', __('Choose a valid follow-up action.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
+            return new WP_Error('hccs_follow_up_forbidden', __('Your account cannot update agent follow-ups.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $is_supervisor = HCCS_Authorization::is_supervisor($user);
+        if (!$is_supervisor && !user_can($user, 'hck_reply_tickets')) {
+            return new WP_Error('hccs_follow_up_forbidden', __('Your HCK account does not have permission to manage email conversations.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $threads_table = $wpdb->prefix . 'hccs_threads';
+        $followups_table = $wpdb->prefix . 'hccs_follow_ups';
+        if ($wpdb->query('START TRANSACTION') === false) {
+            return new WP_Error('hccs_follow_up_transaction', __('Could not start the follow-up update. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $follow_up = $wpdb->get_row($wpdb->prepare(
+            "SELECT f.*, t.assigned_user_id FROM {$followups_table} f
+             INNER JOIN {$threads_table} t ON t.thread_id=f.thread_id
+             WHERE f.follow_up_id=%d FOR UPDATE",
+            $follow_up_id
+        ), ARRAY_A);
+        if (!$follow_up || (!$is_supervisor && (int) $follow_up['assigned_user_id'] !== $user_id)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_assignment', __('This follow-up is not attached to a conversation assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if ((string) $follow_up['status'] !== 'pending') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_state', __('This follow-up has already been completed or cancelled.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+        $now = current_time('mysql', true);
+        if ($action === 'complete') {
+            $updated = $wpdb->update($followups_table, array(
+                'status' => 'completed',
+                'completed_by_user_id' => $user_id,
+                'completed_at' => $now,
+                'updated_at' => $now,
+            ), array('follow_up_id' => $follow_up_id), array('%s', '%d', '%s', '%s'), array('%d'));
+        } else {
+            $updated = $wpdb->update($followups_table, array(
+                'status' => 'cancelled',
+                'cancelled_by_user_id' => $user_id,
+                'cancelled_at' => $now,
+                'updated_at' => $now,
+            ), array('follow_up_id' => $follow_up_id), array('%s', '%d', '%s', '%s'), array('%d'));
+        }
+        if ($updated !== 1) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_update_failed', __('The follow-up state could not be updated. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        if ($wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_follow_up_commit_failed', __('The follow-up update could not be committed.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        HCCS_Inboxes::audit('thread.follow_up_' . ($action === 'complete' ? 'completed' : 'cancelled'), 'follow_up', $follow_up_id, array(
+            'thread_id' => (int) $follow_up['thread_id'],
+            'actor_user_id' => $user_id,
+        ));
+        return array('follow_up_id' => $follow_up_id, 'thread_id' => (int) $follow_up['thread_id'], 'status' => $action === 'complete' ? 'completed' : 'cancelled');
+    }
+
+    /**
+     * Dispatch reminders in bounded batches. The conversation's current
+     * assignee receives one notification. Unassigned threads remain pending.
+     */
+    public static function dispatch_due_follow_ups(int $limit = 100): int {
+        global $wpdb;
+        $limit = max(1, min(500, $limit));
+        $followups_table = $wpdb->prefix . 'hccs_follow_ups';
+        $threads_table = $wpdb->prefix . 'hccs_threads';
+        $now = current_time('mysql', true);
+        $ids = $wpdb->get_col($wpdb->prepare(
+            "SELECT follow_up_id FROM {$followups_table}
+             WHERE status='pending' AND reminder_sent_at IS NULL AND due_at<=%s
+             ORDER BY due_at ASC, follow_up_id ASC LIMIT %d",
+            $now,
+            $limit
+        )) ?: array();
+        $dispatched = 0;
+        foreach ($ids as $id) {
+            if ($wpdb->query('START TRANSACTION') === false) continue;
+            $follow_up = $wpdb->get_row($wpdb->prepare(
+                "SELECT f.follow_up_id, f.thread_id, f.status, f.reminder_sent_at,
+                        t.assigned_user_id, t.status AS thread_status
+                 FROM {$followups_table} f
+                 INNER JOIN {$threads_table} t ON t.thread_id=f.thread_id
+                 WHERE f.follow_up_id=%d FOR UPDATE",
+                (int) $id
+            ), ARRAY_A);
+            if (!$follow_up || $follow_up['status'] !== 'pending' || !empty($follow_up['reminder_sent_at'])) {
+                $wpdb->query('ROLLBACK');
+                continue;
+            }
+            if (in_array((string) $follow_up['thread_status'], array('closed', 'archived'), true)) {
+                $wpdb->update($followups_table, array('status' => 'cancelled', 'updated_at' => $now), array('follow_up_id' => (int) $id), array('%s', '%s'), array('%d'));
+                $wpdb->query('COMMIT');
+                continue;
+            }
+            $assignee_id = (int) $follow_up['assigned_user_id'];
+            if ($assignee_id < 1 || !get_user_by('id', $assignee_id)) {
+                $wpdb->query('COMMIT');
+                continue;
+            }
+            if (!HCCS_Thread_Notifications::record($assignee_id, (int) $follow_up['thread_id'], 'follow_up_due', 0)) {
+                $wpdb->query('ROLLBACK');
+                continue;
+            }
+            $updated = $wpdb->update($followups_table, array(
+                'reminder_sent_at' => $now,
+                'notified_user_id' => $assignee_id,
+                'updated_at' => $now,
+            ), array('follow_up_id' => (int) $id, 'status' => 'pending'), array('%s', '%d', '%s'), array('%d', '%s'));
+            if ($updated !== 1) {
+                $wpdb->query('ROLLBACK');
+                continue;
+            }
+            if ($wpdb->query('COMMIT') !== false) $dispatched++;
+            else $wpdb->query('ROLLBACK');
+        }
+        return $dispatched;
+    }
+
     public static function get_for_agent(int $thread_id, int $user_id) {
         global $wpdb;
         $threads = $wpdb->prefix . 'hccs_threads';
@@ -661,8 +879,19 @@ final class HCCS_Threads {
             ), ARRAY_A) ?: array();
         }
         unset($message);
+        $follow_ups = $wpdb->get_results($wpdb->prepare(
+            "SELECT f.follow_up_id, f.thread_id, f.created_by_user_id, f.due_at, f.note, f.status,
+                    f.reminder_sent_at, f.notified_user_id, f.created_at, f.completed_at, f.cancelled_at,
+                    creator.display_name AS creator_name
+             FROM {$wpdb->prefix}hccs_follow_ups f
+             LEFT JOIN {$wpdb->users} creator ON creator.ID=f.created_by_user_id
+             WHERE f.thread_id=%d
+             ORDER BY CASE WHEN f.status='pending' THEN 0 ELSE 1 END, f.due_at ASC, f.follow_up_id DESC
+             LIMIT 20",
+            $thread_id
+        ), ARRAY_A) ?: array();
         HCCS_Thread_Notifications::mark_thread_read($user_id, $thread_id);
-        return array('thread' => $thread, 'messages' => $messages);
+        return array('thread' => $thread, 'messages' => $messages, 'follow_ups' => $follow_ups);
     }
 
     /**

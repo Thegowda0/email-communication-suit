@@ -1586,6 +1586,41 @@ final class HCCS_Portal {
                 $thread_messages = $detail['messages'];
                 $reply_draft = HCCS_Threads::get_reply_draft($thread_id, $user_id);
             }
+            if ($thread && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_follow_up'])) {
+                $nonce = sanitize_text_field(wp_unslash($_POST['hccs_follow_up_nonce'] ?? ''));
+                if (!wp_verify_nonce($nonce, 'hccs_follow_up_' . $thread_id)) {
+                    $thread_error = __('The follow-up form expired. Refresh the conversation and try again.', 'helpcenter-communication-suite');
+                } else {
+                    $due_value = $_POST['follow_up_due_at'] ?? '';
+                    $due_at = is_scalar($due_value) ? sanitize_text_field(wp_unslash((string) $due_value)) : '';
+                    $note_value = $_POST['follow_up_note'] ?? '';
+                    $follow_up_note = is_scalar($note_value) ? sanitize_textarea_field(wp_unslash((string) $note_value)) : '';
+                    $result = HCCS_Threads::schedule_follow_up($thread_id, $user_id, $due_at, $follow_up_note);
+                    if (is_wp_error($result)) {
+                        $thread_error = $result->get_error_message();
+                    } else {
+                        wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'follow_up' => 'scheduled'), home_url('/workspace/')));
+                        exit;
+                    }
+                }
+            }
+            if ($thread && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_follow_up_action'])) {
+                $nonce = sanitize_text_field(wp_unslash($_POST['hccs_follow_up_nonce'] ?? ''));
+                if (!wp_verify_nonce($nonce, 'hccs_follow_up_' . $thread_id)) {
+                    $thread_error = __('The follow-up action expired. Refresh the conversation and try again.', 'helpcenter-communication-suite');
+                } else {
+                    $action_value = $_POST['follow_up_action'] ?? '';
+                    $follow_up_action = is_scalar($action_value) ? sanitize_key(wp_unslash((string) $action_value)) : '';
+                    $follow_up_id = absint($_POST['follow_up_id'] ?? 0);
+                    $result = HCCS_Threads::update_follow_up($follow_up_id, $user_id, $follow_up_action);
+                    if (is_wp_error($result)) {
+                        $thread_error = $result->get_error_message();
+                    } else {
+                        wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'follow_up' => $follow_up_action), home_url('/workspace/')));
+                        exit;
+                    }
+                }
+            }
             if ($thread && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_close'])) {
                 $nonce = sanitize_text_field(wp_unslash($_POST['hccs_close_nonce'] ?? ''));
                 if (!wp_verify_nonce($nonce, 'hccs_close_' . $thread_id)) {
@@ -1646,6 +1681,9 @@ final class HCCS_Portal {
         echo '<label>' . esc_html__('Email availability', 'helpcenter-communication-suite') . '<select name="availability_status"><option value="available" ' . selected($agent_presence['availability_status'], 'available', false) . '>' . esc_html__('Available for email', 'helpcenter-communication-suite') . '</option><option value="away" ' . selected($agent_presence['availability_status'], 'away', false) . '>' . esc_html__('Away', 'helpcenter-communication-suite') . '</option><option value="unavailable" ' . selected($agent_presence['availability_status'], 'unavailable', false) . '>' . esc_html__('Unavailable', 'helpcenter-communication-suite') . '</option></select></label><label>' . esc_html__('Maximum open email threads', 'helpcenter-communication-suite') . '<input type="number" name="max_open_threads" min="1" max="500" value="' . esc_attr((string) $agent_presence['max_open_threads']) . '"></label><button class="hccs-button" type="submit">' . esc_html__('Save availability', 'helpcenter-communication-suite') . '</button></form><p class="hccs-muted">' . esc_html__('This setting controls new Communication Suite email assignments only. It does not change your HCK ticket availability or existing assignments.', 'helpcenter-communication-suite') . '</p></section>';
         if (isset($_GET['reply']) && sanitize_key(wp_unslash($_GET['reply'])) === 'queued') echo '<div class="hccs-notice">' . esc_html__('Your reply was saved in the WordPress delivery queue.', 'helpcenter-communication-suite') . '</div>';
         if (isset($_GET['note']) && sanitize_key(wp_unslash($_GET['note'])) === 'added') echo '<div class="hccs-notice">' . esc_html__('Your internal note was saved for staff only.', 'helpcenter-communication-suite') . '</div>';
+        if (isset($_GET['follow_up']) && sanitize_key(wp_unslash($_GET['follow_up'])) === 'scheduled') echo '<div class="hccs-notice">' . esc_html__('The follow-up reminder has been scheduled.', 'helpcenter-communication-suite') . '</div>';
+        if (isset($_GET['follow_up']) && sanitize_key(wp_unslash($_GET['follow_up'])) === 'complete') echo '<div class="hccs-notice">' . esc_html__('The follow-up has been marked complete.', 'helpcenter-communication-suite') . '</div>';
+        if (isset($_GET['follow_up']) && sanitize_key(wp_unslash($_GET['follow_up'])) === 'cancel') echo '<div class="hccs-notice">' . esc_html__('The follow-up has been cancelled.', 'helpcenter-communication-suite') . '</div>';
         if ($tab === 'assigned') {
             echo '<section id="hccs-email-notifications" class="hccs-panel hccs-internal-notifications">';
             echo '<h2>' . esc_html__('Email notifications', 'helpcenter-communication-suite') . ' <span id="hccs-email-notification-count" class="hccs-unread-total">' . esc_html((string) $email_notification_count) . '</span>';
@@ -1746,6 +1784,62 @@ final class HCCS_Portal {
             echo '</div>';
             $current_agent = get_user_by('id', $user_id);
             $can_add_internal_note = $current_agent && (HCCS_Authorization::is_supervisor($current_agent) || user_can($current_agent, 'hck_reply_tickets'));
+            $follow_ups = isset($detail['follow_ups']) && is_array($detail['follow_ups']) ? $detail['follow_ups'] : array();
+            echo '<section class="hccs-panel hccs-follow-up-panel"><h3>' . esc_html__('Follow-up reminders', 'helpcenter-communication-suite') . '</h3>';
+            if (!$follow_ups) {
+                echo '<p class="hccs-muted">' . esc_html__('No follow-up reminders have been scheduled for this conversation.', 'helpcenter-communication-suite') . '</p>';
+            } else {
+                echo '<div class="hccs-follow-up-list">';
+                foreach ($follow_ups as $follow_up) {
+                    $follow_up_status = (string) $follow_up['status'];
+                    $due_label = get_date_from_gmt((string) $follow_up['due_at'], get_option('date_format') . ' ' . get_option('time_format'));
+                    $creator_label = (string) ($follow_up['creator_name'] ?: __('Former user', 'helpcenter-communication-suite'));
+                    echo '<article class="hccs-follow-up-item"><div><strong>' . esc_html($due_label) . '</strong> <span class="hccs-muted">· ' . esc_html(ucfirst($follow_up_status)) . '</span>';
+                    if ((string) $follow_up['note'] !== '') echo '<p>' . esc_html($follow_up['note']) . '</p>';
+                    echo '<small class="hccs-muted">' . esc_html(sprintf(__('Scheduled by %s', 'helpcenter-communication-suite'), $creator_label)) . '</small></div>';
+                    if ($follow_up_status === 'pending') {
+                        echo '<form method="post" class="hccs-follow-up-actions">';
+                        wp_nonce_field('hccs_follow_up_' . $thread_id, 'hccs_follow_up_nonce');
+                        echo '<input type="hidden" name="hccs_agent_follow_up_action" value="1"><input type="hidden" name="follow_up_id" value="' . esc_attr((string) $follow_up['follow_up_id']) . '"><button class="hccs-button" type="submit" name="follow_up_action" value="complete">' . esc_html__('Complete', 'helpcenter-communication-suite') . '</button><button class="hccs-link-button" type="submit" name="follow_up_action" value="cancel">' . esc_html__('Cancel', 'helpcenter-communication-suite') . '</button></form>';
+                    }
+                    echo '</article>';
+                }
+                echo '</div>';
+            }
+            if ($tab !== 'closed' && !in_array((string) $thread['status'], array('closed', 'archived'), true)) {
+                echo '<form id="hccs-follow-up-form" class="hccs-form" method="post" style="margin-top:14px">';
+                wp_nonce_field('hccs_follow_up_' . $thread_id, 'hccs_follow_up_nonce');
+                echo '<input type="hidden" name="hccs_agent_follow_up" value="1"><input type="hidden" id="hccs-follow-up-due-utc" name="follow_up_due_at" value="">';
+                echo '<label>' . esc_html__('Reminder date and time', 'helpcenter-communication-suite') . '<input id="hccs-follow-up-due-local" type="datetime-local" required></label>';
+                echo '<label>' . esc_html__('Reminder note (optional)', 'helpcenter-communication-suite') . '<input type="text" name="follow_up_note" maxlength="500" placeholder="' . esc_attr__('e.g. Check whether the customer received the replacement', 'helpcenter-communication-suite') . '"></label>';
+                echo '<button class="hccs-button" type="submit">' . esc_html__('Schedule follow-up', 'helpcenter-communication-suite') . '</button></form>';
+                echo <<<'HCCSFOLLOWUPJS'
+<script>
+(function(){
+ const form=document.getElementById("hccs-follow-up-form");
+ const local=document.getElementById("hccs-follow-up-due-local");
+ const utc=document.getElementById("hccs-follow-up-due-utc");
+ if(!form||!local||!utc)return;
+ const min=new Date(Date.now()+120000);min.setSeconds(0,0);
+ const pad=n=>String(n).padStart(2,"0");
+ local.min=min.getFullYear()+"-"+pad(min.getMonth()+1)+"-"+pad(min.getDate())+"T"+pad(min.getHours())+":"+pad(min.getMinutes());
+ form.addEventListener("submit",function(event){
+  const value=local.value;
+  const instant=value?new Date(value):null;
+  if(!instant||Number.isNaN(instant.getTime())||instant.getTime()<Date.now()+60000){
+   event.preventDefault();
+   local.setCustomValidity("Choose a date and time at least one minute from now.");
+   local.reportValidity();
+   return;
+  }
+  local.setCustomValidity("");
+  utc.value=instant.toISOString();
+ });
+})();
+</script>
+HCCSFOLLOWUPJS;
+            }
+            echo '</section>';
             if ($tab !== 'closed' && !in_array((string) $thread['status'], array('closed', 'archived'), true) && $can_add_internal_note) {
                 echo '<form class="hccs-internal-note-form" method="post">';
                 wp_nonce_field('hccs_note_' . $thread_id, 'hccs_note_nonce');

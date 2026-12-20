@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '20';
+    public const DB_VERSION = '21';
 
     public static function activate(): void {
         self::install_schema();
@@ -392,6 +392,27 @@ final class HCCS_Installer {
             PRIMARY KEY  (draft_id),
             UNIQUE KEY thread_user (thread_id,user_id),
             KEY user_updated (user_id,updated_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}follow_ups (
+            follow_up_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            thread_id bigint(20) unsigned NOT NULL,
+            created_by_user_id bigint(20) unsigned NOT NULL,
+            due_at datetime NOT NULL,
+            note varchar(500) NOT NULL DEFAULT '',
+            status varchar(16) NOT NULL DEFAULT 'pending',
+            reminder_sent_at datetime NULL,
+            notified_user_id bigint(20) unsigned NULL,
+            completed_by_user_id bigint(20) unsigned NULL,
+            completed_at datetime NULL,
+            cancelled_by_user_id bigint(20) unsigned NULL,
+            cancelled_at datetime NULL,
+            created_at datetime NOT NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (follow_up_id),
+            KEY due_pending (status,due_at,reminder_sent_at),
+            KEY thread_status_due (thread_id,status,due_at),
+            KEY creator_created (created_by_user_id,created_at)
         ) {$charset} ENGINE=InnoDB;";
 
         foreach ($sql as $statement) { dbDelta($statement); }

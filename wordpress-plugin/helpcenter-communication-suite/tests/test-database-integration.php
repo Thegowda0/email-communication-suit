@@ -1584,6 +1584,131 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_agent_follow_ups_are_assignment_protected_and_dispatch_due_notifications_once(): void {
+        global $wpdb;
+        $role = get_role('hc_support_agent');
+        if (!$role) {
+            add_role('hc_support_agent', 'HelpCenter Support Agent', array(
+                'hc_agent_portal_access' => true,
+                'hck_reply_tickets' => true,
+            ));
+        } else {
+            $role->add_cap('hc_agent_portal_access');
+            $role->add_cap('hck_reply_tickets');
+        }
+        $agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $other_agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        wp_set_current_user($agent_id);
+        $inbox_id = 0;
+        $thread_id = 0;
+        try {
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'follow-up-' . strtolower(wp_generate_password(10, false, false)) . '@example.net',
+                'display_name' => 'Follow-up integration test',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'manual',
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+            $now = current_time('mysql', true);
+            $inserted = $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                'customer_email' => 'follow-up-customer@example.org',
+                'customer_name' => 'Follow-up Customer',
+                'subject' => 'Follow-up due notification test',
+                'inbox_id' => $inbox_id,
+                'assigned_user_id' => $agent_id,
+                'status' => 'open',
+                'priority' => 'normal',
+                'last_message_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ));
+            $this->assertNotFalse($inserted);
+            $thread_id = (int) $wpdb->insert_id;
+
+            do_action('rest_api_init', rest_get_server());
+            $due_at = gmdate('Y-m-d\\TH:i:s\\Z', time() + 600);
+            $schedule_request = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/follow-ups');
+            $schedule_request->set_header('content-type', 'application/json');
+            $schedule_request->set_body(wp_json_encode(array('due_at' => $due_at, 'note' => 'Check delivery confirmation.')));
+            $schedule_response = rest_get_server()->dispatch($schedule_request);
+            $this->assertSame(201, $schedule_response->get_status(), wp_json_encode($schedule_response->get_data()));
+            $this->assertSame('pending', $schedule_response->get_data()['status']);
+            $follow_up_id = (int) $schedule_response->get_data()['follow_up_id'];
+
+            $agent_detail = HCCS_Threads::get_for_agent($thread_id, $agent_id);
+            $this->assertNotWPError($agent_detail);
+            $this->assertCount(1, $agent_detail['follow_ups']);
+            $this->assertSame('Check delivery confirmation.', $agent_detail['follow_ups'][0]['note']);
+            $this->assertSame($follow_up_id, (int) $agent_detail['follow_ups'][0]['follow_up_id']);
+
+            wp_set_current_user($other_agent_id);
+            $wrong_agent_update = HCCS_Threads::update_follow_up($follow_up_id, $other_agent_id, 'complete');
+            $this->assertWPError($wrong_agent_update);
+            $this->assertSame('hccs_follow_up_assignment', $wrong_agent_update->get_error_code());
+
+            // An unassigned conversation keeps its due reminder until assignment resumes.
+            $wpdb->update($wpdb->prefix . 'hccs_follow_ups', array(
+                'due_at' => gmdate('Y-m-d H:i:s', time() - 60),
+            ), array('follow_up_id' => $follow_up_id), array('%s'), array('%d'));
+            $wpdb->update($wpdb->prefix . 'hccs_threads', array('assigned_user_id' => 0), array('thread_id' => $thread_id), array('%d'), array('%d'));
+            $this->assertSame(0, HCCS_Threads::dispatch_due_follow_ups(100));
+            $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_thread_notifications WHERE thread_id=%d AND event_type='follow_up_due'",
+                $thread_id
+            )));
+
+            // Reassignment before dispatch routes the reminder to the new assignee.
+            $wpdb->update($wpdb->prefix . 'hccs_threads', array('assigned_user_id' => $other_agent_id), array('thread_id' => $thread_id), array('%d'), array('%d'));
+            $this->assertSame(1, HCCS_Threads::dispatch_due_follow_ups(100));
+            $this->assertSame(0, HCCS_Threads::dispatch_due_follow_ups(100));
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_thread_notifications WHERE thread_id=%d AND user_id=%d AND event_type='follow_up_due'",
+                $thread_id,
+                $other_agent_id
+            )));
+            $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_thread_notifications WHERE thread_id=%d AND user_id=%d AND event_type='follow_up_due'",
+                $thread_id,
+                $agent_id
+            )));
+            $this->assertSame('Scheduled follow-up is due', HCCS_Thread_Notifications::event_label('follow_up_due'));
+
+            $action_request = new WP_REST_Request('POST', '/hccs/v1/agent/follow-ups/' . $follow_up_id . '/action');
+            $action_request->set_header('content-type', 'application/json');
+            $action_request->set_body(wp_json_encode(array('action' => 'complete')));
+            $action_response = rest_get_server()->dispatch($action_request);
+            $this->assertSame(200, $action_response->get_status(), wp_json_encode($action_response->get_data()));
+            $this->assertSame('completed', $action_response->get_data()['status']);
+            $this->assertSame('completed', (string) $wpdb->get_var($wpdb->prepare(
+                "SELECT status FROM {$wpdb->prefix}hccs_follow_ups WHERE follow_up_id=%d",
+                $follow_up_id
+            )));
+
+            $second_due = gmdate('Y-m-d\\TH:i:s\\Z', time() + 600);
+            $second_schedule = HCCS_Threads::schedule_follow_up($thread_id, $other_agent_id, $second_due, 'Cancel this reminder.');
+            $this->assertNotWPError($second_schedule);
+            $cancelled = HCCS_Threads::update_follow_up((int) $second_schedule['follow_up_id'], $other_agent_id, 'cancel');
+            $this->assertNotWPError($cancelled);
+            $this->assertSame('cancelled', $cancelled['status']);
+        } finally {
+            if ($thread_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_thread_notifications', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_follow_ups', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $agent_id), array('%d'));
+            wp_delete_user($agent_id);
+            wp_delete_user($other_agent_id);
+            wp_set_current_user(0);
+        }
+    }
+
     public function test_agent_internal_notes_are_private_assigned_and_not_queued_for_email(): void {
         global $wpdb;
         $role = get_role('hc_support_agent');

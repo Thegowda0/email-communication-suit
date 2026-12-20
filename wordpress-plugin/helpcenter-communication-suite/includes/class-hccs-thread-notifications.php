@@ -3,7 +3,7 @@ if (!defined('ABSPATH')) { exit; }
 
 /** Assignment and customer-email notifications, distinct from private staff chat alerts. */
 final class HCCS_Thread_Notifications {
-    private const EVENTS = array('assigned','reassigned','assignment_removed','customer_reply','reopened','closed');
+    private const EVENTS = array('assigned','reassigned','assignment_removed','customer_reply','reopened','closed','follow_up_due');
 
     public static function record(int $user_id,int $thread_id,string $event_type,int $actor_user_id=0): bool {
         global $wpdb;
@@ -73,7 +73,7 @@ final class HCCS_Thread_Notifications {
     }
     public static function mark_thread_read(int $user_id,int $thread_id): void { self::mark_read($user_id,array(),false,$thread_id); }
     public static function event_label(string $event): string {
-        $labels=array('assigned'=>__('New conversation assigned to you','helpcenter-communication-suite'),'reassigned'=>__('Conversation reassigned to you','helpcenter-communication-suite'),'assignment_removed'=>__('Conversation reassigned away from you','helpcenter-communication-suite'),'customer_reply'=>__('New customer email received','helpcenter-communication-suite'),'reopened'=>__('Conversation reopened','helpcenter-communication-suite'),'closed'=>__('Conversation closed','helpcenter-communication-suite'));
+        $labels=array('assigned'=>__('New conversation assigned to you','helpcenter-communication-suite'),'reassigned'=>__('Conversation reassigned to you','helpcenter-communication-suite'),'assignment_removed'=>__('Conversation reassigned away from you','helpcenter-communication-suite'),'customer_reply'=>__('New customer email received','helpcenter-communication-suite'),'reopened'=>__('Conversation reopened','helpcenter-communication-suite'),'closed'=>__('Conversation closed','helpcenter-communication-suite'),'follow_up_due'=>__('Scheduled follow-up is due','helpcenter-communication-suite'));
         return $labels[$event]??__('Email conversation updated','helpcenter-communication-suite');
     }
 }

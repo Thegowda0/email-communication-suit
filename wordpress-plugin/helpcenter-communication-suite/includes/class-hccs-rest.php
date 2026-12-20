@@ -51,6 +51,25 @@ final class HCCS_REST {
                 'body' => array('type' => 'string', 'required' => true, 'maxLength' => 200000),
             ),
         ));
+        register_rest_route('hccs/v1', '/agent/threads/(?P<thread_id>\\d+)/follow-ups', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'agent_schedule_follow_up'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'args' => array(
+                'thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+                'due_at' => array('type' => 'string', 'required' => true, 'maxLength' => 40),
+                'note' => array('type' => 'string', 'required' => false, 'maxLength' => 500, 'default' => ''),
+            ),
+        ));
+        register_rest_route('hccs/v1', '/agent/follow-ups/(?P<follow_up_id>\\d+)/action', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'agent_update_follow_up'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'args' => array(
+                'follow_up_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+                'action' => array('type' => 'string', 'required' => true, 'enum' => array('complete', 'cancel')),
+            ),
+        ));
         register_rest_route('hccs/v1', '/agent/threads/(?P<thread_id>\\d+)/reply', array(
             'methods' => WP_REST_Server::CREATABLE,
             'callback' => array(__CLASS__, 'agent_thread_reply'),
@@ -351,6 +370,29 @@ final class HCCS_REST {
             return new WP_Error('hccs_draft_invalid', __('A reply draft body is required.', 'helpcenter-communication-suite'), array('status' => 400));
         }
         $result = HCCS_Threads::save_reply_draft($thread_id, get_current_user_id(), $body);
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result, 200);
+    }
+
+    public static function agent_schedule_follow_up(WP_REST_Request $request) {
+        $thread_id = absint($request->get_param('thread_id'));
+        if ($thread_id < 1) {
+            return new WP_Error('hccs_invalid_thread_id', __('A valid conversation ID is required.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $due_at = $request->get_param('due_at');
+        if (!is_string($due_at)) {
+            return new WP_Error('hccs_follow_up_date', __('A valid ISO-8601 due date is required.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $note = $request->get_param('note');
+        $result = HCCS_Threads::schedule_follow_up($thread_id, get_current_user_id(), $due_at, is_string($note) ? $note : '');
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result, 201);
+    }
+
+    public static function agent_update_follow_up(WP_REST_Request $request) {
+        $follow_up_id = absint($request->get_param('follow_up_id'));
+        $action = $request->get_param('action');
+        $result = HCCS_Threads::update_follow_up($follow_up_id, get_current_user_id(), is_string($action) ? $action : '');
         if (is_wp_error($result)) return $result;
         return new WP_REST_Response($result, 200);
     }
