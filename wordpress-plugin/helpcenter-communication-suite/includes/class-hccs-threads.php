@@ -844,7 +844,10 @@ final class HCCS_Threads {
         $threads = $wpdb->prefix . 'hccs_threads';
         $inboxes = $wpdb->prefix . 'hccs_inboxes';
         $user = get_user_by('id', $user_id);
-        $is_supervisor = $user && HCCS_Authorization::is_supervisor($user);
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
+            return new WP_Error('hccs_thread_forbidden', __('Your account cannot access the Communication Suite agent workspace.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $is_supervisor = HCCS_Authorization::is_supervisor($user);
         if ($is_supervisor) {
             $thread = $wpdb->get_row($wpdb->prepare(
                 "SELECT t.*, i.email_address AS inbox_email, i.sending_enabled, i.reply_policy
@@ -1120,6 +1123,10 @@ final class HCCS_Threads {
         if (!$thread || (!$is_supervisor && (int) $thread['assigned_user_id'] !== $user_id)) {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_reply_forbidden', __('This conversation is no longer assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if ((string) $thread['status'] === 'archived') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_reply_archived', __('Archived conversations are read-only and cannot receive replies.', 'helpcenter-communication-suite'), array('status' => 409));
         }
         if ($thread['status'] === 'closed' || empty($thread['sending_enabled']) || $thread['reply_policy'] !== 'allowed') {
             $wpdb->query('ROLLBACK');

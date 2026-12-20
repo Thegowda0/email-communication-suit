@@ -1398,6 +1398,119 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+
+    public function test_agent_thread_read_and_reply_are_enforced_by_server_assignment_and_status_checks(): void {
+        global $wpdb;
+        $role = get_role('hc_support_agent');
+        if (!$role) {
+            add_role('hc_support_agent', 'HelpCenter Support Agent', array(
+                'hc_agent_portal_access' => true,
+                'hck_reply_tickets' => true,
+            ));
+        } else {
+            $role->add_cap('hc_agent_portal_access');
+            $role->add_cap('hck_reply_tickets');
+        }
+
+        $viewer_id = self::factory()->user->create(array('role' => 'subscriber'));
+        $viewer = get_user_by('id', $viewer_id);
+        $viewer->add_cap('hc_agent_portal_access');
+        $other_agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $outsider_id = self::factory()->user->create(array('role' => 'subscriber'));
+
+        $inbox_id = 0;
+        $thread_id = 0;
+        try {
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'authz-' . strtolower(wp_generate_password(10, false, false)) . '@example.net',
+                'display_name' => 'Thread authorization test',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'manual',
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+
+            $now = current_time('mysql', true);
+            $inserted = $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                'customer_email' => 'authz-customer@example.org',
+                'customer_name' => 'Authorization Customer',
+                'subject' => 'Thread read and reply authorization',
+                'inbox_id' => $inbox_id,
+                'assigned_user_id' => $viewer_id,
+                'status' => 'open',
+                'priority' => 'normal',
+                'last_message_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ));
+            $this->assertNotFalse($inserted);
+            $thread_id = (int) $wpdb->insert_id;
+
+            do_action('rest_api_init', rest_get_server());
+
+            // Workspace access grants read access only to the assigned thread.
+            // The read-only agent intentionally lacks HCK reply permission.
+            wp_set_current_user($viewer_id);
+            $detail_request = new WP_REST_Request('GET', '/hccs/v1/agent/threads/' . $thread_id);
+            $detail_response = rest_get_server()->dispatch($detail_request);
+            $this->assertSame(200, $detail_response->get_status(), wp_json_encode($detail_response->get_data()));
+            $this->assertSame($thread_id, (int) $detail_response->get_data()['thread']['thread_id']);
+
+            $reply_request = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/reply');
+            $reply_request->set_header('content-type', 'application/json');
+            $reply_request->set_body(wp_json_encode(array('body' => 'Read-only agents must not reply.')));
+            $reply_denied = rest_get_server()->dispatch($reply_request);
+            $this->assertSame(403, $reply_denied->get_status());
+
+            // A different agent identity cannot read or reply by guessing the ID.
+            wp_set_current_user($other_agent_id);
+            $other_detail = new WP_REST_Request('GET', '/hccs/v1/agent/threads/' . $thread_id);
+            $this->assertSame(403, rest_get_server()->dispatch($other_detail)->get_status());
+            $other_reply = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/reply');
+            $other_reply->set_header('content-type', 'application/json');
+            $other_reply->set_body(wp_json_encode(array('body' => 'Unassigned agent reply attempt.')));
+            $this->assertSame(403, rest_get_server()->dispatch($other_reply)->get_status());
+
+            // Direct service calls also require a real agent-workspace identity.
+            $outsider_detail = HCCS_Threads::get_for_agent($thread_id, $outsider_id);
+            $this->assertWPError($outsider_detail);
+            $this->assertSame('hccs_thread_forbidden', $outsider_detail->get_error_code());
+
+            // Even the assigned, reply-capable agent cannot write to an archived thread.
+            $wpdb->update($wpdb->prefix . 'hccs_threads', array(
+                'assigned_user_id' => $other_agent_id,
+                'status' => 'archived',
+            ), array('thread_id' => $thread_id), array('%d', '%s'), array('%d'));
+            wp_set_current_user($other_agent_id);
+            $archived_reply = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/reply');
+            $archived_reply->set_header('content-type', 'application/json');
+            $archived_reply->set_body(wp_json_encode(array('body' => 'Archived conversations are read-only.')));
+            $archived_response = rest_get_server()->dispatch($archived_reply);
+            $this->assertSame(409, $archived_response->get_status());
+            $this->assertSame('hccs_reply_archived', $archived_response->get_data()['code']);
+
+            $direct_archived_reply = HCCS_Threads::queue_reply($thread_id, $other_agent_id, 'Direct archived reply attempt.');
+            $this->assertWPError($direct_archived_reply);
+            $this->assertSame('hccs_reply_archived', $direct_archived_reply->get_error_code());
+            $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE thread_id=%d AND direction='outbound'",
+                $thread_id
+            )));
+            $this->assertSame(0, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}hccs_outbox WHERE event_type='email.send' AND aggregate_id NOT IN (SELECT message_id FROM {$wpdb->prefix}hccs_messages)"));
+        } finally {
+            if ($thread_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($inbox_id) $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            wp_delete_user($viewer_id);
+            wp_delete_user($other_agent_id);
+            wp_delete_user($outsider_id);
+            wp_set_current_user(0);
+        }
+    }
+
     public function test_agent_reply_rest_endpoint_queues_reply_for_authenticated_assigned_agent(): void {
         global $wpdb;
         $agent_role = get_role('hc_support_agent');

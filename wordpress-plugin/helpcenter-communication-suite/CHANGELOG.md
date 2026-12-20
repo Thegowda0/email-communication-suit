@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.9 — 2026-12-20
+
+- Require a valid HelpCenter agent-workspace identity when loading an email thread through the thread service, then enforce assigned-thread scope for regular agents; supervisor access remains subject to the existing explicit dual-role boundary.
+- Reject customer-facing replies to archived conversations inside the transaction-locked thread service with HTTP 409; archived threads remain readable but read-only even when callers bypass the workspace UI.
+- Add REST/database regression coverage for assigned read access, cross-agent read/reply denial, read-only agent capability boundaries, invalid direct service identities and archived-thread reply rejection without message/outbox writes.
+
+
 ## 0.2.8 — 2026-12-20
 
 - Improve the agent inbox on phones: opening a conversation now focuses the selected thread instead of leaving the full inbox list above it, with a clear return-to-inbox link.
