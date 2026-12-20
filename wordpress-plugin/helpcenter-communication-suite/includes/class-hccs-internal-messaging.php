@@ -482,6 +482,39 @@ final class HCCS_Internal_Messaging {
         return $wpdb->get_results($wpdb->prepare("SELECT pin.message_id,pin.pinned_by_user_id,pin.created_at,msg.message_body,msg.sender_user_id,msg.created_at AS message_created_at,u.display_name FROM {$p}internal_pins pin INNER JOIN {$p}internal_messages msg ON msg.message_id=pin.message_id AND msg.deleted_at IS NULL LEFT JOIN {$wpdb->users} u ON u.ID=msg.sender_user_id WHERE pin.conversation_id=%d ORDER BY pin.created_at DESC",$conversation_id),ARRAY_A)?:array();
     }
 
+
+    /** List private saved conversations for the current participant. */
+    public static function saved_conversations_for_user(int $user_id,int $page=1,int $per_page=25): array {
+        global $wpdb;
+        $p=$wpdb->prefix.'hccs_';
+        $page=max(1,$page);$limit=max(5,min(50,$per_page));$offset=($page-1)*$limit;
+        $where="saved.user_id=%d AND participant.user_id=%d AND participant.status='active' AND conv.status='active'";
+        $params=array($user_id,$user_id);
+        $total=(int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$p}internal_saved_conversations saved
+             INNER JOIN {$p}internal_conversations conv ON conv.conversation_id=saved.conversation_id
+             INNER JOIN {$p}internal_participants participant ON participant.conversation_id=conv.conversation_id
+             WHERE {$where}",$params
+        ));
+        $items=$wpdb->get_results($wpdb->prepare(
+            "SELECT conv.conversation_id,conv.conversation_type,conv.title,conv.updated_at,
+                    latest.message_body AS last_message,latest.created_at AS last_message_at,
+                    sender.display_name AS last_sender
+             FROM {$p}internal_saved_conversations saved
+             INNER JOIN {$p}internal_conversations conv ON conv.conversation_id=saved.conversation_id
+             INNER JOIN {$p}internal_participants participant ON participant.conversation_id=conv.conversation_id
+             LEFT JOIN {$p}internal_messages latest ON latest.message_id=(
+                SELECT MAX(msg.message_id) FROM {$p}internal_messages msg
+                WHERE msg.conversation_id=conv.conversation_id AND msg.deleted_at IS NULL
+             )
+             LEFT JOIN {$wpdb->users} sender ON sender.ID=latest.sender_user_id
+             WHERE {$where}
+             ORDER BY COALESCE(latest.created_at,conv.updated_at) DESC
+             LIMIT %d OFFSET %d",array_merge($params,array($limit,$offset))
+        ),ARRAY_A)?:array();
+        return array('items'=>$items,'page'=>$page,'per_page'=>$limit,'total'=>$total,'pages'=>(int)ceil($total/$limit));
+    }
+
     public static function toggle_saved_conversation(int $conversation_id,int $user_id,bool $saved): bool|WP_Error {
         if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
         global $wpdb;$table=$wpdb->prefix.'hccs_internal_saved_conversations';
