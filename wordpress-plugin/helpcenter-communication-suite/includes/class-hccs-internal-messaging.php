@@ -349,66 +349,186 @@ final class HCCS_Internal_Messaging {
         ), ARRAY_A) ?: array();
     }
 
-    public static function add_group_participant(int $conversation_id, int $user_id): bool|WP_Error {
-        if (!HCCS_Authorization::can_manage_suite()) return new WP_Error('hccs_internal_forbidden', __('Only a supervisor can manage group membership.', 'helpcenter-communication-suite'), array('status'=>403));
-        if (!self::eligible_agent($user_id)) return new WP_Error('hccs_internal_agent', __('Choose an existing HelpCenter agent or supervisor.', 'helpcenter-communication-suite'));
+    private static function group_actor_role(int $conversation_id, int $user_id): ?string {
+        global $wpdb;
+        return $wpdb->get_var($wpdb->prepare(
+            "SELECT part.role
+             FROM {$wpdb->prefix}hccs_internal_participants part
+             INNER JOIN {$wpdb->prefix}hccs_internal_conversations conv
+                ON conv.conversation_id=part.conversation_id
+             WHERE part.conversation_id=%d AND part.user_id=%d
+               AND part.status='active' AND conv.conversation_type='group'
+               AND conv.status='active'
+             LIMIT 1",
+            $conversation_id, $user_id
+        )) ?: null;
+    }
+
+    private static function group_actor_can_manage(int $conversation_id, int $actor_id, bool $owner_only = false): bool {
+        if (HCCS_Authorization::can_manage_suite()) return true;
+        $role = self::group_actor_role($conversation_id, $actor_id);
+        return $owner_only ? $role === 'owner' : in_array($role, array('owner','moderator'), true);
+    }
+
+    /** Add or re-add an agent. Owners, moderators and existing supervisors may manage membership. */
+    public static function add_group_participant(int $conversation_id, int $user_id, int $actor_id = 0): bool|WP_Error {
+        $actor_id = $actor_id ?: get_current_user_id();
+        if (!self::group_actor_can_manage($conversation_id, $actor_id)) {
+            return new WP_Error('hccs_internal_forbidden', __('Only this group owner, a moderator or a supervisor can add participants.', 'helpcenter-communication-suite'), array('status'=>403));
+        }
+        if (!self::eligible_agent($user_id)) return new WP_Error('hccs_internal_agent', __('Choose an existing HelpCenter agent or supervisor.', 'helpcenter-communication-suite'), array('status'=>400));
         global $wpdb;
         $p = $wpdb->prefix . 'hccs_';
-        $wpdb->query('START TRANSACTION');
+        if ($wpdb->query('START TRANSACTION') === false) return new WP_Error('hccs_internal_group_transaction', __('Could not start the group membership update.', 'helpcenter-communication-suite'), array('status'=>500));
         $conversation = $wpdb->get_row($wpdb->prepare(
-            "SELECT conversation_id FROM {$p}internal_conversations WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",
+            "SELECT conversation_id FROM {$p}internal_conversations
+             WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",
             $conversation_id
         ));
-        if (!$conversation) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_missing', __('Group not found.', 'helpcenter-communication-suite')); }
+        if (!$conversation) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_missing', __('Group not found.', 'helpcenter-communication-suite'), array('status'=>404)); }
+        $actor_role = self::group_actor_role($conversation_id, $actor_id);
+        if (!HCCS_Authorization::can_manage_suite() && !in_array($actor_role, array('owner','moderator'), true)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_internal_forbidden', __('Your group role does not allow adding participants.', 'helpcenter-communication-suite'), array('status'=>403));
+        }
         $existing = $wpdb->get_row($wpdb->prepare(
-            "SELECT participant_id,status FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d FOR UPDATE",
+            "SELECT participant_id,status FROM {$p}internal_participants
+             WHERE conversation_id=%d AND user_id=%d FOR UPDATE",
             $conversation_id, $user_id
         ), ARRAY_A);
-        $active_count = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}internal_participants WHERE conversation_id=%d AND status='active'", $conversation_id));
-        if (!$existing || $existing['status'] !== 'active') {
-            if ($active_count >= 50) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_limit', __('A group can contain at most 50 active participants.', 'helpcenter-communication-suite')); }
-        }
+        $active_count = (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$p}internal_participants WHERE conversation_id=%d AND status='active'",
+            $conversation_id
+        ));
         if ($existing && $existing['status'] === 'active') { $wpdb->query('COMMIT'); return true; }
+        if ($active_count >= 50) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_limit', __('A group can contain at most 50 active participants.', 'helpcenter-communication-suite'), array('status'=>409)); }
         if ($existing) {
-            $ok = $wpdb->update($p . 'internal_participants', array('status'=>'active','role'=>'member','last_read_message_id'=>0,'joined_at'=>current_time('mysql', true)), array('participant_id'=>(int)$existing['participant_id']), array('%s','%s','%d','%s'), array('%d'));
+            $ok = $wpdb->update(
+                $p.'internal_participants',
+                array('status'=>'active','role'=>'member','last_read_message_id'=>0,'joined_at'=>current_time('mysql',true)),
+                array('participant_id'=>(int)$existing['participant_id']),
+                array('%s','%s','%d','%s'), array('%d')
+            );
         } else {
-            $ok = $wpdb->insert($p . 'internal_participants', array('conversation_id'=>$conversation_id,'user_id'=>$user_id,'role'=>'member','status'=>'active','last_read_message_id'=>0,'joined_at'=>current_time('mysql', true)), array('%d','%d','%s','%s','%d','%s'));
+            $ok = $wpdb->insert(
+                $p.'internal_participants',
+                array('conversation_id'=>$conversation_id,'user_id'=>$user_id,'role'=>'member','status'=>'active','last_read_message_id'=>0,'joined_at'=>current_time('mysql',true)),
+                array('%d','%d','%s','%s','%d','%s')
+            );
         }
-        if ($ok === false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_save', __('Could not add this participant.', 'helpcenter-communication-suite')); }
+        if ($ok === false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_save', __('Could not add this participant.', 'helpcenter-communication-suite'), array('status'=>500)); }
         $wpdb->query('COMMIT');
         do_action('hccs_internal_participant_added', $conversation_id, $user_id);
         return true;
     }
 
-    public static function remove_group_participant(int $conversation_id, int $user_id): bool|WP_Error {
-        if (!HCCS_Authorization::can_manage_suite()) return new WP_Error('hccs_internal_forbidden', __('Only a supervisor can manage group membership.', 'helpcenter-communication-suite'), array('status'=>403));
+    /** Remove a member; moderators can remove members, but only owners/supervisors can remove moderators. */
+    public static function remove_group_participant(int $conversation_id, int $user_id, int $actor_id = 0): bool|WP_Error {
+        $actor_id = $actor_id ?: get_current_user_id();
+        if ($actor_id === $user_id) return self::leave_group($conversation_id, $actor_id);
         global $wpdb;
         $p = $wpdb->prefix . 'hccs_';
-        $wpdb->query('START TRANSACTION');
+        if ($wpdb->query('START TRANSACTION') === false) return new WP_Error('hccs_internal_group_transaction', __('Could not start the group membership update.', 'helpcenter-communication-suite'), array('status'=>500));
         $conversation = $wpdb->get_row($wpdb->prepare(
-            "SELECT conversation_id FROM {$p}internal_conversations WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",
+            "SELECT conversation_id FROM {$p}internal_conversations
+             WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",
             $conversation_id
         ));
-        if (!$conversation) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_missing', __('Group not found.', 'helpcenter-communication-suite')); }
-        $active_count = (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT COUNT(*) FROM {$p}internal_participants WHERE conversation_id=%d AND status='active'",
-            $conversation_id
-        ));
+        if (!$conversation) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_missing', __('Group not found.', 'helpcenter-communication-suite'), array('status'=>404)); }
+        $actor_role = self::group_actor_role($conversation_id,$actor_id);
+        $supervisor = HCCS_Authorization::can_manage_suite();
+        if (!$supervisor && !in_array($actor_role,array('owner','moderator'),true)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_internal_forbidden', __('Your group role does not allow removing participants.', 'helpcenter-communication-suite'), array('status'=>403));
+        }
         $target = $wpdb->get_row($wpdb->prepare(
-            "SELECT participant_id,role FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d AND status='active' FOR UPDATE",
-            $conversation_id, $user_id
-        ), ARRAY_A);
-        if (!$target) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_missing', __('That participant is not active in this group.', 'helpcenter-communication-suite')); }
-        if ($target['role'] === 'owner') { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_owner_protected', __('The group creator cannot be removed. Transfer ownership before removing them.', 'helpcenter-communication-suite')); }
-        if ($active_count <= 2) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_min_members', __('A group must retain at least two active participants.', 'helpcenter-communication-suite')); }
-        $ok = $wpdb->update($p . 'internal_participants', array('status'=>'removed'), array('participant_id'=>(int)$target['participant_id']), array('%s'), array('%d'));
-        if ($ok === false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_save', __('Could not remove this participant.', 'helpcenter-communication-suite')); }
-        $wpdb->query('COMMIT');
-        do_action('hccs_internal_participant_removed', $conversation_id, $user_id);
+            "SELECT participant_id,role FROM {$p}internal_participants
+             WHERE conversation_id=%d AND user_id=%d AND status='active' FOR UPDATE",
+            $conversation_id,$user_id
+        ),ARRAY_A);
+        if (!$target) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_missing', __('That participant is not active in this group.', 'helpcenter-communication-suite'), array('status'=>404)); }
+        if ($target['role']==='owner') { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_owner_protected', __('Transfer ownership before removing the current group owner.', 'helpcenter-communication-suite'), array('status'=>409)); }
+        if ($target['role']==='moderator' && !$supervisor && $actor_role!=='owner') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_internal_moderator_protected', __('A moderator can only be removed by the owner or a supervisor.', 'helpcenter-communication-suite'), array('status'=>403));
+        }
+        $ok = $wpdb->update($p.'internal_participants',array('status'=>'removed'),array('participant_id'=>(int)$target['participant_id']),array('%s'),array('%d'));
+        if ($ok===false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_member_save', __('Could not remove this participant.', 'helpcenter-communication-suite'), array('status'=>500)); }
+        if ($wpdb->query('COMMIT')===false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_commit', __('The membership update could not be committed.', 'helpcenter-communication-suite'), array('status'=>500)); }
+        do_action('hccs_internal_participant_removed',$conversation_id,$user_id);
         return true;
     }
 
+    /** A participant can leave a group; the owner must transfer ownership first. */
+    public static function leave_group(int $conversation_id,int $user_id=0): bool|WP_Error {
+        $user_id = $user_id ?: get_current_user_id();
+        global $wpdb;
+        $p=$wpdb->prefix.'hccs_';
+        if ($wpdb->query('START TRANSACTION')===false) return new WP_Error('hccs_internal_group_transaction',__('Could not start the leave-group operation.','helpcenter-communication-suite'),array('status'=>500));
+        $conversation=$wpdb->get_row($wpdb->prepare(
+            "SELECT conversation_id FROM {$p}internal_conversations
+             WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",
+            $conversation_id
+        ));
+        if(!$conversation){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_group_missing',__('Group not found.','helpcenter-communication-suite'),array('status'=>404));}
+        $member=$wpdb->get_row($wpdb->prepare(
+            "SELECT participant_id,role FROM {$p}internal_participants
+             WHERE conversation_id=%d AND user_id=%d AND status='active' FOR UPDATE",
+            $conversation_id,$user_id
+        ),ARRAY_A);
+        if(!$member){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_member_missing',__('You are not an active member of this group.','helpcenter-communication-suite'),array('status'=>404));}
+        if($member['role']==='owner'){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_owner_leave',__('Transfer group ownership before leaving this conversation.','helpcenter-communication-suite'),array('status'=>409));}
+        $count=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}internal_participants WHERE conversation_id=%d AND status='active'",$conversation_id));
+        if($count<=1){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_group_last_member',__('The last active participant cannot leave the group.','helpcenter-communication-suite'),array('status'=>409));}
+        $ok=$wpdb->update($p.'internal_participants',array('status'=>'removed'),array('participant_id'=>(int)$member['participant_id']),array('%s'),array('%d'));
+        if($ok===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_member_save',__('Could not leave this group.','helpcenter-communication-suite'),array('status'=>500));}
+        if($wpdb->query('COMMIT')===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_group_commit',__('Your leave request could not be committed.','helpcenter-communication-suite'),array('status'=>500));}
+        do_action('hccs_internal_participant_removed',$conversation_id,$user_id);
+        return true;
+    }
 
+    /** Transfer ownership atomically; the former owner becomes a moderator. */
+    public static function transfer_group_ownership(int $conversation_id,int $new_owner_id,int $actor_id=0): bool|WP_Error {
+        $actor_id=$actor_id?:get_current_user_id();
+        if(!self::group_actor_can_manage($conversation_id,$actor_id,true))return new WP_Error('hccs_internal_owner_only',__('Only the current group owner or a supervisor can transfer ownership.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';
+        if($wpdb->query('START TRANSACTION')===false)return new WP_Error('hccs_internal_group_transaction',__('Could not start the ownership transfer.','helpcenter-communication-suite'),array('status'=>500));
+        $group=$wpdb->get_row($wpdb->prepare("SELECT conversation_id FROM {$p}internal_conversations WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",$conversation_id));
+        if(!$group){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_group_missing',__('Group not found.','helpcenter-communication-suite'),array('status'=>404));}
+        $target=$wpdb->get_row($wpdb->prepare("SELECT participant_id,role FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d AND status='active' FOR UPDATE",$conversation_id,$new_owner_id),ARRAY_A);
+        if(!$target){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_owner_target',__('Choose an active participant in this group.','helpcenter-communication-suite'),array('status'=>400));}
+        if($target['role']==='owner'){$wpdb->query('COMMIT');return true;}
+        $owner_id=(int)$wpdb->get_var($wpdb->prepare("SELECT user_id FROM {$p}internal_participants WHERE conversation_id=%d AND role='owner' AND status='active' LIMIT 1",$conversation_id));
+        if(!$owner_id){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_owner_missing',__('This group has no active owner. A supervisor must repair its ownership.','helpcenter-communication-suite'),array('status'=>409));}
+        $wpdb->update($p.'internal_participants',array('role'=>'moderator'),array('conversation_id'=>$conversation_id,'user_id'=>$owner_id,'status'=>'active'),array('%s'),array('%d','%d','%s'));
+        $updated=$wpdb->update($p.'internal_participants',array('role'=>'owner'),array('participant_id'=>(int)$target['participant_id']),array('%s'),array('%d'));
+        if($updated===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_owner_transfer',__('Could not transfer group ownership.','helpcenter-communication-suite'),array('status'=>500));}
+        if($wpdb->query('COMMIT')===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_group_commit',__('Ownership transfer could not be committed.','helpcenter-communication-suite'),array('status'=>500));}
+        do_action('hccs_internal_group_owner_transferred',$conversation_id,$owner_id,$new_owner_id);
+        return true;
+    }
+
+    /** Only the owner or a supervisor can grant or revoke moderator status. */
+    public static function set_group_moderator(int $conversation_id,int $target_user_id,bool $moderator,int $actor_id=0): bool|WP_Error {
+        $actor_id=$actor_id?:get_current_user_id();
+        if(!self::group_actor_can_manage($conversation_id,$actor_id,true))return new WP_Error('hccs_internal_owner_only',__('Only the group owner or a supervisor can change moderator roles.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';
+        if($wpdb->query('START TRANSACTION')===false)return new WP_Error('hccs_internal_group_transaction',__('Could not start the moderator update.','helpcenter-communication-suite'),array('status'=>500));
+        $group=$wpdb->get_row($wpdb->prepare("SELECT conversation_id FROM {$p}internal_conversations WHERE conversation_id=%d AND conversation_type='group' AND status='active' FOR UPDATE",$conversation_id));
+        if(!$group){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_group_missing',__('Group not found.','helpcenter-communication-suite'),array('status'=>404));}
+        $target=$wpdb->get_row($wpdb->prepare("SELECT participant_id,role FROM {$p}internal_participants WHERE conversation_id=%d AND user_id=%d AND status='active' FOR UPDATE",$conversation_id,$target_user_id),ARRAY_A);
+        if(!$target){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_member_missing',__('That participant is not active in this group.','helpcenter-communication-suite'),array('status'=>404));}
+        if($target['role']==='owner'){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_owner_protected',__('The current owner cannot be changed into a moderator.','helpcenter-communication-suite'),array('status'=>409));}
+        $new_role=$moderator?'moderator':'member';
+        if($target['role']===$new_role){$wpdb->query('COMMIT');return true;}
+        $updated=$wpdb->update($p.'internal_participants',array('role'=>$new_role),array('participant_id'=>(int)$target['participant_id']),array('%s'),array('%d'));
+        if($updated===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_role_save',__('Could not update the participant role.','helpcenter-communication-suite'),array('status'=>500));}
+        if($wpdb->query('COMMIT')===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_group_commit',__('The moderator update could not be committed.','helpcenter-communication-suite'),array('status'=>500));}
+        do_action('hccs_internal_group_role_changed',$conversation_id,$target_user_id,$new_role);
+        return true;
+    }
+
+    
     public static function toggle_reaction(int $conversation_id,int $message_id,int $user_id,string $emoji): array|WP_Error {
         if(!in_array($emoji,array('👍','❤️','😂','🎉','👀','✅','🙏','😮'),true)) return new WP_Error('hccs_internal_reaction_invalid',__('Choose one of the available reactions.','helpcenter-communication-suite'),array('status'=>400));
         if(!self::is_participant($conversation_id,$user_id)) return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
