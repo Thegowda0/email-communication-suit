@@ -562,6 +562,21 @@ final class HCCS_REST {
             case 'presence':
                 $result=HCCS_Internal_Messaging::presence_heartbeat($user_id,(string)($params['session_key']??''),sanitize_key((string)($params['status']??'online')));
                 break;
+            case 'group_add':
+                $result=HCCS_Internal_Messaging::add_group_participant($conversation_id,absint($params['member_user_id']??0),$user_id);
+                break;
+            case 'group_remove':
+                $result=HCCS_Internal_Messaging::remove_group_participant($conversation_id,absint($params['member_user_id']??0),$user_id);
+                break;
+            case 'group_leave':
+                $result=HCCS_Internal_Messaging::leave_group($conversation_id,$user_id);
+                break;
+            case 'group_transfer':
+                $result=HCCS_Internal_Messaging::transfer_group_ownership($conversation_id,absint($params['new_owner_id']??0),$user_id);
+                break;
+            case 'group_moderator':
+                $result=HCCS_Internal_Messaging::set_group_moderator($conversation_id,absint($params['member_user_id']??0),!empty($params['moderator']),$user_id);
+                break;
             default:
                 return new WP_Error('hccs_internal_action_invalid',__('Choose a valid Team action.','helpcenter-communication-suite'),array('status'=>400));
         }
