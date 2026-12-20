@@ -530,7 +530,8 @@ final class HCCS_Internal_Messaging {
         $presence=$wpdb->get_results($wpdb->prepare("SELECT DISTINCT pr.user_id,pr.status,pr.last_seen_at,u.display_name FROM {$p}internal_presence pr INNER JOIN {$p}internal_participants part ON part.user_id=pr.user_id AND part.conversation_id=%d AND part.status='active' LEFT JOIN {$wpdb->users} u ON u.ID=pr.user_id WHERE pr.expires_at>%s ORDER BY u.display_name ASC",$conversation_id,$now),ARRAY_A)?:array();
         $typing=$wpdb->get_results($wpdb->prepare("SELECT DISTINCT t.user_id,u.display_name FROM {$p}internal_typing t INNER JOIN {$p}internal_participants part ON part.user_id=t.user_id AND part.conversation_id=t.conversation_id AND part.status='active' LEFT JOIN {$wpdb->users} u ON u.ID=t.user_id WHERE t.conversation_id=%d AND t.user_id<>%d AND t.expires_at>%s ORDER BY u.display_name ASC",$conversation_id,$user_id,$now),ARRAY_A)?:array();
         $pins=self::pins_for_user($conversation_id,$user_id);
-        return array('presence'=>$presence,'typing'=>$typing,'pins'=>is_array($pins)?$pins:array(),'server_time'=>$now);
+        $saved=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}hccs_internal_saved_conversations WHERE user_id=%d AND conversation_id=%d",$user_id,$conversation_id))>0;
+        return array('presence'=>$presence,'typing'=>$typing,'pins'=>is_array($pins)?$pins:array(),'preferences'=>self::conversation_preferences($conversation_id,$user_id),'saved'=>$saved,'server_time'=>$now);
     }
 
     public static function conversation_preferences(int $conversation_id,int $user_id): array {
