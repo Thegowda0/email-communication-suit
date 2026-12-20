@@ -12,11 +12,12 @@ function hccs_portal_assert(bool $condition, string $message): void {
 $portal = file_get_contents(dirname(__DIR__) . '/includes/class-hccs-portal.php');
 hccs_portal_assert(is_string($portal), 'portal source is readable');
 $start = strpos($portal, 'private static function login_page(string $area): void');
-$end = strpos($portal, 'private static function workspace_page(string $area): void', $start === false ? 0 : $start);
+$end = strpos($portal, 'private static function workspace_page(string $area', $start === false ? 0 : $start);
 hccs_portal_assert($start !== false && $end !== false, 'login method boundaries are present');
 $login = substr($portal, $start, $end - $start);
 
 hccs_portal_assert(str_contains($login, 'wp_authenticate('), 'credentials are authenticated before a session is issued');
+hccs_portal_assert(str_contains($portal, "hccs_portal=agent-mail") && str_contains($portal, "hccs_portal=agent-team"), 'Mail and Team routes are registered separately');
 hccs_portal_assert(!str_contains($login, 'wp_signon('), 'login does not use the WordPress cookie flow');
 hccs_portal_assert(!str_contains($login, 'wp_set_auth_cookie('), 'portal login does not issue a WordPress authentication cookie');
 hccs_portal_assert(!str_contains($login, 'wp_logout('), 'rejected portal login never logs out another session');
