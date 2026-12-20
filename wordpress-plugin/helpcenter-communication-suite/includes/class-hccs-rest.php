@@ -13,7 +13,7 @@ final class HCCS_REST {
             'args' => array(
                 'page' => array('type' => 'integer', 'minimum' => 1, 'default' => 1),
                 'per_page' => array('type' => 'integer', 'enum' => array(10, 25, 50), 'default' => 25),
-                'view' => array('type' => 'string', 'enum' => array('assigned', 'closed'), 'default' => 'assigned'),
+                'view' => array('type' => 'string', 'enum' => array('assigned', 'closed', 'sent'), 'default' => 'assigned'),
                 'q' => array('type' => 'string', 'maxLength' => 120, 'default' => ''),
                 'priority' => array('type' => 'string', 'enum' => array('all', 'low', 'normal', 'high', 'urgent'), 'default' => 'all'),
                 'sort' => array('type' => 'string', 'enum' => array('recent', 'oldest', 'priority', 'customer'), 'default' => 'recent'),
@@ -21,6 +21,11 @@ final class HCCS_REST {
                 'date_to' => array('type' => 'string', 'default' => ''),
                 'inbox_id' => array('type' => 'integer', 'minimum' => 0, 'default' => 0),
             ),
+        ));
+        register_rest_route('hccs/v1', '/agent/emails/compose', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'agent_compose_email'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
         ));
         register_rest_route('hccs/v1', '/agent/thread-notifications', array(
             'methods' => WP_REST_Server::READABLE,
@@ -321,7 +326,8 @@ final class HCCS_REST {
     }
 
     public static function agent_threads(WP_REST_Request $request): WP_REST_Response {
-        $view = $request->get_param('view') === 'closed' ? 'closed' : 'assigned';
+        $requested_view = sanitize_key((string) $request->get_param('view'));
+        $view = in_array($requested_view, array('closed', 'sent'), true) ? $requested_view : 'assigned';
         $filters = array();
         foreach (array('q', 'priority', 'sort', 'date_from', 'date_to', 'inbox_id') as $key) {
             $filters[$key] = $request->get_param($key);
@@ -350,6 +356,22 @@ final class HCCS_REST {
      * Queue a customer-facing email reply from the authenticated agent session.
      * The thread service rechecks assignment while holding its transaction lock.
      */
+
+    /** Queue a new email thread through the existing transactional outbox. */
+    public static function agent_compose_email(WP_REST_Request $request) {
+        $params=$request->get_json_params(); if(!is_array($params)) $params=array();
+        $to=$params['to']??array(); $cc=$params['cc']??array();
+        if(!is_array($to)) $to=array($to); if(!is_array($cc)) $cc=array($cc);
+        $result=HCCS_Threads::create_outbound(
+            get_current_user_id(),absint($params['inbox_id']??0),$to,$cc,
+            is_scalar($params['subject']??null)?(string)$params['subject']:'',
+            is_scalar($params['body']??null)?(string)$params['body']:'',
+            is_scalar($params['client_message_id']??null)?(string)$params['client_message_id']:''
+        );
+        if(is_wp_error($result)) return $result;
+        return new WP_REST_Response($result,!empty($result['duplicate'])?200:201);
+    }
+
     public static function agent_thread_note(WP_REST_Request $request) {
         $thread_id = absint($request->get_param('thread_id'));
         if ($thread_id < 1) {
