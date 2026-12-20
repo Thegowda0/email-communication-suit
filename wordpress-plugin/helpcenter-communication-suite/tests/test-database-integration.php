@@ -359,6 +359,8 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
 
             $history = HCCS_Internal_Messaging::messages_for_user($conversation_id,$owner_id);
             $this->assertNotWPError($history);
+            $agent_history = HCCS_Internal_Messaging::messages_for_user($conversation_id,$agent_id);
+            $this->assertNotWPError($agent_history);
             $this->assertSame($first_message_id,(int)$history[0]['message_id']);
             $this->assertSame(1,(int)$history[0]['reply_count']);
             $this->assertTrue((bool)$history[0]['is_pinned']);
@@ -388,9 +390,12 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertNotEmpty($edited['edited_at']);
 
             $this->assertTrue(HCCS_Internal_Messaging::set_typing($conversation_id,$agent_id,$session_key,false));
-            $this->assertTrue(HCCS_Internal_Messaging::set_pin($conversation_id,$first_message_id,$agent_id,false) !== false);
+            $unpinned = HCCS_Internal_Messaging::set_pin($conversation_id,$first_message_id,$agent_id,false);
+            $this->assertNotWPError($unpinned);
+            $this->assertCount(0,$unpinned);
         } finally {
             wp_set_current_user(0);
+            if ($agent_id) $wpdb->delete($wpdb->prefix.'hccs_internal_presence',array('user_id'=>$agent_id),array('%d'));
             if ($conversation_id) {
                 foreach (array('hccs_internal_notifications','hccs_internal_reactions','hccs_internal_pins','hccs_internal_saved_conversations','hccs_internal_conversation_preferences','hccs_internal_typing','hccs_internal_messages','hccs_internal_participants') as $table) {
                     $wpdb->delete($wpdb->prefix.$table,array('conversation_id'=>$conversation_id),array('%d'));
