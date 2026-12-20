@@ -1568,6 +1568,14 @@ final class HCCS_Portal {
         $per_page = isset($_GET['per_page']) && is_scalar($_GET['per_page']) ? absint($_GET['per_page']) : 25;
         $page_data = HCCS_Threads::for_agent_page($user_id, $tab, $list_filters, $page, $per_page);
         $rows = $page_data['items'];
+        // Keep the current inbox search, filters and page when opening a thread
+        // or returning from its detail view.
+        $queue_context = array_merge(
+            array('tab' => $tab),
+            $list_filters,
+            array('page' => $page_data['page'], 'per_page' => $page_data['per_page'])
+        );
+        $queue_url = add_query_arg($queue_context, home_url('/workspace/'));
         $saved_views = HCCS_Threads::saved_thread_views($user_id, 'agent');
         $email_notifications = HCCS_Thread_Notifications::unread_for_user($user_id, 12);
         $email_notification_count = HCCS_Thread_Notifications::unread_count($user_id);
@@ -1599,7 +1607,7 @@ final class HCCS_Portal {
                     if (is_wp_error($result)) {
                         $thread_error = $result->get_error_message();
                     } else {
-                        wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'follow_up' => 'scheduled'), home_url('/workspace/')));
+                        wp_safe_redirect(add_query_arg(array_merge($queue_context, array('thread' => $thread_id, 'follow_up' => 'scheduled')), home_url('/workspace/')));
                         exit;
                     }
                 }
@@ -1616,7 +1624,7 @@ final class HCCS_Portal {
                     if (is_wp_error($result)) {
                         $thread_error = $result->get_error_message();
                     } else {
-                        wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'follow_up' => $follow_up_action), home_url('/workspace/')));
+                        wp_safe_redirect(add_query_arg(array_merge($queue_context, array('thread' => $thread_id, 'follow_up' => $follow_up_action)), home_url('/workspace/')));
                         exit;
                     }
                 }
@@ -1630,7 +1638,7 @@ final class HCCS_Portal {
                     if (is_wp_error($result)) {
                         $thread_error = $result->get_error_message();
                     } else {
-                        wp_safe_redirect(add_query_arg(array('tab' => 'closed', 'thread' => $thread_id, 'closed' => '1'), home_url('/workspace/')));
+                        wp_safe_redirect(add_query_arg(array_merge($queue_context, array('tab' => 'closed', 'thread' => $thread_id, 'closed' => '1')), home_url('/workspace/')));
                         exit;
                     }
                 }
@@ -1647,7 +1655,7 @@ final class HCCS_Portal {
                         $thread_error = $result->get_error_message();
                         $reply_draft = $reply_text;
                     } else {
-                        wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'reply' => 'queued'), home_url('/workspace/')));
+                        wp_safe_redirect(add_query_arg(array_merge($queue_context, array('thread' => $thread_id, 'reply' => 'queued')), home_url('/workspace/')));
                         exit;
                     }
                 }
@@ -1662,7 +1670,7 @@ final class HCCS_Portal {
                     if (is_wp_error($result)) {
                         $thread_error = $result->get_error_message();
                     } else {
-                        wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'note' => 'added'), home_url('/workspace/')));
+                        wp_safe_redirect(add_query_arg(array_merge($queue_context, array('thread' => $thread_id, 'note' => 'added')), home_url('/workspace/')));
                         exit;
                     }
                 }
@@ -1671,7 +1679,7 @@ final class HCCS_Portal {
 
         self::html_start(__('Agent workspace', 'helpcenter-communication-suite'));
         self::portal_header('agent');
-        echo '<main class="hccs-workspace"><nav class="hccs-nav"><a class="' . ($tab === 'assigned' ? 'active' : '') . '" href="' . esc_url(home_url('/workspace/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a class="' . ($tab === 'closed' ? 'active' : '') . '" href="' . esc_url(add_query_arg('tab', 'closed', home_url('/workspace/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab', 'internal', home_url('/workspace/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
+        echo '<main class="hccs-workspace' . ($thread ? ' hccs-agent-thread-open' : '') . '"><nav class="hccs-nav"><a class="' . ($tab === 'assigned' ? 'active' : '') . '" href="' . esc_url(home_url('/workspace/')) . '">' . esc_html__('Assigned to me', 'helpcenter-communication-suite') . '</a><a class="' . ($tab === 'closed' ? 'active' : '') . '" href="' . esc_url(add_query_arg('tab', 'closed', home_url('/workspace/'))) . '">' . esc_html__('Closed conversations', 'helpcenter-communication-suite') . '</a><a href="' . esc_url(add_query_arg('tab', 'internal', home_url('/workspace/'))) . '">' . esc_html__('Internal chat', 'helpcenter-communication-suite') . '</a></nav>';
         if (isset($_GET['presence']) && sanitize_key(wp_unslash($_GET['presence'])) === 'saved') echo '<div class="hccs-notice">' . esc_html__('Your email availability has been updated.', 'helpcenter-communication-suite') . '</div>';
         if ($presence_error !== '') echo '<div class="hccs-notice error">' . esc_html($presence_error) . '</div>';
         if (isset($_GET['saved_view']) && sanitize_key(wp_unslash($_GET['saved_view'])) === 'saved') echo '<div class="hccs-notice">' . esc_html__('The inbox filter view has been saved.', 'helpcenter-communication-suite') . '</div>';
@@ -1744,7 +1752,7 @@ final class HCCS_Portal {
         if (!$rows) echo '<p class="hccs-muted">' . esc_html__('No conversations match these filters.', 'helpcenter-communication-suite') . '</p>';
         foreach ($rows as $row) {
             $id = absint($row['thread_id']);
-            $url = add_query_arg(array('tab' => $tab, 'thread' => $id), home_url('/workspace/'));
+            $url = add_query_arg(array_merge($queue_context, array('thread' => $id)), home_url('/workspace/'));
             $customer = $row['customer_name'] ?: $row['customer_email'];
             $unread_badge = !empty($row['unread_count']) ? ' <em class="hccs-unread">' . esc_html((string) $row['unread_count']) . '</em>' : '';
             echo '<a class="hccs-thread-row' . ($thread && $thread_id === $id ? ' is-selected' : '') . '" href="' . esc_url($url) . '"' . ($thread && $thread_id === $id ? ' aria-current="page"' : '') . '><strong>' . esc_html($customer) . $unread_badge . '</strong><span>' . esc_html($row['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</span><small>#' . esc_html((string) $id) . ' · ' . esc_html($row['priority']) . ' · ' . esc_html($row['status']) . '</small></a>';
@@ -1754,7 +1762,7 @@ final class HCCS_Portal {
         if ($thread_error !== '') {
             echo '<div class="hccs-notice error">' . esc_html($thread_error) . '</div>';
         } elseif ($thread) {
-            echo '<a class="hccs-back" href="' . esc_url($tab === 'closed' ? add_query_arg('tab', 'closed', home_url('/workspace/')) : home_url('/workspace/')) . '">← ' . esc_html__('Back to conversations', 'helpcenter-communication-suite') . '</a><h2>' . esc_html($thread['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</h2><p class="hccs-muted">' . esc_html($thread['customer_name'] ?: $thread['customer_email']) . ' · #' . esc_html((string) $thread_id) . ' · ' . esc_html($thread['inbox_email']) . '</p><div class="hccs-message-list">';
+            echo '<a class="hccs-back" href="' . esc_url($queue_url) . '">← ' . esc_html__('Back to conversations', 'helpcenter-communication-suite') . '</a><h2>' . esc_html($thread['subject'] ?: __('(No subject)', 'helpcenter-communication-suite')) . '</h2><p class="hccs-muted">' . esc_html($thread['customer_name'] ?: $thread['customer_email']) . ' · #' . esc_html((string) $thread_id) . ' · ' . esc_html($thread['inbox_email']) . '</p><div class="hccs-message-list">';
             foreach ($thread_messages as $message) {
                 $is_internal_note = (string) ($message['visibility'] ?? '') === 'internal' || (string) ($message['direction'] ?? '') === 'internal';
                 if ($is_internal_note) {
@@ -2277,6 +2285,11 @@ HCCSPRESENCE;
                 .hccs-attachment-actions{gap:16px}
             }
 
+
+            @media(max-width:760px){
+                .hccs-workspace.hccs-agent-thread-open .hccs-presence-panel,
+                .hccs-workspace.hccs-agent-thread-open #hccs-email-notifications{display:none}
+            }
             @media(max-width:600px){.hccs-auth{padding:25px;margin-top:6vh}.hccs-top{padding:0 16px;gap:12px}.hccs-workspace{margin:28px auto}}
         </style></head><body>';
     }

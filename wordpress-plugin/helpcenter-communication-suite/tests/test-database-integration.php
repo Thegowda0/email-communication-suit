@@ -21,6 +21,12 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertStringContainsString('aria-current="page"', $portal_source);
         $this->assertStringContainsString('overflow-wrap:anywhere', $portal_source);
         $this->assertStringContainsString('min-height:44px', $portal_source);
+
+        $this->assertStringContainsString('$queue_context = array_merge(', $portal_source);
+        $this->assertStringContainsString("array_merge(\$queue_context, array('thread' => \$id))", $portal_source);
+        $this->assertStringContainsString('esc_url($queue_url)', $portal_source);
+        $this->assertStringContainsString('hccs-agent-thread-open', $portal_source);
+        $this->assertStringContainsString('.hccs-workspace.hccs-agent-thread-open #hccs-email-notifications{display:none}', $portal_source);
     }
 
     public function test_installer_creates_core_tables(): void {

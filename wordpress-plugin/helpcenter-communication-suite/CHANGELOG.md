@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.10 — 2026-12-20
+
+- Preserve the agent inbox search, priority/date filters, sort order, selected page and page size when opening a conversation and returning to the queue.
+- Retain the queue context after replies, internal notes, follow-up actions and thread closure so agents do not lose their place while working through filtered inboxes.
+- Prioritize the selected conversation on mobile by collapsing the availability and email-notification panels while a thread is open; those controls return when the agent goes back to the inbox.
+- Extend responsive workspace regression coverage for context-preserving links, action redirects and the focused mobile conversation state.
+
+
 ## 0.2.9 — 2026-12-20
 
 - Require a valid HelpCenter agent-workspace identity when loading an email thread through the thread service, then enforce assigned-thread scope for regular agents; supervisor access remains subject to the existing explicit dual-role boundary.

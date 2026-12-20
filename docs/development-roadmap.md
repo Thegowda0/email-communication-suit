@@ -45,6 +45,7 @@
 - [x] Agent email attachment experience with scanned-clean image thumbnails, PDF preview, secure download links, explicit scan-state messaging and attachment preview authorization tests.
 - [ ] Responsive agent email inbox and conversation view.
 - [x] Mobile selected-thread navigation: focus the open conversation on narrow screens, retain a clear route back to the queue, and guard long messages/attachments against horizontal overflow.
+- [x] Preserve agent inbox context across conversation navigation and actions, and prioritize the open conversation on mobile by collapsing secondary availability/notification panels until returning to the queue.
 - [x] Server-side read/reply authorization: verify agent identity and assignment at thread-read boundaries, enforce reply capability/assignment inside the locked write path, and keep archived conversations read-only with REST regression coverage.
 - [ ] Direct messages, group chats, channels, moderators, mentions and search.
 - [ ] Durable internal chat messages and outbox-based notifications.
