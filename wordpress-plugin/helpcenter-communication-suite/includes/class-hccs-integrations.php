@@ -537,106 +537,72 @@ final class HCCS_Integrations {
      * (and its SMTP plugin) or SMTP2GO's API. Attachments are passed as bytes.
      */
     public static function send_customer_email(array $email) {
-        $transport = self::selected_transport();
-        if (is_wp_error($transport)) return $transport;
-        $to = sanitize_email((string) ($email['to'] ?? ''));
-        $from = sanitize_email((string) ($email['from'] ?? ''));
-        $subject = sanitize_text_field((string) ($email['subject'] ?? ''));
-        if (!is_email($to) || !is_email($from) || $subject === '') return new WP_Error('hccs_invalid_outbound_email', __('The email sender, recipient or subject is invalid.', 'helpcenter-communication-suite'));
-        $body = (string) ($email['text_body'] ?? '');
-        $html = (string) ($email['html_body'] ?? nl2br(esc_html($body), false));
-        $headers = is_array($email['custom_headers'] ?? null) ? $email['custom_headers'] : array();
-        $attachments = is_array($email['attachments'] ?? null) ? $email['attachments'] : array();
-
-        if ($transport === 'wordpress') {
-            $paths = array();
+        $transport=self::selected_transport(); if(is_wp_error($transport)) return $transport;
+        $to_input=$email['to']??''; $to_input=is_array($to_input)?$to_input:array($to_input);
+        $cc_input=$email['cc']??array(); $cc_input=is_array($cc_input)?$cc_input:array($cc_input);
+        $to_addresses=array(); $cc_addresses=array(); $seen=array();
+        foreach(array($to_input,$cc_input) as $list_index=>$list) foreach($list as $address) {
+            if(!is_scalar($address)) return new WP_Error('hccs_invalid_outbound_recipient',__('A To or Cc recipient is invalid.','helpcenter-communication-suite'));
+            $normalized=sanitize_email(trim((string)$address));
+            if(!is_email($normalized)) return new WP_Error('hccs_invalid_outbound_recipient',__('A To or Cc recipient is invalid.','helpcenter-communication-suite'));
+            $key=strtolower($normalized); if(isset($seen[$key])) continue; $seen[$key]=true;
+            if($list_index===0) $to_addresses[]=$normalized; else $cc_addresses[]=$normalized;
+        }
+        $from=sanitize_email((string)($email['from']??'')); $subject=sanitize_text_field((string)($email['subject']??''));
+        if(!$to_addresses || count($to_addresses)+count($cc_addresses)>20 || !is_email($from) || $subject==='') return new WP_Error('hccs_invalid_outbound_email',__('The email sender, recipient or subject is invalid.','helpcenter-communication-suite'));
+        $body=(string)($email['text_body']??''); $html=(string)($email['html_body']??nl2br(esc_html($body),false));
+        $headers=is_array($email['custom_headers']??null)?$email['custom_headers']:array();
+        $attachments=is_array($email['attachments']??null)?$email['attachments']:array();
+        if($transport==='wordpress') {
+            $paths=array();
             try {
-                foreach ($attachments as $attachment) {
-                    $bytes = (string) ($attachment['bytes'] ?? '');
-                    if ($bytes === '') continue;
-                    $name = sanitize_file_name((string) ($attachment['filename'] ?? 'attachment.bin'));
-                    $path = wp_tempnam($name);
-                    if (!is_string($path) || $path === '') {
-                        return new WP_Error('hccs_mail_attachment_temp_failed', __('A secure temporary file could not be prepared for the WordPress mailer.', 'helpcenter-communication-suite'));
-                    }
-                    $paths[] = $path;
-                    @chmod($path, 0600);
-                    if (file_put_contents($path, $bytes, LOCK_EX) === false) {
-                        return new WP_Error('hccs_mail_attachment_temp_failed', __('A secure temporary attachment file could not be written for the WordPress mailer.', 'helpcenter-communication-suite'));
-                    }
+                foreach($attachments as $attachment) {
+                    $bytes=(string)($attachment['bytes']??''); if($bytes==='') continue;
+                    $name=sanitize_file_name((string)($attachment['filename']??'attachment.bin')); $path=wp_tempnam($name);
+                    if(!is_string($path)||$path==='') return new WP_Error('hccs_mail_attachment_temp_failed',__('A secure temporary file could not be prepared.','helpcenter-communication-suite'));
+                    $paths[]=$path; @chmod($path,0600);
+                    if(file_put_contents($path,$bytes,LOCK_EX)===false) return new WP_Error('hccs_mail_attachment_temp_failed',__('A secure temporary attachment file could not be written.','helpcenter-communication-suite'));
                 }
-                $mail_headers = array(
-                    !empty($email['from_name'])
-                        ? 'From: ' . sanitize_text_field((string) $email['from_name']) . ' <' . $from . '>'
-                        : 'From: ' . $from,
-                    'Content-Type: text/html; charset=UTF-8',
-                );
-                foreach ($headers as $header) {
-                    $name = preg_replace('/[^A-Za-z0-9-]/', '', (string) ($header['header'] ?? ''));
-                    $value = trim(str_replace(array("\r", "\n"), '', (string) ($header['value'] ?? '')));
-                    if ($name !== '' && $value !== '') $mail_headers[] = $name . ': ' . $value;
+                $mail_headers=array(!empty($email['from_name'])?'From: '.sanitize_text_field((string)$email['from_name']).' <'.$from.'>':'From: '.$from,'Content-Type: text/html; charset=UTF-8');
+                if($cc_addresses) $mail_headers[]='Cc: '.implode(', ',$cc_addresses);
+                foreach($headers as $header) {
+                    $name=preg_replace('/[^A-Za-z0-9-]/','',(string)($header['header']??''));
+                    $value=trim(str_replace(array("\r","\n"),'',(string)($header['value']??'')));
+                    if($name!==''&&$value!=='') $mail_headers[]=$name.': '.$value;
                 }
-                $sent = wp_mail($to, $subject, $html !== '' ? $html : esc_html($body), $mail_headers, $paths);
-                if (!$sent) return new WP_Error('hccs_wordpress_mail_failed', __('The installed WordPress mailer rejected the message. Check the configured SMTP plugin’s delivery log.', 'helpcenter-communication-suite'));
-                return array('transport' => 'wordpress', 'provider_email_id' => '', 'provider_delivery_status' => 'unknown');
-            } finally {
-                foreach ($paths as $path) {
-                    if (is_string($path) && is_file($path)) @unlink($path);
-                }
-            }
+                $sent=wp_mail($to_addresses,$subject,$html!==''?$html:esc_html($body),$mail_headers,$paths);
+                if(!$sent) return new WP_Error('hccs_wordpress_mail_failed',__('The installed WordPress mailer rejected the message. Check the configured SMTP plugin delivery log.','helpcenter-communication-suite'));
+                return array('transport'=>'wordpress','provider_email_id'=>'','provider_delivery_status'=>'unknown');
+            } finally { foreach($paths as $path) if(is_string($path)&&is_file($path)) @unlink($path); }
         }
-
-        $smtp_attachments = array();
-        $total_bytes = 0;
-        foreach ($attachments as $attachment) {
-            $bytes = (string) ($attachment['bytes'] ?? '');
-            $total_bytes += strlen($bytes);
-            if ($total_bytes > 40 * 1024 * 1024) return new WP_Error('hccs_attachment_limit', __('Combined email attachments exceed the 40 MB SMTP2GO limit.', 'helpcenter-communication-suite'));
-            $smtp_attachments[] = array(
-                'filename' => sanitize_file_name((string) ($attachment['filename'] ?? 'attachment.bin')),
-                'fileblob' => base64_encode($bytes),
-                'mimetype' => sanitize_mime_type((string) ($attachment['mime_type'] ?? 'application/octet-stream')),
-            );
+        $smtp_attachments=array(); $total_bytes=0;
+        foreach($attachments as $attachment) {
+            $bytes=(string)($attachment['bytes']??''); $total_bytes+=strlen($bytes);
+            if($total_bytes>40*1024*1024) return new WP_Error('hccs_attachment_limit',__('Combined email attachments exceed the 40 MB SMTP2GO limit.','helpcenter-communication-suite'));
+            $smtp_attachments[]=array('filename'=>sanitize_file_name((string)($attachment['filename']??'attachment.bin')),'fileblob'=>base64_encode($bytes),'mimetype'=>sanitize_mime_type((string)($attachment['mime_type']??'application/octet-stream')));
         }
-        $payload = array(
-            'sender' => !empty($email['from_name']) ? sanitize_text_field((string) $email['from_name']) . ' <' . $from . '>' : $from,
-            'to' => array($to),
-            'subject' => $subject,
-            'text_body' => $body !== '' ? $body : wp_strip_all_tags($html),
-            'html_body' => $html,
-            'attachments' => $smtp_attachments,
-            'custom_headers' => $headers,
-            'fastaccept' => true,
+        $payload=array(
+            'sender'=>!empty($email['from_name'])?sanitize_text_field((string)$email['from_name']).' <'.$from.'>':$from,
+            'to'=>$to_addresses,'cc'=>$cc_addresses,'subject'=>$subject,
+            'text_body'=>$body!==''?$body:wp_strip_all_tags($html),'html_body'=>$html,
+            'attachments'=>$smtp_attachments,'custom_headers'=>$headers,'fastaccept'=>true
         );
-        $response = wp_remote_post(self::SMTP2GO_URL . 'email/send', array(
-            'timeout' => 25,
-            'redirection' => 0,
-            'headers' => array(
-                'Content-Type' => 'application/json',
-                'Accept' => 'application/json',
-                'X-Smtp2go-Api-Key' => self::smtp2go_api_key(),
-            ),
-            'body' => wp_json_encode($payload),
+        $response=wp_remote_post(self::SMTP2GO_URL.'email/send',array(
+            'timeout'=>25,'redirection'=>0,
+            'headers'=>array('Content-Type'=>'application/json','Accept'=>'application/json','X-Smtp2go-Api-Key'=>self::smtp2go_api_key()),
+            'body'=>wp_json_encode($payload)
         ));
-        if (is_wp_error($response)) return new WP_Error('hccs_smtp2go_network_error', $response->get_error_message());
-        $http = (int) wp_remote_retrieve_response_code($response);
-        $result = json_decode((string) wp_remote_retrieve_body($response), true);
-        $data = is_array($result) ? ($result['data'] ?? array()) : array();
-        $failed = $http < 200 || $http >= 300 || !is_array($data) || !empty($data['failed']) || empty($data['succeeded']) || !empty($data['error']);
-        if ($failed) {
-            $reason = 'SMTP2GO rejected the message (HTTP ' . $http . ').';
-            if (!empty($data['failures']) && is_array($data['failures'])) {
-                $reason .= ' ' . implode('; ', array_map('sanitize_text_field', $data['failures']));
-            } elseif (!empty($data['error'])) {
-                $reason .= ' ' . sanitize_text_field((string) $data['error']);
-            }
-            return new WP_Error('hccs_smtp2go_send_failed', $reason, array('status' => $http));
+        if(is_wp_error($response)) return new WP_Error('hccs_smtp2go_network_error',$response->get_error_message());
+        $http=(int)wp_remote_retrieve_response_code($response); $result=json_decode((string)wp_remote_retrieve_body($response),true);
+        $data=is_array($result)?($result['data']??array()):array();
+        $failed=$http<200||$http>=300||!is_array($data)||!empty($data['failed'])||empty($data['succeeded'])||!empty($data['error']);
+        if($failed) {
+            $reason='SMTP2GO rejected the message (HTTP '.$http.').';
+            if(!empty($data['failures'])&&is_array($data['failures'])) $reason.=' '.implode('; ',array_map('sanitize_text_field',$data['failures']));
+            elseif(!empty($data['error'])) $reason.=' '.sanitize_text_field((string)$data['error']);
+            return new WP_Error('hccs_smtp2go_send_failed',$reason,array('status'=>$http));
         }
-        return array(
-            'transport' => 'smtp2go',
-            'provider_email_id' => sanitize_text_field((string) ($data['email_id'] ?? '')),
-            'provider_delivery_status' => 'processed',
-        );
+        return array('transport'=>'smtp2go','provider_email_id'=>sanitize_text_field((string)($data['email_id']??'')),'provider_delivery_status'=>'processed');
     }
 
     private static function cloudflare_token(): string {
