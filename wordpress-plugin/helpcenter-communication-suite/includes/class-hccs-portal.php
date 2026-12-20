@@ -2096,14 +2096,29 @@ HCCSEMAILJS;
                     }
                 } elseif ($action === 'group_add') {
                     $conversation_id = absint($_POST['conversation_id'] ?? 0);
-                    $result = HCCS_Internal_Messaging::add_group_participant($conversation_id, absint($_POST['member_user_id'] ?? 0));
+                    $result = HCCS_Internal_Messaging::add_group_participant($conversation_id, absint($_POST['member_user_id'] ?? 0), $user_id);
                     if (is_wp_error($result)) $error = $result->get_error_message();
                     else { wp_safe_redirect(add_query_arg(array('conversation'=>$conversation_id,'members_updated'=>'1'), home_url('/workspace/team/'))); exit; }
                 } elseif ($action === 'group_remove') {
                     $conversation_id = absint($_POST['conversation_id'] ?? 0);
-                    $result = HCCS_Internal_Messaging::remove_group_participant($conversation_id, absint($_POST['member_user_id'] ?? 0));
+                    $result = HCCS_Internal_Messaging::remove_group_participant($conversation_id, absint($_POST['member_user_id'] ?? 0), $user_id);
                     if (is_wp_error($result)) $error = $result->get_error_message();
                     else { wp_safe_redirect(add_query_arg(array('conversation'=>$conversation_id,'members_updated'=>'1'), home_url('/workspace/team/'))); exit; }
+                } elseif ($action === 'group_leave') {
+                    $conversation_id = absint($_POST['conversation_id'] ?? 0);
+                    $result = HCCS_Internal_Messaging::leave_group($conversation_id, $user_id);
+                    if (is_wp_error($result)) $error = $result->get_error_message();
+                    else { wp_safe_redirect(add_query_arg('left_group','1',home_url('/workspace/team/'))); exit; }
+                } elseif ($action === 'group_transfer') {
+                    $conversation_id = absint($_POST['conversation_id'] ?? 0);
+                    $result = HCCS_Internal_Messaging::transfer_group_ownership($conversation_id, absint($_POST['new_owner_id'] ?? 0), $user_id);
+                    if (is_wp_error($result)) $error = $result->get_error_message();
+                    else { wp_safe_redirect(add_query_arg(array('conversation'=>$conversation_id,'members_updated'=>'1'),home_url('/workspace/team/'))); exit; }
+                } elseif ($action === 'group_moderator') {
+                    $conversation_id = absint($_POST['conversation_id'] ?? 0);
+                    $result = HCCS_Internal_Messaging::set_group_moderator($conversation_id, absint($_POST['member_user_id'] ?? 0), !empty($_POST['make_moderator']), $user_id);
+                    if (is_wp_error($result)) $error = $result->get_error_message();
+                    else { wp_safe_redirect(add_query_arg(array('conversation'=>$conversation_id,'members_updated'=>'1'),home_url('/workspace/team/'))); exit; }
                 } else {
                     $error = __('Unknown internal chat action.', 'helpcenter-communication-suite');
                 }
@@ -2128,6 +2143,7 @@ HCCSEMAILJS;
         if ($error !== '') echo '<div class="hccs-notice error">' . esc_html($error) . '</div>';
         if (isset($_GET['sent'])) echo '<div class="hccs-notice">' . esc_html__('Internal message sent.', 'helpcenter-communication-suite') . '</div>';
         if (isset($_GET['members_updated'])) echo '<div class="hccs-notice">' . esc_html__('Group membership updated.', 'helpcenter-communication-suite') . '</div>';
+        if (isset($_GET['left_group'])) echo '<div class="hccs-notice">' . esc_html__('You left the group.', 'helpcenter-communication-suite') . '</div>';
         echo '<section id="hccs-internal-notifications" class="hccs-panel hccs-internal-notifications"><h2>' . esc_html__('Unread internal notifications', 'helpcenter-communication-suite') . ' <span id="hccs-unread-total" class="hccs-unread-total">' . esc_html((string)count($notifications)) . '</span> <button type="button" id="hccs-enable-desktop-notifications" class="hccs-link-button">' . esc_html__('Enable desktop alerts', 'helpcenter-communication-suite') . '</button></h2>';
         if (!$notifications) echo '<p class="hccs-muted" id="hccs-notification-empty">' . esc_html__('You are all caught up.', 'helpcenter-communication-suite') . '</p>';
         echo '<ul id="hccs-notification-list">';
@@ -2180,20 +2196,32 @@ HCCSEMAILJS;
             echo '<h2>' . esc_html($heading) . '</h2>';
             if ($selected && $selected['conversation_type'] === 'group') {
                 $members = HCCS_Internal_Messaging::group_participants($conversation_id, $user_id);
-                echo '<section class="hccs-group-members"><strong>' . esc_html__('Group members', 'helpcenter-communication-suite') . '</strong><ul>';
+                $my_group_role = 'member';
                 foreach ($members as $member) {
-                    echo '<li><span>' . esc_html($member['display_name'] ?: $member['user_email']) . ($member['role'] === 'owner' ? ' · ' . esc_html__('Creator', 'helpcenter-communication-suite') : '') . '</span>';
-                    if (HCCS_Authorization::can_manage_suite() && $member['role'] !== 'owner') {
-                        echo '<form method="post">';
+                    if ((int)$member['user_id'] === $user_id) { $my_group_role = (string)$member['role']; break; }
+                }
+                $is_group_supervisor = HCCS_Authorization::can_manage_suite();
+                $can_manage_group = $is_group_supervisor || in_array($my_group_role, array('owner','moderator'), true);
+                $can_manage_roles = $is_group_supervisor || $my_group_role === 'owner';
+                echo '<section class="hccs-group-members"><div class="hccs-group-members-heading"><strong>' . esc_html__('Group members', 'helpcenter-communication-suite') . '</strong><span class="hccs-role-chip">' . esc_html(ucfirst($my_group_role)) . '</span></div><ul>';
+                foreach ($members as $member) {
+                    $member_role = (string)$member['role'];
+                    $member_id = (int)$member['user_id'];
+                    $role_label = $member_role === 'owner' ? __('Owner', 'helpcenter-communication-suite') : ($member_role === 'moderator' ? __('Moderator', 'helpcenter-communication-suite') : __('Member', 'helpcenter-communication-suite'));
+                    echo '<li><span>' . esc_html($member['display_name'] ?: $member['user_email']) . ' <small class="hccs-group-role-label">' . esc_html($role_label) . '</small></span>';
+                    $can_remove = $can_manage_group && $member_role !== 'owner'
+                        && ($is_group_supervisor || $my_group_role === 'owner' || ($my_group_role === 'moderator' && $member_role === 'member'));
+                    if ($can_remove) {
+                        echo '<form method="post" class="hccs-group-inline-form">';
                         wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
-                        echo '<input type="hidden" name="hccs_internal_action" value="group_remove"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '"><input type="hidden" name="member_user_id" value="' . esc_attr((string)$member['user_id']) . '"><button class="hccs-link-button" type="submit">' . esc_html__('Remove', 'helpcenter-communication-suite') . '</button></form>';
+                        echo '<input type="hidden" name="hccs_internal_action" value="group_remove"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '"><input type="hidden" name="member_user_id" value="' . esc_attr((string)$member_id) . '"><button class="hccs-link-button" type="submit">' . esc_html__('Remove', 'helpcenter-communication-suite') . '</button></form>';
                     }
                     echo '</li>';
                 }
                 echo '</ul>';
-                if (HCCS_Authorization::can_manage_suite()) {
+                if ($can_manage_group) {
                     $member_ids = array_map(static function($member) { return (int)$member['user_id']; }, $members);
-                    echo '<form method="post" class="hccs-internal-form"><input type="hidden" name="hccs_internal_action" value="group_add"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '">';
+                    echo '<form method="post" class="hccs-internal-form hccs-group-management-form"><input type="hidden" name="hccs_internal_action" value="group_add"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '">';
                     wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
                     echo '<label>' . esc_html__('Add an agent', 'helpcenter-communication-suite') . '<select name="member_user_id" required><option value="">' . esc_html__('Choose an agent', 'helpcenter-communication-suite') . '</option>';
                     foreach ($agents as $agent) {
@@ -2201,6 +2229,31 @@ HCCSEMAILJS;
                         echo '<option value="' . esc_attr((string)$agent->ID) . '">' . esc_html($agent->display_name) . '</option>';
                     }
                     echo '</select></label><button class="hccs-button" type="submit">' . esc_html__('Add to group', 'helpcenter-communication-suite') . '</button></form>';
+                }
+                if ($can_manage_roles) {
+                    echo '<div class="hccs-group-owner-controls"><h4>' . esc_html__('Group ownership', 'helpcenter-communication-suite') . '</h4><form method="post" class="hccs-internal-form">';
+                    wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
+                    echo '<input type="hidden" name="hccs_internal_action" value="group_transfer"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '"><label>' . esc_html__('Transfer ownership to', 'helpcenter-communication-suite') . '<select name="new_owner_id" required><option value="">' . esc_html__('Choose a group member', 'helpcenter-communication-suite') . '</option>';
+                    foreach ($members as $member) {
+                        if ((int)$member['user_id'] === $user_id) continue;
+                        echo '<option value="' . esc_attr((string)$member['user_id']) . '">' . esc_html(($member['display_name'] ?: $member['user_email']) . ' · ' . ucfirst((string)$member['role'])) . '</option>';
+                    }
+                    echo '</select></label><button class="hccs-button" type="submit">' . esc_html__('Transfer ownership', 'helpcenter-communication-suite') . '</button></form>';
+                    echo '<h4>' . esc_html__('Moderator roles', 'helpcenter-communication-suite') . '</h4><form method="post" class="hccs-internal-form">';
+                    wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
+                    echo '<input type="hidden" name="hccs_internal_action" value="group_moderator"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '"><label>' . esc_html__('Participant', 'helpcenter-communication-suite') . '<select name="member_user_id" required><option value="">' . esc_html__('Choose a member', 'helpcenter-communication-suite') . '</option>';
+                    foreach ($members as $member) {
+                        if ((int)$member['user_id'] === $user_id || $member['role'] === 'owner') continue;
+                        echo '<option value="' . esc_attr((string)$member['user_id']) . '">' . esc_html($member['display_name'] ?: $member['user_email']) . '</option>';
+                    }
+                    echo '</select></label><label>' . esc_html__('Role action', 'helpcenter-communication-suite') . '<select name="make_moderator"><option value="1">' . esc_html__('Make moderator', 'helpcenter-communication-suite') . '</option><option value="0">' . esc_html__('Set as member', 'helpcenter-communication-suite') . '</option></select></label><button class="hccs-button" type="submit">' . esc_html__('Update role', 'helpcenter-communication-suite') . '</button></form></div>';
+                }
+                if ($my_group_role !== 'owner') {
+                    echo '<form method="post" class="hccs-group-leave-form">';
+                    wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
+                    echo '<input type="hidden" name="hccs_internal_action" value="group_leave"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '"><button class="hccs-link-button" type="submit">' . esc_html__('Leave group', 'helpcenter-communication-suite') . '</button></form>';
+                } else {
+                    echo '<p class="hccs-muted">' . esc_html__('As the owner, transfer ownership before leaving this group.', 'helpcenter-communication-suite') . '</p>';
                 }
                 echo '</section>';
             }
