@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.11 — 2026-12-20
+
+- Separate the standalone agent Mail and internal Team workspaces at `/workspace/mail/` and `/workspace/team/`; keep `/workspace/` as a backwards-compatible Mail alias.
+- Add a native agent Compose form with multiple To/Cc recipients, allowed shared-inbox selection, sender attribution and idempotent submission.
+- Store a newly composed email as a WordPress thread/message and enqueue delivery in the existing transactional outbox.
+- Add a per-agent Sent view based on the actual sender identity; historical messages remain unattributed unless their sender was explicitly captured.
+- Keep existing sender verification, SMTP2GO/WordPress transport, delivery tracking and secure attachment scanning in the outbound path.
+
+
 ## 0.2.10 — 2026-12-20
 
 - Preserve the agent inbox search, priority/date filters, sort order, selected page and page size when opening a conversation and returning to the queue.
