@@ -98,6 +98,23 @@ final class HCCS_REST {
             'permission_callback' => array(__CLASS__, 'agent_permission'),
             'args' => array('thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1)),
         ));
+        register_rest_route('hccs/v1', '/agent/internal-actions', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'internal_action'),
+            'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
+        ));
+        register_rest_route('hccs/v1', '/agent/internal-search', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'internal_search'),
+            'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
+            'args' => array('q'=>array('type'=>'string','required'=>true),'conversation_id'=>array('type'=>'integer','default'=>0,'minimum'=>0),'page'=>array('type'=>'integer','default'=>1,'minimum'=>1)),
+        ));
+        register_rest_route('hccs/v1', '/agent/internal-state', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'internal_state'),
+            'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
+            'args' => array('conversation_id'=>array('type'=>'integer','required'=>true,'minimum'=>1)),
+        ));
         register_rest_route('hccs/v1', '/agent/internal-updates', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'internal_updates'),
@@ -496,6 +513,80 @@ final class HCCS_REST {
 
     public static function internal_messaging_permission(): bool {
         return is_user_logged_in() && HCCS_Authorization::can_access_internal_messaging();
+    }
+
+
+    /** Perform a participant-scoped internal Team action. */
+    public static function internal_action(WP_REST_Request $request) {
+        $params=$request->get_json_params();
+        if(!is_array($params))$params=array();
+        $user_id=get_current_user_id();
+        $conversation_id=absint($params['conversation_id']??0);
+        $message_id=absint($params['message_id']??0);
+        $action=sanitize_key((string)($params['action']??''));
+        switch($action){
+            case 'reply':
+                $result=HCCS_Internal_Messaging::send(
+                    $conversation_id,$user_id,
+                    is_scalar($params['body']??null)?(string)$params['body']:'',
+                    array(),absint($params['parent_message_id']??0)
+                );
+                break;
+            case 'react':
+                $result=HCCS_Internal_Messaging::toggle_reaction($conversation_id,$message_id,$user_id,sanitize_text_field((string)($params['emoji']??'')));
+                break;
+            case 'edit':
+                $result=HCCS_Internal_Messaging::edit_message($conversation_id,$message_id,$user_id,is_scalar($params['body']??null)?(string)$params['body']:'');
+                break;
+            case 'delete':
+                $result=HCCS_Internal_Messaging::delete_message($conversation_id,$message_id,$user_id);
+                break;
+            case 'pin':
+                $result=HCCS_Internal_Messaging::set_pin($conversation_id,$message_id,$user_id,!empty($params['pinned']));
+                break;
+            case 'save':
+                $result=HCCS_Internal_Messaging::toggle_saved_conversation($conversation_id,$user_id,!empty($params['saved']));
+                break;
+            case 'preferences':
+                $result=HCCS_Internal_Messaging::save_conversation_preferences($conversation_id,$user_id,$params);
+                break;
+            case 'typing':
+                $result=HCCS_Internal_Messaging::set_typing($conversation_id,$user_id,(string)($params['session_key']??''),!empty($params['typing']));
+                break;
+            case 'presence':
+                $result=HCCS_Internal_Messaging::presence_heartbeat($user_id,(string)($params['session_key']??''),sanitize_key((string)($params['status']??'online')));
+                break;
+            default:
+                return new WP_Error('hccs_internal_action_invalid',__('Choose a valid Team action.','helpcenter-communication-suite'),array('status'=>400));
+        }
+        if(is_wp_error($result))return $result;
+        return new WP_REST_Response(array('result'=>$result),200);
+    }
+
+    public static function internal_search(WP_REST_Request $request) {
+        $filters=array();
+        foreach(array('from_user_id','date_from','date_to','has_files') as $key){
+            $value=$request->get_param($key);
+            if($value!==null)$filters[$key]=$value;
+        }
+        $result=HCCS_Internal_Messaging::search_messages(
+            get_current_user_id(),
+            (string)$request->get_param('q'),
+            absint($request->get_param('conversation_id')),
+            $filters,
+            absint($request->get_param('page'))?:1
+        );
+        if(is_wp_error($result))return $result;
+        return new WP_REST_Response($result,200);
+    }
+
+    public static function internal_state(WP_REST_Request $request) {
+        $result=HCCS_Internal_Messaging::realtime_state(
+            absint($request->get_param('conversation_id')),
+            get_current_user_id()
+        );
+        if(is_wp_error($result))return $result;
+        return new WP_REST_Response($result,200);
     }
 
     public static function internal_updates(WP_REST_Request $request) {
