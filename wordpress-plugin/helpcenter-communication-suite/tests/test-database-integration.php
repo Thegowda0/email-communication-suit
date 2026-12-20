@@ -29,6 +29,140 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertStringContainsString('.hccs-workspace.hccs-agent-thread-open #hccs-email-notifications{display:none}', $portal_source);
     }
 
+    public function test_compose_and_sent_are_agent_scoped_and_idempotent(): void {
+        global $wpdb;
+        $role = get_role('hc_support_agent');
+        if (!$role) {
+            add_role('hc_support_agent', 'HelpCenter Support Agent', array(
+                'hc_agent_portal_access' => true,
+                'hck_reply_tickets' => true,
+            ));
+        } else {
+            $role->add_cap('hc_agent_portal_access');
+            $role->add_cap('hck_reply_tickets');
+        }
+        $agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $other_agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $team_id = 0;
+        $inbox_id = 0;
+        $thread_id = 0;
+        $message_id = 0;
+        $client_message_id = wp_generate_uuid4();
+
+        try {
+            $created_team = HCCS_Teams::create(array('team_name' => 'Compose test ' . wp_generate_password(8, false, false)));
+            $this->assertNotWPError($created_team);
+            $team_id = (int) $created_team;
+            $this->assertTrue(HCCS_Teams::save_member($team_id, $agent_id, false, true, 5));
+
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'compose-' . strtolower(wp_generate_password(12, false, false)) . '@example.net',
+                'display_name' => 'Compose and Sent integration test',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'team',
+                'team_id' => $team_id,
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+
+            wp_set_current_user($agent_id);
+            $to = array('customer@example.org', 'second@example.org');
+            $cc = array('copy@example.org', 'customer@example.org');
+            $result = HCCS_Threads::create_outbound(
+                $agent_id,
+                $inbox_id,
+                $to,
+                $cc,
+                'New outbound enquiry',
+                'Hello from the email workspace.',
+                $client_message_id
+            );
+            $this->assertNotWPError($result);
+            $this->assertFalse($result['duplicate']);
+            $thread_id = (int) $result['thread_id'];
+            $message_id = (int) $result['message_id'];
+
+            $message = $wpdb->get_row($wpdb->prepare(
+                "SELECT * FROM {$wpdb->prefix}hccs_messages WHERE message_id=%d",
+                $message_id
+            ), ARRAY_A);
+            $this->assertIsArray($message);
+            $this->assertSame($agent_id, (int) $message['actor_user_id']);
+            $this->assertSame((string) $inbox['email_address'], $message['sender_email']);
+            $this->assertSame('customer@example.org', $message['recipient_email']);
+            $recipient_data = json_decode((string) $message['recipient_details_json'], true);
+            $this->assertSame(array('customer@example.org', 'second@example.org'), $recipient_data['to']);
+            $this->assertSame(array('copy@example.org'), $recipient_data['cc']);
+
+            $thread = $wpdb->get_row($wpdb->prepare(
+                "SELECT assigned_user_id,assignment_locked FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+                $thread_id
+            ), ARRAY_A);
+            $this->assertSame($agent_id, (int) $thread['assigned_user_id']);
+            $this->assertSame(1, (int) $thread['assignment_locked']);
+            $outbox_count = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_outbox WHERE aggregate_id=%d AND event_type='email.send'",
+                $message_id
+            ));
+            $this->assertSame(1, $outbox_count);
+
+            $duplicate = HCCS_Threads::create_outbound(
+                $agent_id, $inbox_id, $to, $cc, 'New outbound enquiry',
+                'Hello from the email workspace.', $client_message_id
+            );
+            $this->assertNotWPError($duplicate);
+            $this->assertTrue($duplicate['duplicate']);
+            $this->assertSame($message_id, (int) $duplicate['message_id']);
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE client_message_id=%s",
+                $client_message_id
+            )));
+
+            $sent = HCCS_Threads::for_agent_page($agent_id, 'sent', array(), 1, 25);
+            $this->assertSame($thread_id, (int) $sent['items'][0]['thread_id']);
+            $detail = HCCS_Threads::get_for_agent($thread_id, $agent_id);
+            $this->assertNotWPError($detail);
+            $this->assertSame(array('copy@example.org'), $detail['messages'][0]['recipients']['cc']);
+
+            $other_sent = HCCS_Threads::for_agent_page($other_agent_id, 'sent', array(), 1, 25);
+            $this->assertSame(0, (int) $other_sent['total']);
+            $other_detail = HCCS_Threads::get_for_agent($thread_id, $other_agent_id);
+            $this->assertWPError($other_detail);
+            $this->assertSame('hccs_thread_forbidden', $other_detail->get_error_code());
+        } finally {
+            wp_set_current_user(0);
+            if ($message_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('aggregate_id' => $message_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('message_id' => $message_id), array('%d'));
+            }
+            if ($thread_id) $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            if ($team_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_team_members', array('team_id' => $team_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_teams', array('team_id' => $team_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $agent_id), array('%d'));
+            wp_delete_user($agent_id);
+            wp_delete_user($other_agent_id);
+        }
+    }
+
+    public function test_agent_mail_and_team_routes_are_separate_and_keep_legacy_mail_alias(): void {
+        $portal = file_get_contents(HCCS_DIR . 'includes/class-hccs-portal.php');
+        $this->assertIsString($portal);
+        $this->assertStringContainsString("hccs_portal=agent-mail", $portal);
+        $this->assertStringContainsString("hccs_portal=agent-team", $portal);
+        $this->assertStringContainsString("home_url('/workspace/mail/')", $portal);
+        $this->assertStringContainsString("home_url('/workspace/team/')", $portal);
+        $this->assertStringContainsString("home_url('/workspace/')", $portal);
+        $this->assertStringContainsString("HCCS_Threads::create_outbound(", $portal);
+        $this->assertStringContainsString("esc_html__('Sent'", $portal);
+    }
+
     public function test_installer_creates_core_tables(): void {
         global $wpdb;
         foreach (array('inboxes','threads','messages','inbound_events','audit','routes') as $suffix) {
@@ -37,6 +171,9 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertSame($table, $found, 'Expected table ' . $table . ' to exist');
         }
         $this->assertSame(HCCS_Installer::DB_VERSION, get_option('hccs_db_version'));
+        $message_columns = $wpdb->get_col("SHOW COLUMNS FROM {$wpdb->prefix}hccs_messages", 0);
+        $this->assertContains('recipient_details_json', $message_columns);
+        $this->assertContains('client_message_id', $message_columns);
     }
 
     public function test_inbound_hmac_accepts_exact_signed_body_and_rejects_tampering(): void {
