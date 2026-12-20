@@ -689,7 +689,18 @@ final class HCCS_Internal_Messaging {
         $typing=$wpdb->get_results($wpdb->prepare("SELECT DISTINCT t.user_id,u.display_name FROM {$p}internal_typing t INNER JOIN {$p}internal_participants part ON part.user_id=t.user_id AND part.conversation_id=t.conversation_id AND part.status='active' LEFT JOIN {$wpdb->users} u ON u.ID=t.user_id WHERE t.conversation_id=%d AND t.user_id<>%d AND t.expires_at>%s ORDER BY u.display_name ASC",$conversation_id,$user_id,$now),ARRAY_A)?:array();
         $pins=self::pins_for_user($conversation_id,$user_id);
         $saved=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}hccs_internal_saved_conversations WHERE user_id=%d AND conversation_id=%d",$user_id,$conversation_id))>0;
-        return array('presence'=>$presence,'typing'=>$typing,'pins'=>is_array($pins)?$pins:array(),'preferences'=>self::conversation_preferences($conversation_id,$user_id),'saved'=>$saved,'server_time'=>$now);
+        $read_receipts=$wpdb->get_results($wpdb->prepare(
+            "SELECT msg.message_id,GROUP_CONCAT(reader.display_name ORDER BY reader.display_name SEPARATOR ', ') AS read_by
+             FROM {$p}internal_messages msg
+             INNER JOIN {$p}internal_participants part
+                ON part.conversation_id=msg.conversation_id AND part.status='active'
+                AND part.user_id<>msg.sender_user_id AND part.last_read_message_id>=msg.message_id
+             LEFT JOIN {$wpdb->users} reader ON reader.ID=part.user_id
+             WHERE msg.conversation_id=%d AND msg.sender_user_id=%d AND msg.deleted_at IS NULL
+             GROUP BY msg.message_id",
+            $conversation_id,$user_id
+        ),ARRAY_A)?:array();
+        return array('presence'=>$presence,'typing'=>$typing,'pins'=>is_array($pins)?$pins:array(),'read_receipts'=>$read_receipts,'preferences'=>self::conversation_preferences($conversation_id,$user_id),'saved'=>$saved,'server_time'=>$now);
     }
 
     public static function conversation_preferences(int $conversation_id,int $user_id): array {
@@ -734,10 +745,21 @@ final class HCCS_Internal_Messaging {
         $marks=implode(',',array_fill(0,count($ids),'%d'));
         $reply_rows=$wpdb->get_results($wpdb->prepare("SELECT parent_message_id,COUNT(*) AS reply_count FROM {$p}internal_messages WHERE conversation_id=%d AND parent_message_id IN ({$marks}) AND deleted_at IS NULL GROUP BY parent_message_id",array_merge(array($conversation_id),$ids)),ARRAY_A)?:array();
         $counts=array();foreach($reply_rows as $row)$counts[(int)$row['parent_message_id']]=(int)$row['reply_count'];
+        $reaction_rows=$wpdb->get_results($wpdb->prepare(
+            "SELECT message_id,emoji,COUNT(*) AS reaction_count,SUM(user_id=%d) AS reacted_by_me
+             FROM {$p}internal_reactions WHERE message_id IN ({$marks}) GROUP BY message_id,emoji ORDER BY MIN(reaction_id) ASC",
+            array_merge(array($user_id),$ids)
+        ),ARRAY_A)?:array();
+        $reactions_by_message=array();
+        foreach($reaction_rows as $row)$reactions_by_message[(int)$row['message_id']][]=$row;
+        $pin_rows=$wpdb->get_col($wpdb->prepare("SELECT message_id FROM {$p}internal_pins WHERE conversation_id=%d AND message_id IN ({$marks})",array_merge(array($conversation_id),$ids)))?:array();
+        $pinned_ids=array_fill_keys(array_map('intval',$pin_rows),true);
         $readers=$wpdb->get_results($wpdb->prepare("SELECT part.last_read_message_id,user.display_name FROM {$p}internal_participants part LEFT JOIN {$wpdb->users} user ON user.ID=part.user_id WHERE part.conversation_id=%d AND part.status='active' AND part.user_id<>%d",$conversation_id,$user_id),ARRAY_A)?:array();
         foreach($messages as &$message){
-            $id=(int)$message['message_id'];$message['reply_count']=$counts[$id]??0;
-            $message['reactions']=$wpdb->get_results($wpdb->prepare("SELECT emoji,COUNT(*) AS reaction_count,SUM(user_id=%d) AS reacted_by_me FROM {$p}internal_reactions WHERE message_id=%d GROUP BY emoji ORDER BY MIN(reaction_id) ASC",$user_id,$id),ARRAY_A)?:array();
+            $id=(int)$message['message_id'];
+            $message['reply_count']=$counts[$id]??0;
+            $message['reactions']=$reactions_by_message[$id]??array();
+            $message['is_pinned']=isset($pinned_ids[$id]);
             $message['read_by']=array();
             if((int)$message['sender_user_id']===$user_id)foreach($readers as $reader)if((int)$reader['last_read_message_id']>=$id)$message['read_by'][]=$reader['display_name']?:__('A team member','helpcenter-communication-suite');
             if(!empty($message['deleted_at'])){$message['message_body']=__('This message was deleted.','helpcenter-communication-suite');$message['attachments']=array();}
