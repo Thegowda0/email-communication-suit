@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.13 — 2026-12-20
+
+- Add group-level owner, moderator and member permissions to Team conversations.
+- Allow owners and moderators to add agents, let moderators remove regular members, and reserve moderator promotion/demotion and ownership transfer for owners or supervisors.
+- Add atomic group ownership transfer; the former owner becomes a moderator, and the new owner receives full group control.
+- Allow non-owner participants to leave groups themselves; owners must transfer ownership first. Preserve supervisor override and enforce active membership on every management operation.
+- Add responsive group-management controls in the Team workspace and database tests for authorization, ownership transfer, moderator restrictions and member departure.
+
+
 ## 0.2.12 — 2026-12-20
 
 - Recover Team collaboration features natively in WordPress: reactions, author-only 15-minute message edit/delete, message replies, shared pins, private saved conversations and participant-scoped search.
