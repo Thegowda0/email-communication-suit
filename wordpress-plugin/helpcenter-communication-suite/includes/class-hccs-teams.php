@@ -313,6 +313,45 @@ final class HCCS_Teams {
         ) ?: array();
     }
 
+
+    /** Check whether an agent may compose from a configured shared inbox. */
+    public static function can_use_inbox(int $user_id, int $inbox_id): bool {
+        $user=get_user_by('id',$user_id);
+        if(!$user || !HCCS_Authorization::can_access_agent_workspace($user)) return false;
+        if(!HCCS_Authorization::is_supervisor($user) && !user_can($user,'hck_reply_tickets')) return false;
+        $inbox=HCCS_Inboxes::get($inbox_id);
+        if(!$inbox || empty($inbox['sending_enabled']) || (string)$inbox['status']!=='active') return false;
+        if(HCCS_Authorization::is_supervisor($user)) return true;
+        $route=self::route_for_inbox($inbox_id); if(!$route) return false;
+        global $wpdb;
+        $teams=$wpdb->prefix.'hccs_teams'; $members=$wpdb->prefix.'hccs_team_members';
+        $pools=$wpdb->prefix.'hccs_pools'; $pool_members=$wpdb->prefix.'hccs_pool_members';
+        $mode=(string)($route['route_mode']??'');
+        if($mode==='team') return (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$members} tm INNER JOIN {$teams} t ON t.team_id=tm.team_id AND t.status='active' WHERE tm.team_id=%d AND tm.user_id=%d",
+            (int)($route['team_id']??0),$user_id
+        ))>0;
+        if($mode==='pool') return (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$pool_members} pm INNER JOIN {$pools} p ON p.pool_id=pm.pool_id AND p.status='active' WHERE p.pool_key=%s AND pm.user_id=%d",
+            (string)($route['pool_key']??''),$user_id
+        ))>0;
+        if($mode==='shared_pool') return (int)$wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$members} tm INNER JOIN {$teams} t ON t.team_id=tm.team_id AND t.status='active' WHERE tm.user_id=%d",
+            $user_id
+        ))>0;
+        return false;
+    }
+
+    /** Return active sending inboxes the signed-in agent may use. */
+    public static function sending_inboxes_for_agent(int $user_id): array {
+        $rows=array();
+        foreach(HCCS_Inboxes::all() as $inbox) {
+            $id=(int)($inbox['inbox_id']??0);
+            if($id>0 && self::can_use_inbox($user_id,$id)) $rows[]=$inbox;
+        }
+        return $rows;
+    }
+
     public static function route_for_inbox(int $inbox_id): ?array {
         global $wpdb;
         $row = $wpdb->get_row($wpdb->prepare(
