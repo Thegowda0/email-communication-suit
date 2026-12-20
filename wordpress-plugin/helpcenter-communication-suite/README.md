@@ -202,4 +202,4 @@ The Team workspace uses the plugin's WordPress database and participant access m
 
 The corresponding APIs are authenticated through the agent workspace and re-check conversation participation in the service layer. These capabilities do not create a Cloudflare D1 backend. Internal messages and preferences remain in WordPress.
 
-The following parity items remain tracked for completion: a dedicated saved-conversations list, moderator roles and group ownership/member self-service controls, a full in-message reply thread panel, polished read-receipt and typing UI, durable push fan-out for mentions, and secure attachment support in new-message Compose. Existing internal-chat attachments continue to use the plugin's encrypted storage and scanning flow.
+The following parity items remain tracked for completion: a full in-message reply thread panel, polished read-receipt and typing UI, durable push fan-out for mentions, and secure attachment support in new-message Compose. Group moderator roles, ownership transfer and member self-service controls are now implemented. Existing internal-chat attachments continue to use the plugin's encrypted storage and scanning flow.
