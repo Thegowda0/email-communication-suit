@@ -2771,6 +2771,13 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertTrue(HCCS_Attachments::can_preview_mime('application/pdf'));
             $this->assertTrue(HCCS_Attachments::can_preview_mime('image/png'));
             $this->assertTrue(HCCS_Attachments::can_preview_mime('image/webp'));
+            $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/jpeg', "\\xFF\\xD8\\xFFpayload"));
+            $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/png', "\\x89PNG\\r\\n\\x1a\\npayload"));
+            $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/gif', 'GIF89apayload'));
+            $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/webp', 'RIFF0000WEBPpayload'));
+            $this->assertTrue(HCCS_Attachments::preview_payload_matches('application/pdf', '%PDF-1.7'));
+            $this->assertFalse(HCCS_Attachments::preview_payload_matches('image/png', '<html>not a PNG</html>'));
+            $this->assertFalse(HCCS_Attachments::preview_payload_matches('application/pdf', '<html>not a PDF</html>'));
             $this->assertFalse(HCCS_Attachments::can_preview_mime('text/html'));
             $this->assertFalse(HCCS_Attachments::can_preview_mime('image/svg+xml'));
             $this->assertFalse(HCCS_Attachments::can_preview_mime('application/msword'));

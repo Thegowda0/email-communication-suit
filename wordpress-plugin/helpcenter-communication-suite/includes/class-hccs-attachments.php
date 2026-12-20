@@ -57,6 +57,24 @@ final class HCCS_Attachments {
         ), true);
     }
 
+    public static function preview_payload_matches(string $mime, string $bytes): bool {
+        $mime = strtolower(trim($mime));
+        switch ($mime) {
+            case 'image/jpeg':
+                return strlen($bytes) >= 3 && substr($bytes, 0, 3) === "\\xFF\\xD8\\xFF";
+            case 'image/png':
+                return strlen($bytes) >= 8 && substr($bytes, 0, 8) === "\\x89PNG\\r\\n\\x1a\\n";
+            case 'image/gif':
+                return in_array(substr($bytes, 0, 6), array('GIF87a', 'GIF89a'), true);
+            case 'image/webp':
+                return strlen($bytes) >= 12 && substr($bytes, 0, 4) === 'RIFF' && substr($bytes, 8, 4) === 'WEBP';
+            case 'application/pdf':
+                return strpos(substr($bytes, 0, 1024), '%PDF-') !== false;
+            default:
+                return false;
+        }
+    }
+
     public static function download(WP_REST_Request $request) {
         $attachment = self::get_record(absint($request['attachment_id']));
         if (!$attachment) {
@@ -105,6 +123,9 @@ final class HCCS_Attachments {
         $plain = openssl_decrypt($ciphertext, 'aes-256-gcm', $key_material, OPENSSL_RAW_DATA, $nonce, $tag);
         if ($plain === false) {
             return new WP_Error('hccs_attachment_decrypt', __('The attachment failed its integrity check.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        if ($preview && !self::preview_payload_matches((string) $attachment['mime_type'], $plain)) {
+            return new WP_Error('hccs_attachment_preview_content', __('This file does not match its declared preview type, so inline preview was blocked.', 'helpcenter-communication-suite'), array('status' => 415));
         }
 
         $filename = sanitize_file_name((string) $attachment['file_name']);
