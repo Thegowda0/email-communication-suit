@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '21';
+    public const DB_VERSION = '22';
 
     public static function activate(): void {
         self::install_schema();
@@ -163,6 +163,8 @@ final class HCCS_Installer {
             references_header text NULL,
             sender_email varchar(254) NOT NULL,
             recipient_email varchar(254) NOT NULL,
+            recipient_details_json longtext NULL,
+            client_message_id varchar(64) NULL,
             subject varchar(998) NOT NULL DEFAULT '',
             text_body longtext NULL,
             html_body longtext NULL,
@@ -174,7 +176,8 @@ final class HCCS_Installer {
             PRIMARY KEY  (message_id),
             UNIQUE KEY provider_message_id (provider_message_id),
             KEY thread_created (thread_id,created_at),
-            KEY actor_user_id (actor_user_id)
+            KEY actor_user_id (actor_user_id),
+            UNIQUE KEY client_message_id (client_message_id)
         ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}attachments (
