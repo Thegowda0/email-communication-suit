@@ -194,3 +194,12 @@ The scanner is fail-closed. Until a trusted scanner is configured and returns a 
 - Current database-backed coverage verifies plugin table installation/versioning, exact-body inbound HMAC validation and tamper rejection, invalid inbound payload event logging, UTC expiry-preview counting against stored rows, inbound MIME persistence and duplicate Message-ID idempotency, RFC Message-ID reply threading, encrypted inbound attachment persistence, atomic scanner leases, scanner-exception recovery and retry, quarantine download blocking, outbound worker-lease fencing, delayed SMTP2GO webhook precedence, and reconciliation of early unmatched provider events.
 - The suite is configured by `phpunit.xml.dist`; local runs require a configured WordPress PHPUnit test database and `WP_TESTS_DIR`.
 - These tests do not yet constitute full end-to-end inbound MIME ingestion, attachment storage/scanning, duplicate Message-ID race, SMTP2GO delivery, Cloudflare transport, or the admin-post cleanup/rollback workflow. Those require additional fixtures and provider or browser integration tests.
+
+
+## Native Team collaboration capabilities
+
+The Team workspace uses the plugin's WordPress database and participant access model. The plugin now supports per-message reactions, author-only edits and soft deletes within 15 minutes, replies linked to a parent message, up to ten shared pins per conversation, private saved conversations, participant-scoped message search, expiring online/away presence and typing sessions, read receipts visible to the message author, and per-conversation all/mentions/off notifications with timed mute, sound and desktop preferences.
+
+The corresponding APIs are authenticated through the agent workspace and re-check conversation participation in the service layer. These capabilities do not create a Cloudflare D1 backend. Internal messages and preferences remain in WordPress.
+
+The following parity items remain tracked for completion: a dedicated saved-conversations list, moderator roles and group ownership/member self-service controls, a full in-message reply thread panel, polished read-receipt and typing UI, durable push fan-out for mentions, and secure attachment support in new-message Compose. Existing internal-chat attachments continue to use the plugin's encrypted storage and scanning flow.
