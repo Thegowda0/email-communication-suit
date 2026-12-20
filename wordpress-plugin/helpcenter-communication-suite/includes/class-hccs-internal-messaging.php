@@ -253,7 +253,7 @@ final class HCCS_Internal_Messaging {
             'message_body' => $body,
             'parent_message_id' => $parent_message_id ?: null,
             'created_at' => $now,
-        ), array('%d','%d','%s','%s'));
+        ), array('%d','%d','%s','%d','%s'));
         if (!$ok) {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_internal_save', __('Your internal message could not be saved.', 'helpcenter-communication-suite'));
