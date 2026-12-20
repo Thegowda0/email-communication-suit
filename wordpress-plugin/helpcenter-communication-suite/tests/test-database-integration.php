@@ -312,6 +312,96 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+
+    public function test_team_replies_reactions_pins_presence_typing_and_read_receipts(): void {
+        global $wpdb;
+        $agent_role = get_role('hc_support_agent');
+        if (!$agent_role) {
+            add_role('hc_support_agent', 'HelpCenter Support Agent', array('hc_agent_portal_access'=>true));
+        } else {
+            $agent_role->add_cap('hc_agent_portal_access');
+        }
+        $owner_id = self::factory()->user->create(array('role'=>'administrator'));
+        $agent_id = self::factory()->user->create(array('role'=>'hc_support_agent'));
+        $conversation_id = 0;
+        $first_message_id = 0;
+        $reply_message_id = 0;
+        $session_key = wp_generate_uuid4();
+
+        try {
+            wp_set_current_user($owner_id);
+            $created = HCCS_Internal_Messaging::create_group(
+                $owner_id,
+                'Message tools ' . strtolower(wp_generate_password(8,false,false)),
+                array($agent_id)
+            );
+            $this->assertNotWPError($created);
+            $conversation_id = (int)$created;
+
+            $first = HCCS_Internal_Messaging::send($conversation_id,$owner_id,'Original Team message');
+            $this->assertNotWPError($first);
+            $first_message_id = (int)$first;
+
+            $reaction = HCCS_Internal_Messaging::toggle_reaction($conversation_id,$first_message_id,$agent_id,'👍');
+            $this->assertNotWPError($reaction);
+            $this->assertCount(1,$reaction);
+            $this->assertSame('👍',$reaction[0]['emoji']);
+            $this->assertSame(1,(int)$reaction[0]['reaction_count']);
+
+            $pins = HCCS_Internal_Messaging::set_pin($conversation_id,$first_message_id,$agent_id,true);
+            $this->assertNotWPError($pins);
+            $this->assertCount(1,$pins);
+            $this->assertSame($first_message_id,(int)$pins[0]['message_id']);
+
+            $reply = HCCS_Internal_Messaging::send($conversation_id,$agent_id,'A threaded reply',array(),$first_message_id);
+            $this->assertNotWPError($reply);
+            $reply_message_id = (int)$reply;
+
+            $history = HCCS_Internal_Messaging::messages_for_user($conversation_id,$owner_id);
+            $this->assertNotWPError($history);
+            $this->assertSame($first_message_id,(int)$history[0]['message_id']);
+            $this->assertSame(1,(int)$history[0]['reply_count']);
+            $this->assertTrue((bool)$history[0]['is_pinned']);
+            $this->assertSame('👍',$history[0]['reactions'][0]['emoji']);
+            $this->assertSame($first_message_id,(int)$history[1]['parent_message_id']);
+
+            $this->assertTrue(HCCS_Internal_Messaging::presence_heartbeat($agent_id,$session_key,'online'));
+            $this->assertTrue(HCCS_Internal_Messaging::set_typing($conversation_id,$agent_id,$session_key,true));
+            $state = HCCS_Internal_Messaging::realtime_state($conversation_id,$owner_id);
+            $this->assertNotWPError($state);
+            $this->assertNotEmpty($state['presence']);
+            $this->assertNotEmpty($state['typing']);
+            $this->assertNotEmpty($state['pins']);
+
+            $receipts = array_values(array_filter($state['read_receipts'],static function($row) use ($first_message_id) {
+                return (int)$row['message_id']===$first_message_id;
+            }));
+            $this->assertCount(1,$receipts);
+            $this->assertStringContainsString((string)get_userdata($agent_id)->display_name,(string)$receipts[0]['read_by']);
+
+            $this->assertTrue(HCCS_Internal_Messaging::edit_message($conversation_id,$reply_message_id,$agent_id,'Edited threaded reply'));
+            $edited = $wpdb->get_row($wpdb->prepare(
+                "SELECT message_body,edited_at FROM {$wpdb->prefix}hccs_internal_messages WHERE message_id=%d",
+                $reply_message_id
+            ),ARRAY_A);
+            $this->assertSame('Edited threaded reply',$edited['message_body']);
+            $this->assertNotEmpty($edited['edited_at']);
+
+            $this->assertTrue(HCCS_Internal_Messaging::set_typing($conversation_id,$agent_id,$session_key,false));
+            $this->assertTrue(HCCS_Internal_Messaging::set_pin($conversation_id,$first_message_id,$agent_id,false) !== false);
+        } finally {
+            wp_set_current_user(0);
+            if ($conversation_id) {
+                foreach (array('hccs_internal_notifications','hccs_internal_reactions','hccs_internal_pins','hccs_internal_saved_conversations','hccs_internal_conversation_preferences','hccs_internal_typing','hccs_internal_messages','hccs_internal_participants') as $table) {
+                    $wpdb->delete($wpdb->prefix.$table,array('conversation_id'=>$conversation_id),array('%d'));
+                }
+                $wpdb->delete($wpdb->prefix.'hccs_internal_conversations',array('conversation_id'=>$conversation_id),array('%d'));
+            }
+            if ($owner_id) wp_delete_user($owner_id);
+            if ($agent_id) wp_delete_user($agent_id);
+        }
+    }
+
     public function test_installer_creates_core_tables(): void {
         global $wpdb;
         foreach (array('inboxes','threads','messages','inbound_events','audit','routes') as $suffix) {
