@@ -2073,7 +2073,7 @@ HCCSEMAILJS;
                 $action = sanitize_key(wp_unslash($_POST['hccs_internal_action']));
                 if ($action === 'send') {
                     $conversation_id = absint($_POST['conversation_id'] ?? 0);
-                    $result = HCCS_Internal_Messaging::send($conversation_id, $user_id, (string) wp_unslash($_POST['message_body'] ?? ''), isset($_FILES['internal_attachment']) ? $_FILES['internal_attachment'] : array());
+                    $result = HCCS_Internal_Messaging::send($conversation_id, $user_id, (string) wp_unslash($_POST['message_body'] ?? ''), isset($_FILES['internal_attachment']) ? $_FILES['internal_attachment'] : array(), absint($_POST['parent_message_id'] ?? 0));
                     if (is_wp_error($result)) $error = $result->get_error_message();
                     else {
                         wp_safe_redirect(add_query_arg(array('conversation'=>$conversation_id,'sent'=>'1'), home_url('/workspace/team/')));
@@ -2257,12 +2257,34 @@ HCCSEMAILJS;
                 }
                 echo '</section>';
             }
+            $message_lookup = array();
+            foreach ($messages as $message_row) $message_lookup[(int)$message_row['message_id']] = $message_row;
             $last_message_id = $messages ? (int) end($messages)['message_id'] : 0;
+            echo '<section class="hccs-panel hccs-team-conversation-tools" id="hccs-team-conversation-tools">';
+            echo '<div class="hccs-team-tools-top"><strong>' . esc_html__('Conversation tools', 'helpcenter-communication-suite') . '</strong><span id="hccs-team-live-status" aria-live="polite">' . esc_html__('Connecting…', 'helpcenter-communication-suite') . '</span></div>';
+            echo '<div class="hccs-team-tools-actions"><button type="button" class="hccs-button" id="hccs-team-save-conversation">' . esc_html__('Save conversation', 'helpcenter-communication-suite') . '</button><button type="button" class="hccs-button" id="hccs-team-show-pins">' . esc_html__('Pinned messages', 'helpcenter-communication-suite') . '</button><button type="button" class="hccs-button" id="hccs-team-show-saved">' . esc_html__('My saved conversations', 'helpcenter-communication-suite') . '</button></div>';
+            echo '<div class="hccs-team-search-tools"><label for="hccs-team-search-query">' . esc_html__('Search messages', 'helpcenter-communication-suite') . '</label><div><input id="hccs-team-search-query" type="search" minlength="2" maxlength="100" placeholder="' . esc_attr__('Search this conversation…', 'helpcenter-communication-suite') . '"><button type="button" class="hccs-button" id="hccs-team-search-submit">' . esc_html__('Search', 'helpcenter-communication-suite') . '</button></div><div id="hccs-team-search-results" aria-live="polite"></div></div>';
+            echo '<div class="hccs-team-preference-tools"><label>' . esc_html__('Notifications', 'helpcenter-communication-suite') . '<select id="hccs-team-notification-mode"><option value="all">' . esc_html__('All messages', 'helpcenter-communication-suite') . '</option><option value="mentions">' . esc_html__('Mentions only', 'helpcenter-communication-suite') . '</option><option value="off">' . esc_html__('Off', 'helpcenter-communication-suite') . '</option></select></label><label>' . esc_html__('Mute', 'helpcenter-communication-suite') . '<select id="hccs-team-mute"><option value="0">' . esc_html__('Not muted', 'helpcenter-communication-suite') . '</option><option value="3600">' . esc_html__('1 hour', 'helpcenter-communication-suite') . '</option><option value="28800">' . esc_html__('8 hours', 'helpcenter-communication-suite') . '</option><option value="86400">' . esc_html__('24 hours', 'helpcenter-communication-suite') . '</option><option value="604800">' . esc_html__('7 days', 'helpcenter-communication-suite') . '</option><option value="forever">' . esc_html__('Until turned on', 'helpcenter-communication-suite') . '</option></select></label><label class="hccs-team-toggle"><input id="hccs-team-sound" type="checkbox" checked> ' . esc_html__('Sound', 'helpcenter-communication-suite') . '</label><label class="hccs-team-toggle"><input id="hccs-team-desktop" type="checkbox" checked> ' . esc_html__('Desktop alerts', 'helpcenter-communication-suite') . '</label><button type="button" class="hccs-button" id="hccs-team-save-preferences">' . esc_html__('Save settings', 'helpcenter-communication-suite') . '</button></div>';
+            echo '<div id="hccs-team-tool-results" aria-live="polite"></div></section>';
             echo '<div class="hccs-message-list" id="hccs-message-list" data-last-message-id="' . esc_attr((string)$last_message_id) . '">';
             if (!$messages) echo '<p class="hccs-muted">' . esc_html__('No messages yet. Send the first message.', 'helpcenter-communication-suite') . '</p>';
             foreach ($messages as $message) {
                 $mine = (int)$message['sender_user_id'] === $user_id;
-                echo '<article data-message-id="' . absint($message['message_id']) . '" data-sender-id="' . absint($message['sender_user_id']) . '" data-message-body="' . esc_attr($message['message_body']) . '" class="hccs-message ' . ($mine ? 'mine' : '') . '"><small>' . esc_html($message['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ' · ' . esc_html($message['created_at']) . '</small><div>' . nl2br(esc_html($message['message_body'])) . '</div>';
+                $message_id = (int)$message['message_id'];
+                $parent_id = absint($message['parent_message_id'] ?? 0);
+                $deleted = !empty($message['deleted_at']);
+                $read_by = is_array($message['read_by'] ?? null) ? $message['read_by'] : array();
+                $reactions = is_array($message['reactions'] ?? null) ? $message['reactions'] : array();
+                echo '<article id="hccs-message-' . esc_attr((string)$message_id) . '" data-message-id="' . esc_attr((string)$message_id) . '" data-sender-id="' . esc_attr((string)$message['sender_user_id']) . '" data-message-body="' . esc_attr($message['message_body']) . '" data-parent-message-id="' . esc_attr((string)$parent_id) . '" data-reply-count="' . esc_attr((string)absint($message['reply_count'] ?? 0)) . '" data-is-pinned="' . (!empty($message['is_pinned']) ? '1' : '0') . '" data-reactions="' . esc_attr(wp_json_encode($reactions)) . '" data-created-at="' . esc_attr((string)$message['created_at']) . '" data-deleted="' . ($deleted ? '1' : '0') . '" class="hccs-message ' . ($mine ? 'mine' : '') . ($deleted ? ' deleted' : '') . '">';
+                echo '<small class="hccs-message-meta">' . esc_html($message['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ' · ' . esc_html($message['created_at']) . ($deleted ? '' : (!empty($message['edited_at']) ? ' · ' . esc_html__('Edited', 'helpcenter-communication-suite') : '')) . '</small>';
+                if ($parent_id && isset($message_lookup[$parent_id])) {
+                    $parent = $message_lookup[$parent_id];
+                    echo '<div class="hccs-reply-context">' . esc_html__('Replying to', 'helpcenter-communication-suite') . ' ' . esc_html($parent['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ': ' . esc_html(wp_trim_words((string)$parent['message_body'], 18)) . '</div>';
+                }
+                echo '<div class="hccs-message-body">' . nl2br(esc_html($message['message_body'])) . '</div>';
+                if ($mine && $read_by) {
+                    echo '<small class="hccs-message-read-receipt">' . esc_html__('Seen by', 'helpcenter-communication-suite') . ' ' . esc_html(implode(', ', $read_by)) . '</small>';
+                }
                 foreach (($message['attachments'] ?? array()) as $attachment) {
                     if ($attachment['scan_status'] === 'clean') {
                         $download = add_query_arg('_wpnonce', HCCS_Session_Auth::create_rest_nonce(), rest_url('hccs/v1/agent/internal-attachments/' . (int)$attachment['attachment_id']));
@@ -2273,9 +2295,10 @@ HCCSEMAILJS;
                 }
                 echo '</article>';
             }
-            echo '</div><form method="post" enctype="multipart/form-data" class="hccs-internal-compose">';
+            echo '</div><form method="post" enctype="multipart/form-data" class="hccs-internal-compose" id="hccs-internal-compose">';
             wp_nonce_field('hccs_internal_chat_' . $user_id, 'hccs_internal_nonce');
-            echo '<input type="hidden" name="hccs_internal_action" value="send"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '"><textarea name="message_body" rows="4" maxlength="20000" placeholder="' . esc_attr__('Write an internal message…', 'helpcenter-communication-suite') . '"></textarea><label class="hccs-internal-file-label">' . esc_html__('Attach a file (maximum 5 MB)', 'helpcenter-communication-suite') . '<input type="file" name="internal_attachment" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx"></label><button class="hccs-button" type="submit">' . esc_html__('Send message', 'helpcenter-communication-suite') . '</button></form>';
+            echo '<div id="hccs-reply-banner" class="hccs-reply-banner" hidden><span id="hccs-reply-banner-text"></span><button type="button" id="hccs-reply-cancel" class="hccs-link-button">' . esc_html__('Cancel reply', 'helpcenter-communication-suite') . '</button></div>';
+            echo '<input type="hidden" name="hccs_internal_action" value="send"><input type="hidden" name="conversation_id" value="' . esc_attr((string)$conversation_id) . '"><input type="hidden" name="parent_message_id" id="hccs-parent-message-id" value="0"><textarea name="message_body" rows="4" maxlength="20000" placeholder="' . esc_attr__('Write an internal message…', 'helpcenter-communication-suite') . '"></textarea><label class="hccs-internal-file-label">' . esc_html__('Attach a file (maximum 5 MB)', 'helpcenter-communication-suite') . '<input type="file" name="internal_attachment" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx"></label><button class="hccs-button" type="submit">' . esc_html__('Send message', 'helpcenter-communication-suite') . '</button></form>';
         } else {
             echo '<h2>' . esc_html__('Internal messages', 'helpcenter-communication-suite') . '</h2><p class="hccs-muted">' . esc_html__('Select a conversation or start a direct message with another HelpCenter agent. Internal messages are visible only to conversation participants.', 'helpcenter-communication-suite') . '</p>';
         }
@@ -2283,6 +2306,11 @@ HCCSEMAILJS;
         if ($conversation_error === '') {
             $config = array(
                 'endpoint'=>rest_url('hccs/v1/agent/internal-updates'),
+                'actionsUrl'=>rest_url('hccs/v1/agent/internal-actions'),
+                'stateUrl'=>rest_url('hccs/v1/agent/internal-state'),
+                'searchUrl'=>rest_url('hccs/v1/agent/internal-search'),
+                'savedUrl'=>rest_url('hccs/v1/agent/internal-saved'),
+                'teamUrl'=>home_url('/workspace/team/'),
                 'nonce'=>HCCS_Session_Auth::create_rest_nonce(),
                 'conversationId'=>$conversation_id,
                 'userId'=>$user_id,
@@ -2292,9 +2320,233 @@ HCCSEMAILJS;
             );
             echo '<script type="application/json" id="hccs-internal-live-config">' . wp_json_encode($config) . '</script>';
             $live_script = <<<'HCCSJS'
-(function(){const cfgNode=document.getElementById("hccs-internal-live-config");if(!cfgNode)return;let cfg;try{cfg=JSON.parse(cfgNode.textContent)}catch(e){return}const list=document.getElementById("hccs-message-list"),noticeList=document.getElementById("hccs-notification-list"),total=document.getElementById("hccs-unread-total"),enable=document.getElementById("hccs-enable-desktop-notifications");let lastId=Number((list&&list.dataset.lastMessageId)||cfg.lastMessageId||0),lastNotice=Number(cfg.lastNotificationId||0),busy=false;const esc=(v)=>String(v==null?"":v);function appendMessage(m){const article=document.createElement("article");article.className="hccs-message"+(Number(m.sender_user_id)===Number(cfg.userId)?" mine":"");const meta=document.createElement("small");meta.textContent=esc(m.display_name||cfg.labels.former)+" · "+esc(m.created_at);article.appendChild(meta);const body=document.createElement("div");body.textContent=esc(m.message_body);article.appendChild(body);(m.attachments||[]).forEach(a=>{const p=document.createElement("p");p.className="hccs-internal-attachment";if(a.scan_status==="clean"){const link=document.createElement("a");link.textContent=esc(a.file_name);link.href=cfg.endpoint.replace(/agent\/internal-updates.*/,"agent/internal-attachments/"+Number(a.attachment_id))+"?_wpnonce="+encodeURIComponent(cfg.nonce);p.appendChild(link)}else{p.textContent=esc(a.file_name)+" · "+(a.scan_status==="quarantined"?cfg.labels.quarantined:cfg.labels.pending)}article.appendChild(p)});if(list)list.appendChild(article);}function renderNotices(items){if(!noticeList)return;noticeList.replaceChildren();const emptyNotice=document.getElementById("hccs-notification-empty");if(emptyNotice)emptyNotice.remove();items.forEach(n=>{const li=document.createElement("li"),a=document.createElement("a"),strong=document.createElement("strong"),span=document.createElement("span"),small=document.createElement("small");a.href=location.pathname+"?conversation="+Number(n.conversation_id);strong.textContent=esc(n.conversation_label||n.title||"Internal conversation");span.textContent=esc(n.display_name||cfg.labels.former)+": "+esc(n.message_body).slice(0,120);small.textContent=esc(n.created_at);a.append(strong,span,small);li.appendChild(a);noticeList.appendChild(li);const id=Number(n.notification_id);lastNotice=Math.max(lastNotice,id)})}async function poll(){if(busy||document.hidden)return;busy=true;try{const url=new URL(cfg.endpoint,location.href);url.searchParams.set("conversation_id",String(cfg.conversationId));url.searchParams.set("after_message_id",String(lastId));const response=await fetch(url.toString(),{credentials:"same-origin",headers:{"X-WP-Nonce":cfg.nonce,"Accept":"application/json"}});if(response.status===401||response.status===403)return;if(!response.ok)return;const data=await response.json();const wasAtBottom=list?list.scrollHeight-list.scrollTop-list.clientHeight<80:false;(data.messages||[]).forEach(m=>{appendMessage(m);lastId=Math.max(lastId,Number(m.message_id)||0)});if(list)list.dataset.lastMessageId=String(lastId);renderNotices(data.notifications||[]);if(total)total.textContent=String(data.unread_total||0);if(list&&(data.messages||[]).length){const empty=list.querySelector(".hccs-muted");if(empty)empty.remove();if(wasAtBottom)list.scrollTop=list.scrollHeight}}catch(e){}finally{busy=false}}if(enable){enable.addEventListener("click",async()=>{if(!("Notification"in window)){enable.textContent="Desktop alerts unavailable";return}try{const permission=await Notification.requestPermission();enable.textContent=permission==="granted"?"Desktop alerts enabled": "Desktop alerts not enabled"}catch(e){enable.textContent="Desktop alerts unavailable"}});if(window.Notification&&Notification.permission==="granted")enable.textContent="Desktop alerts enabled"}document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});poll();window.setInterval(poll,7000)})();
+(function(){const cfgNode=document.getElementById("hccs-internal-live-config");if(!cfgNode)return;let cfg;try{cfg=JSON.parse(cfgNode.textContent)}catch(e){return}const list=document.getElementById("hccs-message-list"),noticeList=document.getElementById("hccs-notification-list"),total=document.getElementById("hccs-unread-total"),enable=document.getElementById("hccs-enable-desktop-notifications");let lastId=Number((list&&list.dataset.lastMessageId)||cfg.lastMessageId||0),lastNotice=Number(cfg.lastNotificationId||0),busy=false;const esc=(v)=>String(v==null?"":v);function appendMessage(m){const article=document.createElement("article");article.className="hccs-message"+(Number(m.sender_user_id)===Number(cfg.userId)?" mine":"");article.id="hccs-message-"+Number(m.message_id);article.dataset.messageId=String(m.message_id);article.dataset.senderId=String(m.sender_user_id);article.dataset.messageBody=String(m.message_body||"");article.dataset.parentMessageId=String(m.parent_message_id||0);article.dataset.replyCount=String(m.reply_count||0);article.dataset.isPinned=m.is_pinned?"1":"0";article.dataset.reactions=JSON.stringify(m.reactions||[]);article.dataset.createdAt=String(m.created_at||"");article.dataset.deleted=m.deleted_at?"1":"0";const meta=document.createElement("small");meta.className="hccs-message-meta";meta.textContent=esc(m.display_name||cfg.labels.former)+" · "+esc(m.created_at);article.appendChild(meta);if(m.parent_message_id){const parent=document.createElement("div");parent.className="hccs-reply-context";parent.textContent="Reply to message #"+Number(m.parent_message_id);article.appendChild(parent)}const body=document.createElement("div");body.className="hccs-message-body";body.textContent=esc(m.message_body);article.appendChild(body);(m.attachments||[]).forEach(a=>{const p=document.createElement("p");p.className="hccs-internal-attachment";if(a.scan_status==="clean"){const link=document.createElement("a");link.textContent=esc(a.file_name);link.href=cfg.endpoint.replace(/agent\/internal-updates.*/,"agent/internal-attachments/"+Number(a.attachment_id))+"?_wpnonce="+encodeURIComponent(cfg.nonce);p.appendChild(link)}else{p.textContent=esc(a.file_name)+" · "+(a.scan_status==="quarantined"?cfg.labels.quarantined:cfg.labels.pending)}article.appendChild(p)});if(list)list.appendChild(article);}function renderNotices(items){if(!noticeList)return;noticeList.replaceChildren();const emptyNotice=document.getElementById("hccs-notification-empty");if(emptyNotice)emptyNotice.remove();items.forEach(n=>{const li=document.createElement("li"),a=document.createElement("a"),strong=document.createElement("strong"),span=document.createElement("span"),small=document.createElement("small");a.href=location.pathname+"?conversation="+Number(n.conversation_id);strong.textContent=esc(n.conversation_label||n.title||"Internal conversation");span.textContent=esc(n.display_name||cfg.labels.former)+": "+esc(n.message_body).slice(0,120);small.textContent=esc(n.created_at);a.append(strong,span,small);li.appendChild(a);noticeList.appendChild(li);const id=Number(n.notification_id);lastNotice=Math.max(lastNotice,id)})}async function poll(){if(busy||document.hidden)return;busy=true;try{const url=new URL(cfg.endpoint,location.href);url.searchParams.set("conversation_id",String(cfg.conversationId));url.searchParams.set("after_message_id",String(lastId));const response=await fetch(url.toString(),{credentials:"same-origin",headers:{"X-WP-Nonce":cfg.nonce,"Accept":"application/json"}});if(response.status===401||response.status===403)return;if(!response.ok)return;const data=await response.json();const wasAtBottom=list?list.scrollHeight-list.scrollTop-list.clientHeight<80:false;(data.messages||[]).forEach(m=>{appendMessage(m);lastId=Math.max(lastId,Number(m.message_id)||0)});if(list)list.dataset.lastMessageId=String(lastId);renderNotices(data.notifications||[]);if(total)total.textContent=String(data.unread_total||0);if(list&&(data.messages||[]).length){const empty=list.querySelector(".hccs-muted");if(empty)empty.remove();if(wasAtBottom)list.scrollTop=list.scrollHeight}}catch(e){}finally{busy=false}}if(enable){enable.addEventListener("click",async()=>{if(!("Notification"in window)){enable.textContent="Desktop alerts unavailable";return}try{const permission=await Notification.requestPermission();enable.textContent=permission==="granted"?"Desktop alerts enabled": "Desktop alerts not enabled"}catch(e){enable.textContent="Desktop alerts unavailable"}});if(window.Notification&&Notification.permission==="granted")enable.textContent="Desktop alerts enabled"}document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});poll();window.setInterval(poll,7000)})();
 HCCSJS;
             echo '<script>' . $live_script . '</script>';
+            $team_interaction_script = <<<'HCCSTEAM'
+(function(){
+    const node=document.getElementById("hccs-internal-live-config");
+    if(!node)return;
+    let cfg;try{cfg=JSON.parse(node.textContent)}catch(e){return}
+    const list=document.getElementById("hccs-message-list");
+    if(!list||!Number(cfg.conversationId))return;
+    const id=name=>document.getElementById(name);
+    const status=id("hccs-team-live-status"),toolResults=id("hccs-team-tool-results");
+    const headers={"X-WP-Nonce":cfg.nonce,"Accept":"application/json"};
+    const sessionKey=(()=>{
+        try{let value=sessionStorage.getItem("hccs-team-session");if(!value){value=window.crypto&&crypto.randomUUID?crypto.randomUUID():String(Date.now())+"-"+Math.random().toString(36).slice(2);sessionStorage.setItem("hccs-team-session",value)}return value}
+        catch(e){return String(Date.now())+"-"+Math.random().toString(36).slice(2)}
+    })();
+    const setStatus=value=>{if(status)status.textContent=String(value||"")};
+    async function post(action,extra){
+        const response=await fetch(cfg.actionsUrl,{method:"POST",credentials:"same-origin",headers:Object.assign({},headers,{"Content-Type":"application/json"}),body:JSON.stringify(Object.assign({action,conversation_id:Number(cfg.conversationId)},extra||{}))});
+        const data=await response.json();if(!response.ok)throw new Error(data.message||"Team action failed");return data.result;
+    }
+    async function get(url){
+        const response=await fetch(url,{credentials:"same-origin",headers});
+        const data=await response.json();if(!response.ok)throw new Error(data.message||"Team data could not be loaded");return data;
+    }
+    function parseReactions(article){try{return JSON.parse(article.dataset.reactions||"[]")}catch(e){return []}}
+    function renderReactions(article,box){
+        box.replaceChildren();
+        const rows=parseReactions(article);
+        const choices=["👍","❤️","😂","🎉","👀","✅","🙏","😮"];
+        choices.forEach(emoji=>{
+            const item=rows.find(row=>row.emoji===emoji);
+            const button=document.createElement("button");button.type="button";button.className="hccs-team-reaction";
+            button.textContent=emoji+(item?" "+Number(item.reaction_count):"");
+            button.setAttribute("aria-label","React "+emoji);
+            button.setAttribute("aria-pressed",item&&Number(item.reacted_by_me)>0?"true":"false");
+            button.addEventListener("click",async()=>{
+                try{
+                    const next=await post("react",{message_id:Number(article.dataset.messageId),emoji});
+                    article.dataset.reactions=JSON.stringify(next||[]);
+                    renderReactions(article,box);
+                }catch(e){setStatus(e.message)}
+            });
+            box.appendChild(button);
+        });
+    }
+    function enhanceMessage(article){
+        if(article.dataset.teamEnhanced==="1")return;
+        const messageId=Number(article.dataset.messageId||0);
+        if(!messageId)return;
+        article.dataset.teamEnhanced="1";
+        const body=article.querySelector(".hccs-message-body")||article.querySelector("div");
+        const reactions=document.createElement("div");reactions.className="hccs-message-reactions";
+        renderReactions(article,reactions);
+        const actions=document.createElement("div");actions.className="hccs-message-actions";
+        const addButton=(label,callback,extraClass)=>{
+            const button=document.createElement("button");button.type="button";button.className="hccs-link-button"+(extraClass?" "+extraClass:"");button.textContent=label;button.addEventListener("click",callback);actions.appendChild(button);return button;
+        };
+        addButton("Reply ("+Number(article.dataset.replyCount||0)+")",()=>{
+            const parent=id("hccs-parent-message-id"),banner=id("hccs-reply-banner"),label=id("hccs-reply-banner-text"),composer=id("hccs-internal-compose");
+            if(parent)parent.value=String(messageId);
+            if(label)label.textContent="Replying to "+(article.querySelector(".hccs-message-meta")?.textContent||"message");
+            if(banner)banner.hidden=false;
+            if(composer)composer.querySelector("textarea")?.focus();
+        });
+        const pinButton=addButton(article.dataset.isPinned==="1"?"Unpin":"Pin",async()=>{
+            try{
+                const next=await post("pin",{message_id:messageId,pinned:article.dataset.isPinned!=="1"});
+                article.dataset.isPinned=article.dataset.isPinned==="1"?"0":"1";
+                pinButton.textContent=article.dataset.isPinned==="1"?"Unpin":"Pin";
+                renderPins(next||[]);
+            }catch(e){setStatus(e.message)}
+        });
+        if(article.dataset.deleted!=="1"&&Number(article.dataset.senderId)===Number(cfg.userId)){
+            addButton("Edit",async()=>{
+                const current=article.dataset.messageBody||"";
+                const updated=window.prompt("Edit your message:",current);
+                if(updated===null||!updated.trim())return;
+                try{
+                    await post("edit",{message_id:messageId,body:updated.trim()});
+                    article.dataset.messageBody=updated.trim();if(body)body.textContent=updated.trim();
+                    setStatus("Message updated.");
+                }catch(e){setStatus(e.message)}
+            });
+            addButton("Delete",async()=>{
+                if(!window.confirm("Delete this message?"))return;
+                try{
+                    await post("delete",{message_id:messageId});
+                    article.dataset.deleted="1";article.dataset.messageBody="This message was deleted.";
+                    if(body)body.textContent=article.dataset.messageBody;
+                    reactions.replaceChildren();actions.replaceChildren();
+                    setStatus("Message deleted.");
+                }catch(e){setStatus(e.message)}
+            });
+        }
+        article.append(reactions,actions);
+    }
+    list.querySelectorAll(".hccs-message").forEach(enhanceMessage);
+    const observer=new MutationObserver(records=>records.forEach(record=>record.addedNodes.forEach(item=>{
+        if(item.nodeType!==1)return;
+        if(item.matches&&item.matches(".hccs-message"))enhanceMessage(item);
+        if(item.querySelectorAll)item.querySelectorAll(".hccs-message").forEach(enhanceMessage);
+    })));
+    observer.observe(list,{childList:true});
+    const cancelReply=id("hccs-reply-cancel");
+    if(cancelReply)cancelReply.addEventListener("click",()=>{
+        const parent=id("hccs-parent-message-id"),banner=id("hccs-reply-banner");
+        if(parent)parent.value="0";if(banner)banner.hidden=true;
+    });
+    const composer=id("hccs-internal-compose");
+    const typingInput=composer?composer.querySelector("textarea[name='message_body']"):null;
+    let typingTimer=0;
+    if(typingInput){
+        typingInput.addEventListener("input",()=>{
+            post("typing",{session_key:sessionKey,typing:true}).catch(()=>{});
+            if(typingTimer)window.clearTimeout(typingTimer);
+            typingTimer=window.setTimeout(()=>post("typing",{session_key:sessionKey,typing:false}).catch(()=>{}),3500);
+        });
+        typingInput.addEventListener("blur",()=>post("typing",{session_key:sessionKey,typing:false}).catch(()=>{}));
+    }
+    async function heartbeat(){
+        try{await post("presence",{session_key:sessionKey,status:document.hidden?"away":"online"})}catch(e){}
+    }
+    heartbeat();window.setInterval(heartbeat,25000);
+    document.addEventListener("visibilitychange",heartbeat);
+    function renderPins(pins){
+        if(!toolResults)return;
+        let panel=toolResults.querySelector(".hccs-team-pins");
+        if(!panel){panel=document.createElement("div");panel.className="hccs-team-pins";toolResults.appendChild(panel)}
+        panel.replaceChildren();
+        if(!pins||!pins.length){panel.textContent="No pinned messages.";return}
+        const heading=document.createElement("strong");heading.textContent="Pinned messages";panel.appendChild(heading);
+        pins.forEach(pin=>{
+            const link=document.createElement("a");link.href="#hccs-message-"+Number(pin.message_id);
+            link.className="hccs-team-tool-result";link.textContent=(pin.display_name||"Team member")+": "+String(pin.message_body||"");
+            panel.appendChild(link);
+        });
+    }
+    function renderReadReceipts(rows){
+        (rows||[]).forEach(row=>{
+            const article=id("hccs-message-"+Number(row.message_id));if(!article||Number(article.dataset.senderId)!==Number(cfg.userId))return;
+            let receipt=article.querySelector(".hccs-message-read-receipt");
+            if(!receipt){receipt=document.createElement("small");receipt.className="hccs-message-read-receipt";article.appendChild(receipt)}
+            receipt.textContent="Seen by "+String(row.read_by||"");
+        });
+    }
+    async function refreshState(){
+        try{
+            const state=await get(cfg.stateUrl+"?conversation_id="+Number(cfg.conversationId));
+            const people=(state.presence||[]).map(item=>item.display_name||"Team member");
+            const typing=(state.typing||[]).map(item=>item.display_name||"A team member");
+            setStatus((people.length?people.length+" online":"No other members online")+(typing.length?" · "+typing.join(", ")+" typing":""));
+            renderPins(state.pins||[]);renderReadReceipts(state.read_receipts||[]);
+            const save=id("hccs-team-save-conversation");
+            if(save){save.dataset.saved=state.saved?"1":"0";save.textContent=state.saved?"Saved conversation":"Save conversation"}
+            if(state.preferences){
+                const mode=id("hccs-team-notification-mode"),mute=id("hccs-team-mute"),sound=id("hccs-team-sound"),desktop=id("hccs-team-desktop");
+                if(mode)mode.value=state.preferences.notifications_mode||"all";
+                if(mute){
+                    if(state.preferences.mute_forever)mute.value="forever";
+                    else if(state.preferences.mute_until){
+                        const remaining=Math.max(0,Math.floor((Date.parse(state.preferences.mute_until+"Z")-Date.now())/1000));
+                        mute.value=String([3600,28800,86400,604800].find(value=>value>=remaining)||604800);
+                    }else mute.value="0";
+                }
+                if(sound)sound.checked=!!state.preferences.sound_enabled;
+                if(desktop)desktop.checked=!!state.preferences.desktop_enabled;
+            }
+        }catch(e){setStatus(e.message)}
+    }
+    const save=id("hccs-team-save-conversation");
+    if(save)save.addEventListener("click",async()=>{
+        try{const next=save.dataset.saved!=="1";await post("save",{saved:next});save.dataset.saved=next?"1":"0";save.textContent=next?"Saved conversation":"Save conversation";setStatus("Saved conversations updated.")}
+        catch(e){setStatus(e.message)}
+    });
+    const pins=id("hccs-team-show-pins");
+    if(pins)pins.addEventListener("click",refreshState);
+    const saved=id("hccs-team-show-saved");
+    if(saved)saved.addEventListener("click",async()=>{
+        try{
+            const data=await get(cfg.savedUrl),panel=document.createElement("div");panel.className="hccs-team-saved-list";
+            const heading=document.createElement("strong");heading.textContent="My saved conversations";panel.appendChild(heading);
+            (data.items||[]).forEach(item=>{
+                const link=document.createElement("a");link.className="hccs-team-tool-result";
+                link.href=cfg.teamUrl+"?conversation="+Number(item.conversation_id);
+                link.textContent=(item.title||"Conversation")+" · "+String(item.last_message||"");
+                panel.appendChild(link);
+            });
+            if(!data.items||!data.items.length){const empty=document.createElement("p");empty.textContent="You have no saved conversations.";panel.appendChild(empty)}
+            toolResults.replaceChildren(panel);
+        }catch(e){setStatus(e.message)}
+    });
+    const search=id("hccs-team-search-submit");
+    if(search)search.addEventListener("click",async()=>{
+        const input=id("hccs-team-search-query"),query=input?input.value.trim():"";
+        if(query.length<2){setStatus("Enter at least two characters to search.");return}
+        try{
+            const data=await get(cfg.searchUrl+"?q="+encodeURIComponent(query)+"&conversation_id="+Number(cfg.conversationId));
+            const box=id("hccs-team-search-results");box.replaceChildren();
+            (data.items||[]).forEach(item=>{
+                const link=document.createElement("a");link.className="hccs-team-tool-result";
+                link.href="#hccs-message-"+Number(item.message_id);
+                link.textContent=(item.display_name||"Team member")+": "+String(item.message_body||"");
+                box.appendChild(link);
+            });
+            if(!data.items||!data.items.length)box.textContent="No matching messages.";
+        }catch(e){setStatus(e.message)}
+    });
+    const searchInput=id("hccs-team-search-query");
+    if(searchInput)searchInput.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();search.click()}});
+    const savePrefs=id("hccs-team-save-preferences");
+    if(savePrefs)savePrefs.addEventListener("click",async()=>{
+        try{
+            await post("preferences",{
+                notifications_mode:id("hccs-team-notification-mode").value,
+                mute_for:id("hccs-team-mute").value,
+                sound_enabled:id("hccs-team-sound").checked,
+                desktop_enabled:id("hccs-team-desktop").checked
+            });
+            setStatus("Conversation preferences saved.");
+        }catch(e){setStatus(e.message)}
+    });
+    refreshState();window.setInterval(refreshState,12000);
+})();
+HCCSTEAM;
+            echo '<script>' . $team_interaction_script . '</script>';
         }
         $notification_center_script = <<<'HCCSNOTICES'
 (function(){const node=document.getElementById("hccs-notification-center-config");if(!node)return;let cfg;try{cfg=JSON.parse(node.textContent)}catch(e){return}const byId=id=>document.getElementById(id),historyList=byId("hccs-notification-history"),count=byId("hccs-history-count"),pageLabel=byId("hccs-history-page"),prev=byId("hccs-history-prev"),next=byId("hccs-history-next"),inApp=byId("hccs-pref-in-app"),desktop=byId("hccs-pref-desktop"),status=byId("hccs-pref-status");let page=1,pages=1,busy=false;const headers={"X-WP-Nonce":cfg.nonce,"Accept":"application/json"};function request(url,options){return fetch(url,Object.assign({credentials:"same-origin",headers},options||{}))}function setText(el,value){if(el)el.textContent=value==null?"":String(value)}async function loadPreferences(){try{const r=await request(cfg.preferences);if(!r.ok)throw new Error();const p=await r.json();inApp.checked=!!p.internal_in_app;desktop.checked=!!p.desktop;const panel=byId("hccs-internal-notifications");if(panel)panel.hidden=!p.internal_in_app}catch(e){setText(status,"Could not load preferences.")}}async function savePreferences(){const button=byId("hccs-pref-save");button.disabled=true;setText(status,"Saving…");try{const r=await request(cfg.preferences,{method:"POST",headers:Object.assign({},headers,{"Content-Type":"application/json"}),body:JSON.stringify({internal_in_app:inApp.checked,desktop:desktop.checked})});if(!r.ok)throw new Error();const p=await r.json();inApp.checked=!!p.internal_in_app;desktop.checked=!!p.desktop;const panel=byId("hccs-internal-notifications");if(panel)panel.hidden=!p.internal_in_app;setText(status,"Preferences saved. Refresh the workspace for desktop alert changes to take effect.")}catch(e){setText(status,"Could not save preferences. Please retry.")}finally{button.disabled=false}}function render(items){historyList.replaceChildren();if(!items.length){const li=document.createElement("li");li.className="hccs-muted";li.textContent="No notification history yet.";historyList.appendChild(li);return}items.forEach(item=>{const li=document.createElement("li");li.className="hccs-history-item"+(Number(item.is_read)?" read":" unread");const top=document.createElement("div"),strong=document.createElement("strong"),state=document.createElement("span"),preview=document.createElement("p"),meta=document.createElement("small"),link=document.createElement("a");strong.textContent=item.conversation_label||item.title||"Internal conversation";state.textContent=Number(item.is_read)?"Read":"Unread";state.className="hccs-history-state";top.append(strong,state);preview.textContent=(item.display_name||"Teammate")+": "+String(item.message_body||"").slice(0,180);meta.textContent=item.created_at||"";link.href=location.pathname+"?conversation="+Number(item.conversation_id);link.textContent="Open conversation";li.append(top,preview,meta,link);historyList.appendChild(li)})}async function loadHistory(target){if(busy)return;busy=true;historyList.textContent="Loading…";try{const url=new URL(cfg.history,location.href);url.searchParams.set("page",String(target));url.searchParams.set("per_page","20");const r=await request(url.toString());if(!r.ok)throw new Error();const data=await r.json();page=Number(data.page)||target;pages=Number(data.pages)||1;render(data.items||[]);setText(count,(Number(data.total)||0)+" notifications");setText(pageLabel,"Page "+page+" of "+Math.max(1,pages));prev.disabled=page<=1;next.disabled=page>=pages}catch(e){historyList.textContent="Notification history could not be loaded. Refresh to retry."}finally{busy=false}}async function markAll(){const button=byId("hccs-notification-mark-all");button.disabled=true;try{const r=await request(cfg.read,{method:"POST",headers:Object.assign({},headers,{"Content-Type":"application/json"}),body:JSON.stringify({all:true})});if(!r.ok)throw new Error();await loadHistory(page);const badge=byId("hccs-unread-total");if(badge)badge.textContent="0";const list=byId("hccs-notification-list");if(list)list.textContent="You are all caught up.";setText(status,"All notifications marked as read.")}catch(e){setText(status,"Could not mark notifications as read.")}finally{button.disabled=false}}byId("hccs-pref-save").addEventListener("click",savePreferences);byId("hccs-notification-mark-all").addEventListener("click",markAll);prev.addEventListener("click",()=>loadHistory(page-1));next.addEventListener("click",()=>loadHistory(page+1));loadPreferences();loadHistory(1)})();
@@ -2385,7 +2637,7 @@ HCCSPRESENCE;
             .hccs-panel{background:#fff;border:1px solid #e1e8f2;border-radius:14px;padding:24px;margin-top:24px;box-shadow:0 8px 28px #19365a0a}
             .hccs-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 30px}.hccs-nav a{padding:10px 14px;border-radius:9px;text-decoration:none;color:#40516b;background:#fff;border:1px solid #e1e8f2}.hccs-nav a.active{background:#175cd3;color:#fff;border-color:#175cd3}.hccs-nav span{margin-left:auto;color:#718096;font-size:12px}
             .hccs-presence-panel{margin-top:0}.hccs-presence-panel .hccs-form{grid-template-columns:minmax(200px,1fr) minmax(200px,1fr) auto;align-items:end}.hccs-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}.hccs-stats .hccs-panel{margin:0}.hccs-stats small,.hccs-stats strong{display:block}.hccs-stats strong{font-size:30px;margin-top:8px}.hccs-muted{color:#68778d;line-height:1.6}.hccs-button{display:inline-flex;align-items:center;justify-content:center;background:#175cd3;color:#fff!important;border:0;border-radius:9px;padding:11px 16px;text-decoration:none;font-weight:650;cursor:pointer}.hccs-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;align-items:end}.hccs-form>label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-form input:not([type=checkbox]),.hccs-form select{height:43px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font:inherit;width:100%;background:#fff}.hccs-checks{grid-column:1/-1;display:flex;gap:18px;flex-wrap:wrap}.hccs-form button{justify-self:start}.hccs-route-form{display:grid;grid-template-columns:minmax(180px,1.4fr) minmax(150px,1fr) minmax(150px,1fr) auto;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #edf1f6}.hccs-route-form select,.hccs-member-form select,.hccs-capacity-label input{height:42px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;background:#fff;font:inherit;min-width:0}.hccs-capacity-label{display:flex;align-items:center;gap:8px;font-size:13px}.hccs-capacity-label input{width:76px;height:40px;border:1px solid #cbd5e1;border-radius:8px;padding:0 8px}.hccs-route-form small{display:block;color:#64748b;margin-top:3px}.hccs-member-form{margin-top:18px;padding-top:16px;border-top:1px solid #edf1f6}.hccs-management-heading{display:grid;grid-template-columns:minmax(180px,1fr) minmax(320px,2fr);gap:18px;align-items:center}.hccs-management-heading h3{margin:0}.hccs-team-edit{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.hccs-team-edit label{display:grid;gap:5px;font-size:12px;font-weight:650;min-width:130px;flex:1}.hccs-team-edit input,.hccs-team-edit select{height:40px;border:1px solid #cbd5e1;border-radius:8px;padding:0 9px;font:inherit;min-width:0}.hccs-member-inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.hccs-member-inline label{display:inline-flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap}.hccs-member-inline .hccs-capacity-label{white-space:nowrap}.hccs-member-inline .hccs-button{padding:8px 10px;font-size:12px}@media(max-width:760px){.hccs-management-heading{grid-template-columns:1fr}.hccs-team-edit{display:grid;grid-template-columns:1fr}.hccs-member-inline{min-width:220px}}.hccs-link-button{border:0;background:transparent;color:#b42318;cursor:pointer}@media(max-width:760px){.hccs-route-form{grid-template-columns:1fr}.hccs-route-form button{justify-self:start}}.hccs-table-wrap{overflow:auto}.hccs-table{width:100%;border-collapse:collapse;min-width:620px}.hccs-table th,.hccs-table td{text-align:left;padding:12px;border-bottom:1px solid #edf1f6}.hccs-table th{font-size:12px;color:#68778d}.hccs-table small{display:block;color:#718096;margin-top:4px}.hccs-notice{padding:12px 15px;border-radius:9px;margin:16px 0;background:#eaf7ef;color:#17623a}.hccs-notice.error{background:#fff0ef;color:#a42620}
-            .hccs-agent-layout{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:18px;align-items:start}.hccs-thread-row{display:block;padding:13px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-thread-row:hover{background:#f7f9fc}.hccs-thread-row strong,.hccs-thread-row span,.hccs-thread-row small{display:block}.hccs-thread-row span{margin:5px 0;color:#4b5b70}.hccs-thread-row small,.hccs-message small{font-size:11px;color:#7a8798}.hccs-notification-center{margin-top:18px}.hccs-notification-center-head,.hccs-notification-history-head,.hccs-history-pagination{display:flex;align-items:center;justify-content:space-between;gap:14px}.hccs-notification-center-head h2,.hccs-notification-history-head h3{margin:0}.hccs-notification-preferences{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:16px 0;border-top:1px solid #edf1f6;border-bottom:1px solid #edf1f6;margin:16px 0}.hccs-notification-preferences label{display:flex;align-items:center;gap:7px;font-size:13px;color:#40516b}.hccs-notification-preferences input{accent-color:#175cd3}.hccs-notification-preferences #hccs-pref-status{font-size:12px;color:#64748b}.hccs-notification-history-head{margin:8px 0}.hccs-history-list{list-style:none;padding:0;margin:0;display:grid;gap:8px}.hccs-history-item{padding:13px;border:1px solid #e5ebf3;border-radius:9px}.hccs-history-item>div{display:flex;justify-content:space-between;gap:12px}.hccs-history-item p{margin:7px 0;color:#53647a;overflow-wrap:anywhere}.hccs-history-item small{display:block;color:#7a8798;margin-bottom:5px}.hccs-history-item a{font-size:12px;color:#175cd3;text-decoration:none}.hccs-history-state{font-size:11px;color:#64748b}.hccs-history-item.unread{border-left:3px solid #175cd3}.hccs-history-pagination{justify-content:flex-end;margin-top:14px}.hccs-history-pagination .hccs-button{padding:8px 12px;font-size:12px}.hccs-history-pagination button:disabled{opacity:.45;cursor:not-allowed}.hccs-internal-notifications{margin-top:0;margin-bottom:20px;padding:18px 22px}.hccs-internal-notifications h2{display:flex;align-items:center;gap:10px;font-size:16px;margin:0 0 10px}.hccs-unread-total{display:inline-flex;align-items:center;justify-content:center;min-width:23px;height:23px;padding:0 7px;border-radius:20px;background:#eaf2ff;color:#175cd3;font-size:12px}.hccs-internal-notifications ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}.hccs-internal-notifications li a{display:grid;gap:3px;padding:10px 12px;border:1px solid #e6edf6;border-radius:9px;text-decoration:none;color:#26364d}.hccs-internal-notifications li a:hover{background:#f7faff}.hccs-internal-notifications li span,.hccs-internal-notifications li small{color:#64748b;font-size:12px}.hccs-internal-layout{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:18px;align-items:start}.hccs-internal-row{display:block;padding:12px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-internal-row.active{background:#eef4ff;border-radius:8px;padding-left:10px}.hccs-internal-row strong,.hccs-internal-row span,.hccs-internal-row small{display:block}.hccs-internal-row span{margin:5px 0;color:#65748a;font-size:13px}.hccs-internal-row small{font-size:11px;color:#7a8798}.hccs-unread{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:12px;background:#175cd3;color:#fff;font-size:11px;font-style:normal;margin-left:6px}.hccs-internal-form{display:grid;gap:9px;margin:10px 0 20px}.hccs-internal-form input,.hccs-internal-form select,.hccs-internal-compose textarea,.hccs-internal-file-label input{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font:inherit}.hccs-internal-file-label{display:grid;gap:6px;color:#65748a;font-size:12px}.hccs-internal-attachment{margin:8px 0 0;padding:8px 10px;border:1px solid #e1e8f2;border-radius:8px;background:#fff;font-size:13px}.hccs-internal-attachment a{color:#175cd3;text-decoration:none}.hccs-attachment-pending{color:#8a4b08}.hccs-internal-detail{min-height:460px}.hccs-group-members{padding:14px;margin:0 0 16px;border:1px solid #e1e8f2;border-radius:10px;background:#fafcff}.hccs-group-members ul{list-style:none;padding:0;margin:8px 0}.hccs-group-members-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.hccs-role-chip,.hccs-group-role-label{display:inline-flex;align-items:center;border:1px solid #d7e0ec;border-radius:999px;padding:2px 8px;color:#475467;background:#fff;font-size:11px;font-weight:650}.hccs-group-owner-controls{display:grid;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #e6ebf2}.hccs-group-owner-controls h4{margin:4px 0}.hccs-group-owner-controls .hccs-internal-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}.hccs-group-inline-form,.hccs-group-leave-form{margin:0}.hccs-group-leave-form{margin-top:12px;padding-top:10px;border-top:1px solid #e6ebf2}.hccs-group-members li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #edf1f6}.hccs-group-members li:last-child{border-bottom:0}.hccs-group-members .hccs-internal-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}.hccs-group-members label{display:grid;gap:6px;font-size:13px}.hccs-link-button{border:0;background:transparent;color:#b42318;cursor:pointer;font:inherit;font-size:13px}.hccs-internal-compose{display:grid;gap:10px}.hccs-internal-compose button{justify-self:end}.hccs-message.mine{background:#f0f6ff;border-color:#d7e5ff}@media(max-width:760px){.hccs-internal-layout{grid-template-columns:1fr}.hccs-group-owner-controls .hccs-internal-form,.hccs-group-members .hccs-internal-form{grid-template-columns:1fr}.hccs-group-owner-controls .hccs-button,.hccs-group-members .hccs-button{width:100%}.hccs-group-members li{align-items:flex-start}}.hccs-thread-detail{min-height:360px}.hccs-back{display:inline-block;margin-bottom:16px;text-decoration:none}.hccs-message-list{display:flex;flex-direction:column;gap:12px;margin:20px 0}.hccs-message{border:1px solid #e6ebf2;border-radius:10px;padding:13px}.hccs-message.hccs-internal-note{background:#fff8e8;border-color:#edcf83}.hccs-message.hccs-internal-note small{display:block;color:#8a5a05;font-weight:750;letter-spacing:.02em}.hccs-message div{margin-top:8px;white-space:normal;overflow-wrap:anywhere}.hccs-attachments{margin-top:12px;padding-top:10px;border-top:1px solid #edf1f6}.hccs-attachments ul{margin:7px 0 0;padding-left:20px}.hccs-attachments li{margin:5px 0}.hccs-attachments a{color:#175cd3;text-decoration:none}.hccs-attachments small{color:#7a8798}.hccs-attachment-file{list-style:none;margin:10px 0!important;padding:10px;border:1px solid #e4eaf2;border-radius:9px;background:#fbfcfe}.hccs-attachment-file-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.hccs-attachment-file-meta>strong{overflow-wrap:anywhere}.hccs-attachment-file-meta small{display:block;color:#758398;font-size:11px}.hccs-attachment-actions{display:inline-flex;gap:12px;flex-wrap:wrap;font-size:12px}.hccs-attachment-image-link{display:inline-block;margin-top:10px;max-width:100%}.hccs-attachment-image-preview{display:block;max-width:min(320px,100%);max-height:220px;object-fit:contain;border:1px solid #e1e8f0;border-radius:8px;background:#fff}.hccs-attachment-blocked{color:#81500a}.hccs-attachment-blocked small{color:#8a5b17}.hccs-internal-note-form{display:grid;gap:10px;margin:16px 0;padding:14px;border:1px solid #edcf83;border-radius:10px;background:#fffaf0}.hccs-internal-note-form label{display:grid;gap:7px;font-size:13px;font-weight:700;color:#80530a}.hccs-internal-note-form textarea{width:100%;min-height:78px;padding:10px;border:1px solid #e5c777;border-radius:8px;font:inherit;resize:vertical;background:#fff}.hccs-internal-note-form button{justify-self:start}.hccs-reply-form{display:grid;gap:12px;margin-top:18px}.hccs-reply-form label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-reply-form textarea{width:100%;min-height:120px;padding:12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;resize:vertical}.hccs-reply-form button{justify-self:start;border:0;border-radius:9px;background:#175cd3;color:#fff;padding:11px 17px;font-weight:700;cursor:pointer}.hccs-reply-form button:hover{background:#124aa8}@media(max-width:760px){.hccs-presence-panel .hccs-form{grid-template-columns:1fr}.hccs-agent-layout{grid-template-columns:1fr}.hccs-nav span{margin-left:0}}
+            .hccs-agent-layout{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:18px;align-items:start}.hccs-thread-row{display:block;padding:13px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-thread-row:hover{background:#f7f9fc}.hccs-thread-row strong,.hccs-thread-row span,.hccs-thread-row small{display:block}.hccs-thread-row span{margin:5px 0;color:#4b5b70}.hccs-thread-row small,.hccs-message small{font-size:11px;color:#7a8798}.hccs-notification-center{margin-top:18px}.hccs-notification-center-head,.hccs-notification-history-head,.hccs-history-pagination{display:flex;align-items:center;justify-content:space-between;gap:14px}.hccs-notification-center-head h2,.hccs-notification-history-head h3{margin:0}.hccs-notification-preferences{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:16px 0;border-top:1px solid #edf1f6;border-bottom:1px solid #edf1f6;margin:16px 0}.hccs-notification-preferences label{display:flex;align-items:center;gap:7px;font-size:13px;color:#40516b}.hccs-notification-preferences input{accent-color:#175cd3}.hccs-notification-preferences #hccs-pref-status{font-size:12px;color:#64748b}.hccs-notification-history-head{margin:8px 0}.hccs-history-list{list-style:none;padding:0;margin:0;display:grid;gap:8px}.hccs-history-item{padding:13px;border:1px solid #e5ebf3;border-radius:9px}.hccs-history-item>div{display:flex;justify-content:space-between;gap:12px}.hccs-history-item p{margin:7px 0;color:#53647a;overflow-wrap:anywhere}.hccs-history-item small{display:block;color:#7a8798;margin-bottom:5px}.hccs-history-item a{font-size:12px;color:#175cd3;text-decoration:none}.hccs-history-state{font-size:11px;color:#64748b}.hccs-history-item.unread{border-left:3px solid #175cd3}.hccs-history-pagination{justify-content:flex-end;margin-top:14px}.hccs-history-pagination .hccs-button{padding:8px 12px;font-size:12px}.hccs-history-pagination button:disabled{opacity:.45;cursor:not-allowed}.hccs-internal-notifications{margin-top:0;margin-bottom:20px;padding:18px 22px}.hccs-internal-notifications h2{display:flex;align-items:center;gap:10px;font-size:16px;margin:0 0 10px}.hccs-unread-total{display:inline-flex;align-items:center;justify-content:center;min-width:23px;height:23px;padding:0 7px;border-radius:20px;background:#eaf2ff;color:#175cd3;font-size:12px}.hccs-internal-notifications ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}.hccs-internal-notifications li a{display:grid;gap:3px;padding:10px 12px;border:1px solid #e6edf6;border-radius:9px;text-decoration:none;color:#26364d}.hccs-internal-notifications li a:hover{background:#f7faff}.hccs-internal-notifications li span,.hccs-internal-notifications li small{color:#64748b;font-size:12px}.hccs-internal-layout{display:grid;grid-template-columns:minmax(260px,340px) minmax(0,1fr);gap:18px;align-items:start}.hccs-internal-row{display:block;padding:12px 4px;border-bottom:1px solid #edf1f6;color:#26364d;text-decoration:none}.hccs-internal-row.active{background:#eef4ff;border-radius:8px;padding-left:10px}.hccs-internal-row strong,.hccs-internal-row span,.hccs-internal-row small{display:block}.hccs-internal-row span{margin:5px 0;color:#65748a;font-size:13px}.hccs-internal-row small{font-size:11px;color:#7a8798}.hccs-unread{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:12px;background:#175cd3;color:#fff;font-size:11px;font-style:normal;margin-left:6px}.hccs-internal-form{display:grid;gap:9px;margin:10px 0 20px}.hccs-internal-form input,.hccs-internal-form select,.hccs-internal-compose textarea,.hccs-internal-file-label input{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font:inherit}.hccs-internal-file-label{display:grid;gap:6px;color:#65748a;font-size:12px}.hccs-internal-attachment{margin:8px 0 0;padding:8px 10px;border:1px solid #e1e8f2;border-radius:8px;background:#fff;font-size:13px}.hccs-internal-attachment a{color:#175cd3;text-decoration:none}.hccs-attachment-pending{color:#8a4b08}.hccs-internal-detail{min-height:460px}.hccs-team-conversation-tools{display:grid;gap:12px;margin:0 0 16px;padding:14px;border:1px solid #e2e8f0;border-radius:12px}.hccs-team-tools-top,.hccs-team-tools-actions,.hccs-team-search-tools>div,.hccs-team-preference-tools{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.hccs-team-tools-top{justify-content:space-between}.hccs-team-tools-actions button{flex:0 0 auto}.hccs-team-search-tools,.hccs-team-preference-tools{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.hccs-team-search-tools label,.hccs-team-preference-tools label{display:grid;gap:5px;font-size:12px}.hccs-team-search-tools input,.hccs-team-preference-tools select{min-height:36px;max-width:100%;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px}.hccs-team-preference-tools .hccs-team-toggle{display:flex;align-items:center;gap:5px}.hccs-team-tool-results,.hccs-team-search-tools>div:last-child{display:grid;gap:7px}.hccs-team-tool-result{display:block;padding:8px 10px;border:1px solid #e5eaf1;border-radius:8px;background:#fff;color:inherit;text-decoration:none;font-size:13px;overflow-wrap:anywhere}.hccs-message-body{overflow-wrap:anywhere;white-space:pre-wrap}.hccs-message-reactions,.hccs-message-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}.hccs-team-reaction{border:1px solid #e1e8f0;border-radius:999px;background:#fff;padding:4px 8px;cursor:pointer}.hccs-team-reaction[aria-pressed=true]{background:#eaf2ff;border-color:#90b7f5}.hccs-message-actions .hccs-link-button{color:#475467}.hccs-reply-context{margin:8px 0;padding:7px 10px;border-left:3px solid #8ba6ca;border-radius:4px;background:#f7f9fc;color:#526175;font-size:12px}.hccs-message-read-receipt{display:block;margin-top:7px;color:#667085;font-size:11px}.hccs-reply-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid #d7e5ff;border-radius:8px;background:#f2f7ff;color:#344b6b;font-size:12px}.hccs-group-members{padding:14px;margin:0 0 16px;border:1px solid #e1e8f2;border-radius:10px;background:#fafcff}.hccs-group-members ul{list-style:none;padding:0;margin:8px 0}.hccs-group-members-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.hccs-role-chip,.hccs-group-role-label{display:inline-flex;align-items:center;border:1px solid #d7e0ec;border-radius:999px;padding:2px 8px;color:#475467;background:#fff;font-size:11px;font-weight:650}.hccs-group-owner-controls{display:grid;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid #e6ebf2}.hccs-group-owner-controls h4{margin:4px 0}.hccs-group-owner-controls .hccs-internal-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}.hccs-group-inline-form,.hccs-group-leave-form{margin:0}.hccs-group-leave-form{margin-top:12px;padding-top:10px;border-top:1px solid #e6ebf2}.hccs-group-members li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #edf1f6}.hccs-group-members li:last-child{border-bottom:0}.hccs-group-members .hccs-internal-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}.hccs-group-members label{display:grid;gap:6px;font-size:13px}.hccs-link-button{border:0;background:transparent;color:#b42318;cursor:pointer;font:inherit;font-size:13px}.hccs-internal-compose{display:grid;gap:10px}.hccs-internal-compose button{justify-self:end}.hccs-message.mine{background:#f0f6ff;border-color:#d7e5ff}@media(max-width:760px){.hccs-internal-layout{grid-template-columns:1fr}.hccs-group-owner-controls .hccs-internal-form,.hccs-group-members .hccs-internal-form,.hccs-team-search-tools>div,.hccs-team-preference-tools{grid-template-columns:1fr}.hccs-group-owner-controls .hccs-button,.hccs-group-members .hccs-button,.hccs-team-tools-actions button{width:100%}.hccs-group-members li{align-items:flex-start}.hccs-team-conversation-tools{padding:10px}.hccs-team-tools-actions{display:grid;grid-template-columns:1fr 1fr}.hccs-team-tools-actions button:last-child{grid-column:1/-1}}.hccs-thread-detail{min-height:360px}.hccs-back{display:inline-block;margin-bottom:16px;text-decoration:none}.hccs-message-list{display:flex;flex-direction:column;gap:12px;margin:20px 0}.hccs-message{border:1px solid #e6ebf2;border-radius:10px;padding:13px}.hccs-message.hccs-internal-note{background:#fff8e8;border-color:#edcf83}.hccs-message.hccs-internal-note small{display:block;color:#8a5a05;font-weight:750;letter-spacing:.02em}.hccs-message div{margin-top:8px;white-space:normal;overflow-wrap:anywhere}.hccs-attachments{margin-top:12px;padding-top:10px;border-top:1px solid #edf1f6}.hccs-attachments ul{margin:7px 0 0;padding-left:20px}.hccs-attachments li{margin:5px 0}.hccs-attachments a{color:#175cd3;text-decoration:none}.hccs-attachments small{color:#7a8798}.hccs-attachment-file{list-style:none;margin:10px 0!important;padding:10px;border:1px solid #e4eaf2;border-radius:9px;background:#fbfcfe}.hccs-attachment-file-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.hccs-attachment-file-meta>strong{overflow-wrap:anywhere}.hccs-attachment-file-meta small{display:block;color:#758398;font-size:11px}.hccs-attachment-actions{display:inline-flex;gap:12px;flex-wrap:wrap;font-size:12px}.hccs-attachment-image-link{display:inline-block;margin-top:10px;max-width:100%}.hccs-attachment-image-preview{display:block;max-width:min(320px,100%);max-height:220px;object-fit:contain;border:1px solid #e1e8f0;border-radius:8px;background:#fff}.hccs-attachment-blocked{color:#81500a}.hccs-attachment-blocked small{color:#8a5b17}.hccs-internal-note-form{display:grid;gap:10px;margin:16px 0;padding:14px;border:1px solid #edcf83;border-radius:10px;background:#fffaf0}.hccs-internal-note-form label{display:grid;gap:7px;font-size:13px;font-weight:700;color:#80530a}.hccs-internal-note-form textarea{width:100%;min-height:78px;padding:10px;border:1px solid #e5c777;border-radius:8px;font:inherit;resize:vertical;background:#fff}.hccs-internal-note-form button{justify-self:start}.hccs-reply-form{display:grid;gap:12px;margin-top:18px}.hccs-reply-form label{display:grid;gap:7px;font-size:13px;font-weight:650}.hccs-reply-form textarea{width:100%;min-height:120px;padding:12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;resize:vertical}.hccs-reply-form button{justify-self:start;border:0;border-radius:9px;background:#175cd3;color:#fff;padding:11px 17px;font-weight:700;cursor:pointer}.hccs-reply-form button:hover{background:#124aa8}@media(max-width:760px){.hccs-presence-panel .hccs-form{grid-template-columns:1fr}.hccs-agent-layout{grid-template-columns:1fr}.hccs-nav span{margin-left:0}}
 
 
 
