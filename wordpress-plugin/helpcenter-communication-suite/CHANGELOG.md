@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.8 — 2026-12-20
+
+- Improve the agent inbox on phones: opening a conversation now focuses the selected thread instead of leaving the full inbox list above it, with a clear return-to-inbox link.
+- Highlight the selected conversation in the desktop queue, expose the active row to assistive technology, and improve narrow-screen tap targets, attachment layout and long-message wrapping.
+- Add a regression test for mobile selected-thread navigation, selected-row semantics and horizontal-overflow safeguards.
+
+
 ## 0.2.7 — 2026-12-20
 
 - Improve the agent conversation attachment experience with inline image thumbnails, browser PDF previews, explicit download actions, MIME/size labels and clearer blocked-scan states.

@@ -12,6 +12,17 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         HCCS_Installer::maybe_upgrade();
     }
 
+
+    public function test_agent_inbox_selected_thread_has_mobile_navigation_and_overflow_guards(): void {
+        $portal_source = file_get_contents(HCCS_DIR . 'includes/class-hccs-portal.php');
+        $this->assertIsString($portal_source);
+        $this->assertStringContainsString('has-selected-thread', $portal_source);
+        $this->assertStringContainsString('hccs-agent-layout.has-selected-thread .hccs-inbox-list{display:none}', $portal_source);
+        $this->assertStringContainsString('aria-current="page"', $portal_source);
+        $this->assertStringContainsString('overflow-wrap:anywhere', $portal_source);
+        $this->assertStringContainsString('min-height:44px', $portal_source);
+    }
+
     public function test_installer_creates_core_tables(): void {
         global $wpdb;
         foreach (array('inboxes','threads','messages','inbound_events','audit','routes') as $suffix) {

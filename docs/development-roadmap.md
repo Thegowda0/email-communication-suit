@@ -44,6 +44,7 @@
 - [x] Agent follow-up reminders with due dates, optional notes, completion/cancellation actions, current-assignee notifications and duplicate-safe scheduled dispatch.
 - [x] Agent email attachment experience with scanned-clean image thumbnails, PDF preview, secure download links, explicit scan-state messaging and attachment preview authorization tests.
 - [ ] Responsive agent email inbox and conversation view.
+- [x] Mobile selected-thread navigation: focus the open conversation on narrow screens, retain a clear route back to the queue, and guard long messages/attachments against horizontal overflow.
 - [ ] Server-side read/reply authorization.
 - [ ] Direct messages, group chats, channels, moderators, mentions and search.
 - [ ] Durable internal chat messages and outbox-based notifications.
