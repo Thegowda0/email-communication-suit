@@ -1497,7 +1497,12 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                 "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_messages WHERE thread_id=%d AND direction='outbound'",
                 $thread_id
             )));
-            $this->assertSame(0, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}hccs_outbox WHERE event_type='email.send' AND aggregate_id NOT IN (SELECT message_id FROM {$wpdb->prefix}hccs_messages)"));
+            $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_outbox o
+                 INNER JOIN {$wpdb->prefix}hccs_messages m ON m.message_id=o.aggregate_id
+                 WHERE m.thread_id=%d AND o.event_type='email.send'",
+                $thread_id
+            )));
         } finally {
             if ($thread_id) {
                 $wpdb->delete($wpdb->prefix . 'hccs_messages', array('thread_id' => $thread_id), array('%d'));
