@@ -163,6 +163,49 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         $this->assertStringContainsString("esc_html__('Sent'", $portal);
     }
 
+
+    public function test_team_collaboration_schema_and_services_are_registered(): void {
+        global $wpdb;
+        $required_tables = array(
+            'internal_reactions',
+            'internal_pins',
+            'internal_saved_conversations',
+            'internal_presence',
+            'internal_typing',
+            'internal_conversation_preferences',
+        );
+        foreach ($required_tables as $suffix) {
+            $table = $wpdb->prefix . 'hccs_' . $suffix;
+            $found = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table));
+            $this->assertSame($table, $found, 'Missing Team collaboration table: ' . $table);
+        }
+
+        $message_table = $wpdb->prefix . 'hccs_internal_messages';
+        $columns = $wpdb->get_col("SHOW COLUMNS FROM {$message_table}", 0);
+        foreach (array('parent_message_id', 'edited_at', 'deleted_at') as $column) {
+            $this->assertContains($column, $columns);
+        }
+
+        $methods = array(
+            'toggle_reaction',
+            'reactions_for_message',
+            'edit_message',
+            'delete_message',
+            'set_pin',
+            'pins_for_user',
+            'toggle_saved_conversation',
+            'search_messages',
+            'presence_heartbeat',
+            'set_typing',
+            'realtime_state',
+            'conversation_preferences',
+            'save_conversation_preferences',
+        );
+        foreach ($methods as $method) {
+            $this->assertTrue(method_exists('HCCS_Internal_Messaging', $method), 'Missing Team operation: ' . $method);
+        }
+    }
+
     public function test_installer_creates_core_tables(): void {
         global $wpdb;
         foreach (array('inboxes','threads','messages','inbound_events','audit','routes') as $suffix) {
