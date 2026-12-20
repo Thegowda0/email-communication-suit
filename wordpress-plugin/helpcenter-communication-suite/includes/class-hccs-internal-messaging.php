@@ -365,7 +365,8 @@ final class HCCS_Internal_Messaging {
     }
 
     private static function group_actor_can_manage(int $conversation_id, int $actor_id, bool $owner_only = false): bool {
-        if (HCCS_Authorization::can_manage_suite()) return true;
+        $actor = get_user_by('id', $actor_id);
+        if (HCCS_Authorization::can_manage_suite($actor)) return true;
         $role = self::group_actor_role($conversation_id, $actor_id);
         return $owner_only ? $role === 'owner' : in_array($role, array('owner','moderator'), true);
     }
@@ -387,7 +388,9 @@ final class HCCS_Internal_Messaging {
         ));
         if (!$conversation) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_missing', __('Group not found.', 'helpcenter-communication-suite'), array('status'=>404)); }
         $actor_role = self::group_actor_role($conversation_id, $actor_id);
-        if (!HCCS_Authorization::can_manage_suite() && !in_array($actor_role, array('owner','moderator'), true)) {
+        $actor = get_user_by('id', $actor_id);
+        $supervisor = HCCS_Authorization::can_manage_suite($actor);
+        if (!$supervisor && !in_array($actor_role, array('owner','moderator'), true)) {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_internal_forbidden', __('Your group role does not allow adding participants.', 'helpcenter-communication-suite'), array('status'=>403));
         }
@@ -436,7 +439,8 @@ final class HCCS_Internal_Messaging {
         ));
         if (!$conversation) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_internal_group_missing', __('Group not found.', 'helpcenter-communication-suite'), array('status'=>404)); }
         $actor_role = self::group_actor_role($conversation_id,$actor_id);
-        $supervisor = HCCS_Authorization::can_manage_suite();
+        $actor = get_user_by('id', $actor_id);
+        $supervisor = HCCS_Authorization::can_manage_suite($actor);
         if (!$supervisor && !in_array($actor_role,array('owner','moderator'),true)) {
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_internal_forbidden', __('Your group role does not allow removing participants.', 'helpcenter-communication-suite'), array('status'=>403));
