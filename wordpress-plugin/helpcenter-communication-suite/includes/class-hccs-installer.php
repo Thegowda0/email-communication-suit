@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '22';
+    public const DB_VERSION = '23';
 
     public static function activate(): void {
         self::install_schema();
@@ -331,10 +331,77 @@ final class HCCS_Installer {
             conversation_id bigint(20) unsigned NOT NULL,
             sender_user_id bigint(20) unsigned NOT NULL,
             message_body text NOT NULL,
+            parent_message_id bigint(20) unsigned NULL,
+            edited_at datetime NULL,
+            deleted_at datetime NULL,
             created_at datetime NOT NULL,
             PRIMARY KEY  (message_id),
             KEY conversation_message (conversation_id,message_id),
-            KEY sender_created (sender_user_id,created_at)
+            KEY sender_created (sender_user_id,created_at),
+            KEY parent_message_id (parent_message_id)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_reactions (
+            reaction_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            conversation_id bigint(20) unsigned NOT NULL,
+            message_id bigint(20) unsigned NOT NULL,
+            user_id bigint(20) unsigned NOT NULL,
+            emoji varchar(32) NOT NULL,
+            created_at datetime NOT NULL,
+            PRIMARY KEY (reaction_id),
+            UNIQUE KEY message_user_emoji (message_id,user_id,emoji),
+            KEY conversation_message (conversation_id,message_id)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_pins (
+            pin_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            conversation_id bigint(20) unsigned NOT NULL,
+            message_id bigint(20) unsigned NOT NULL,
+            pinned_by_user_id bigint(20) unsigned NOT NULL,
+            created_at datetime NOT NULL,
+            PRIMARY KEY (pin_id),
+            UNIQUE KEY conversation_message (conversation_id,message_id),
+            KEY conversation_created (conversation_id,created_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_saved_conversations (
+            user_id bigint(20) unsigned NOT NULL,
+            conversation_id bigint(20) unsigned NOT NULL,
+            created_at datetime NOT NULL,
+            PRIMARY KEY (user_id,conversation_id),
+            KEY user_created (user_id,created_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_presence (
+            user_id bigint(20) unsigned NOT NULL,
+            session_hash char(64) NOT NULL,
+            status varchar(16) NOT NULL DEFAULT 'online',
+            last_seen_at datetime NOT NULL,
+            expires_at datetime NOT NULL,
+            PRIMARY KEY (user_id,session_hash),
+            KEY expires_at (expires_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_typing (
+            conversation_id bigint(20) unsigned NOT NULL,
+            user_id bigint(20) unsigned NOT NULL,
+            session_hash char(64) NOT NULL,
+            expires_at datetime NOT NULL,
+            PRIMARY KEY (conversation_id,user_id,session_hash),
+            KEY expires_at (expires_at)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}internal_conversation_preferences (
+            user_id bigint(20) unsigned NOT NULL,
+            conversation_id bigint(20) unsigned NOT NULL,
+            mute_until datetime NULL,
+            mute_forever tinyint(1) NOT NULL DEFAULT 0,
+            notifications_mode varchar(16) NOT NULL DEFAULT 'all',
+            sound_enabled tinyint(1) NOT NULL DEFAULT 1,
+            desktop_enabled tinyint(1) NOT NULL DEFAULT 1,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY (user_id,conversation_id),
+            KEY conversation_id (conversation_id)
         ) {$charset} ENGINE=InnoDB;";
 
         $sql[] = "CREATE TABLE {$p}internal_attachments (
