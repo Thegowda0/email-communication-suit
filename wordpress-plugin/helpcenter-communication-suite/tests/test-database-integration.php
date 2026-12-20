@@ -313,7 +313,7 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             . "Content-Type: application/pdf; name=\"rollback.pdf\"\r\n"
             . "Content-Disposition: attachment; filename=\"rollback.pdf\"\r\n"
             . "Content-Transfer-Encoding: base64\r\n\r\n"
-            . base64_encode("%PDF-1.4\\nrollback test") . "\r\n"
+            . base64_encode("%PDF-1.4\nrollback test") . "\r\n"
             . "--{$boundary}--\r\n";
         $inbox = HCCS_Inboxes::create(array(
             'email_address' => $address,
@@ -2771,8 +2771,8 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
             $this->assertTrue(HCCS_Attachments::can_preview_mime('application/pdf'));
             $this->assertTrue(HCCS_Attachments::can_preview_mime('image/png'));
             $this->assertTrue(HCCS_Attachments::can_preview_mime('image/webp'));
-            $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/jpeg', "\\xFF\\xD8\\xFFpayload"));
-            $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/png', "\\x89PNG\\r\\n\\x1a\\npayload"));
+            $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/jpeg', "\xFF\\xD8\xFFpayload"));
+            $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/png', "\x89PNG\r\n\x1a\npayload"));
             $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/gif', 'GIF89apayload'));
             $this->assertTrue(HCCS_Attachments::preview_payload_matches('image/webp', 'RIFF0000WEBPpayload'));
             $this->assertTrue(HCCS_Attachments::preview_payload_matches('application/pdf', '%PDF-1.7'));
