@@ -1797,7 +1797,7 @@ final class HCCS_Portal {
                     echo '<article class="hccs-follow-up-item"><div><strong>' . esc_html($due_label) . '</strong> <span class="hccs-muted">· ' . esc_html(ucfirst($follow_up_status)) . '</span>';
                     if ((string) $follow_up['note'] !== '') echo '<p>' . esc_html($follow_up['note']) . '</p>';
                     echo '<small class="hccs-muted">' . esc_html(sprintf(__('Scheduled by %s', 'helpcenter-communication-suite'), $creator_label)) . '</small></div>';
-                    if ($follow_up_status === 'pending') {
+                    if ($follow_up_status === 'pending' && $can_add_internal_note) {
                         echo '<form method="post" class="hccs-follow-up-actions">';
                         wp_nonce_field('hccs_follow_up_' . $thread_id, 'hccs_follow_up_nonce');
                         echo '<input type="hidden" name="hccs_agent_follow_up_action" value="1"><input type="hidden" name="follow_up_id" value="' . esc_attr((string) $follow_up['follow_up_id']) . '"><button class="hccs-button" type="submit" name="follow_up_action" value="complete">' . esc_html__('Complete', 'helpcenter-communication-suite') . '</button><button class="hccs-link-button" type="submit" name="follow_up_action" value="cancel">' . esc_html__('Cancel', 'helpcenter-communication-suite') . '</button></form>';
@@ -1806,7 +1806,7 @@ final class HCCS_Portal {
                 }
                 echo '</div>';
             }
-            if ($tab !== 'closed' && !in_array((string) $thread['status'], array('closed', 'archived'), true)) {
+            if ($can_add_internal_note && $tab !== 'closed' && !in_array((string) $thread['status'], array('closed', 'archived'), true)) {
                 echo '<form id="hccs-follow-up-form" class="hccs-form" method="post" style="margin-top:14px">';
                 wp_nonce_field('hccs_follow_up_' . $thread_id, 'hccs_follow_up_nonce');
                 echo '<input type="hidden" name="hccs_agent_follow_up" value="1"><input type="hidden" id="hccs-follow-up-due-utc" name="follow_up_due_at" value="">';
