@@ -158,8 +158,13 @@ final class HCCS_Outbound {
             self::fail_event($event, $transport->get_error_message(), true);
             return;
         }
-        if (!is_email($row['inbox_email']) || !is_email($row['recipient_email'])) {
-            self::fail_event($event, __('The sender or recipient email address is invalid.', 'helpcenter-communication-suite'), true);
+        $recipient_details=json_decode((string)($row['recipient_details_json']??''),true);
+        $to_addresses=is_array($recipient_details['to']??null)?$recipient_details['to']:array((string)$row['recipient_email']);
+        $cc_addresses=is_array($recipient_details['cc']??null)?$recipient_details['cc']:array();
+        $to_addresses=array_values(array_unique(array_filter(array_map('sanitize_email',$to_addresses),'is_email')));
+        $cc_addresses=array_values(array_unique(array_filter(array_map('sanitize_email',$cc_addresses),'is_email')));
+        if(!$to_addresses || !is_email($row['inbox_email']) || !is_email($row['recipient_email'])) {
+            self::fail_event($event,__('The sender or recipient email address is invalid.','helpcenter-communication-suite'),true);
             return;
         }
         if ($transport === 'smtp2go' && !HCCS_Sender_Verification::is_verified_sender((string) $row['inbox_email'])) {
@@ -247,7 +252,8 @@ final class HCCS_Outbound {
         $sender_name = trim((string) $row['inbox_name']);
         $send_body = trim($body) !== '' ? $body : __('Please find the attached file.', 'helpcenter-communication-suite');
         $transport_result = HCCS_Integrations::send_customer_email(array(
-            'to' => (string) $row['recipient_email'],
+            'to' => $to_addresses,
+            'cc' => $cc_addresses,
             'from' => (string) $row['inbox_email'],
             'from_name' => $sender_name,
             'subject' => $subject,
