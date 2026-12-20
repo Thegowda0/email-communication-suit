@@ -206,6 +206,113 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+
+    public function test_group_owner_moderator_permissions_ownership_transfer_and_member_leave(): void {
+        global $wpdb;
+        $agent_role = get_role('hc_support_agent');
+        if (!$agent_role) {
+            add_role('hc_support_agent', 'HelpCenter Support Agent', array(
+                'hc_agent_portal_access' => true,
+            ));
+        } else {
+            $agent_role->add_cap('hc_agent_portal_access');
+        }
+
+        $owner_id = self::factory()->user->create(array('role'=>'administrator'));
+        $agent_one = self::factory()->user->create(array('role'=>'hc_support_agent'));
+        $agent_two = self::factory()->user->create(array('role'=>'hc_support_agent'));
+        $agent_three = self::factory()->user->create(array('role'=>'hc_support_agent'));
+        $agent_four = self::factory()->user->create(array('role'=>'hc_support_agent'));
+        $agent_five = self::factory()->user->create(array('role'=>'hc_support_agent'));
+        $conversation_id = 0;
+
+        try {
+            wp_set_current_user($owner_id);
+            $created = HCCS_Internal_Messaging::create_group(
+                $owner_id,
+                'Governance test ' . strtolower(wp_generate_password(8,false,false)),
+                array($agent_one,$agent_two,$agent_three)
+            );
+            $this->assertNotWPError($created);
+            $conversation_id = (int)$created;
+            $this->assertGreaterThan(0,$conversation_id);
+
+            $this->assertTrue(HCCS_Internal_Messaging::set_group_moderator($conversation_id,$agent_one,true,$owner_id));
+            $this->assertTrue(HCCS_Internal_Messaging::add_group_participant($conversation_id,$agent_four,$agent_one));
+
+            $moderator_cannot_grant_roles = HCCS_Internal_Messaging::set_group_moderator($conversation_id,$agent_two,true,$agent_one);
+            $this->assertWPError($moderator_cannot_grant_roles);
+            $this->assertSame('hccs_internal_owner_only',$moderator_cannot_grant_roles->get_error_code());
+
+            $this->assertTrue(HCCS_Internal_Messaging::set_group_moderator($conversation_id,$agent_two,true,$owner_id));
+            $moderator_cannot_remove_moderator = HCCS_Internal_Messaging::remove_group_participant($conversation_id,$agent_two,$agent_one);
+            $this->assertWPError($moderator_cannot_remove_moderator);
+            $this->assertSame('hccs_internal_moderator_protected',$moderator_cannot_remove_moderator->get_error_code());
+
+            $member_cannot_remove_another_member = HCCS_Internal_Messaging::remove_group_participant($conversation_id,$agent_three,$agent_four);
+            $this->assertWPError($member_cannot_remove_another_member);
+            $this->assertSame('hccs_internal_forbidden',$member_cannot_remove_another_member->get_error_code());
+
+            $this->assertTrue(HCCS_Internal_Messaging::remove_group_participant($conversation_id,$agent_three,$agent_one));
+            $this->assertTrue(HCCS_Internal_Messaging::add_group_participant($conversation_id,$agent_five,$agent_one));
+
+            $this->assertTrue(HCCS_Internal_Messaging::transfer_group_ownership($conversation_id,$agent_one,$owner_id));
+            $members = HCCS_Internal_Messaging::group_participants($conversation_id,$agent_one);
+            $roles = array();
+            foreach ($members as $member) $roles[(int)$member['user_id']] = (string)$member['role'];
+            $this->assertSame('owner',$roles[$agent_one]);
+            $this->assertSame('moderator',$roles[$owner_id]);
+
+            $this->assertTrue(HCCS_Internal_Messaging::set_group_moderator($conversation_id,$agent_five,true,$agent_one));
+            $this->assertTrue(HCCS_Internal_Messaging::transfer_group_ownership($conversation_id,$agent_two,$agent_one));
+            $members = HCCS_Internal_Messaging::group_participants($conversation_id,$agent_two);
+            $roles = array();
+            foreach ($members as $member) $roles[(int)$member['user_id']] = (string)$member['role'];
+            $this->assertSame('owner',$roles[$agent_two]);
+            $this->assertSame('moderator',$roles[$agent_one]);
+
+            $owner_cannot_leave_before_transfer = HCCS_Internal_Messaging::leave_group($conversation_id,$agent_two);
+            $this->assertWPError($owner_cannot_leave_before_transfer);
+            $this->assertSame('hccs_internal_owner_leave',$owner_cannot_leave_before_transfer->get_error_code());
+
+            $this->assertTrue(HCCS_Internal_Messaging::leave_group($conversation_id,$agent_one));
+            $left_user = HCCS_Internal_Messaging::messages_for_user($conversation_id,$agent_one);
+            $this->assertWPError($left_user);
+            $this->assertSame('hccs_internal_forbidden',$left_user->get_error_code());
+
+            $this->assertTrue(HCCS_Internal_Messaging::leave_group($conversation_id,$agent_four));
+            $left_member = HCCS_Internal_Messaging::messages_for_user($conversation_id,$agent_four);
+            $this->assertWPError($left_member);
+            $this->assertSame('hccs_internal_forbidden',$left_member->get_error_code());
+
+            $former_moderator_cannot_manage_after_leaving = HCCS_Internal_Messaging::add_group_participant($conversation_id,$agent_three,$agent_one);
+            $this->assertWPError($former_moderator_cannot_manage_after_leaving);
+            $this->assertSame('hccs_internal_forbidden',$former_moderator_cannot_manage_after_leaving->get_error_code());
+        } finally {
+            wp_set_current_user(0);
+            if ($conversation_id) {
+                foreach (array(
+                    'hccs_internal_notifications',
+                    'hccs_internal_reactions',
+                    'hccs_internal_pins',
+                    'hccs_internal_saved_conversations',
+                    'hccs_internal_conversation_preferences',
+                    'hccs_internal_typing',
+                    'hccs_internal_presence',
+                    'hccs_internal_messages',
+                    'hccs_internal_participants',
+                ) as $table) {
+                    $wpdb->delete($wpdb->prefix.$table,array('conversation_id'=>$conversation_id),array('%d'));
+                }
+                $wpdb->delete($wpdb->prefix.'hccs_internal_conversations',array('conversation_id'=>$conversation_id),array('%d'));
+            }
+            foreach (array($owner_id,$agent_one,$agent_two,$agent_three,$agent_four,$agent_five) as $user_id) {
+                if ($user_id) wp_delete_user($user_id);
+            }
+            wp_set_current_user(0);
+        }
+    }
+
     public function test_installer_creates_core_tables(): void {
         global $wpdb;
         foreach (array('inboxes','threads','messages','inbound_events','audit','routes') as $suffix) {
