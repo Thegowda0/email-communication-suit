@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.12 — 2026-12-20
+
+- Recover Team collaboration features natively in WordPress: reactions, author-only 15-minute message edit/delete, message replies, shared pins, private saved conversations and participant-scoped search.
+- Add short-lived session-hashed Team online/away presence and typing indicators, plus author-only read receipts derived from participant read cursors.
+- Add per-conversation notification modes (all / mentions / off), timed or permanent mute, sound and desktop preferences; apply mute/mention settings when creating in-app notifications.
+- Add version 23 WordPress tables and message metadata columns through the plugin installer, plus authenticated REST endpoints and mobile-aware Team workspace controls.
+
+
 ## 0.2.11 — 2026-12-20
 
 - Separate the standalone agent Mail and internal Team workspaces at `/workspace/mail/` and `/workspace/team/`; keep `/workspace/` as a backwards-compatible Mail alias.
