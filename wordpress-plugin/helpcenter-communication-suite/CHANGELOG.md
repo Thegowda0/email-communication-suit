@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.14 — 2026-12-20
+
+- Complete the Team conversation UI for message replies, reaction controls, pin/unpin, author-only edit/delete, live presence, typing indicators and author-visible read receipts.
+- Add in-conversation search, saved-conversation access, pinned-message list and per-conversation notification/mute/sound/desktop preferences to the agent Team workspace.
+- Connect interactive controls to participant-scoped WordPress REST services and preserve message identity/metadata in the existing polling fallback.
+- Improve small-screen Team controls and keep pinned state synchronized during live refresh. Add integration coverage for replies, reactions, pins, presence, typing and read receipts.
+
+
 ## 0.2.13 — 2026-12-20
 
 - Add group-level owner, moderator and member permissions to Team conversations.
