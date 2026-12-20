@@ -15,14 +15,17 @@ Activation creates isolated `{prefix}hccs_*` tables. It does not create any new 
 
 Dedicated workspaces:
 - `/control/login/` and `/control/` — standalone administrator control centre
-- `/workspace/login/` and `/workspace/` — standalone agent workspace
+- `/workspace/login/` — standalone agent sign-in
+- `/workspace/mail/` — customer-facing shared email inbox, agent assignment, Compose and Sent
+- `/workspace/team/` — staff-only direct messages and group conversations
+- `/workspace/` — backwards-compatible alias for the customer-email workspace
 - Legacy `/communication/admin/` and `/communication/agent/` routes remain available as compatibility aliases.
 
 Agent access reuses the original HCK HelpCenter support-agent role and capability checks; no `hccs_email_agent`, `hccs_email_manager`, or `hccs_suite_admin` roles are required or created. Agents must also be assigned to the Communication Suite conversation to read or reply. Reply permission requires the original `hck_reply_tickets` capability. Supervisors use the existing HCK supervisor check and may review all conversations. Agent identity is derived server-side from the authenticated WordPress session.
 
 ## WordPress-owned data and outbound mail
 
-The plugin schema includes inboxes, teams, team membership, routing, threads, messages, attachments, outbox events and audit records. Agent thread listing, thread access checks, message history and reply persistence are handled by PHP against these WordPress tables.
+The plugin schema includes inboxes, teams, team membership, routing, threads, messages, attachments, outbox events and audit records. Agent thread listing, thread access checks, message history, replies, Compose, per-agent Sent views and delivery persistence are handled by PHP against these WordPress tables. Compose sender permissions are checked against active inbox routing and existing HelpCenter agent capabilities; agents cannot choose an arbitrary company From address.
 
 A customer-facing reply is saved as an outbound message and a pending outbox event in one database transaction. The WordPress worker sends the message using the outbound transport selected in **Control Centre → Integrations**. It preserves RFC `Message-ID`, `In-Reply-To` and `References` headers, applies sender policy, and processes approved attachments only after the scanner reports a clean result.
 
