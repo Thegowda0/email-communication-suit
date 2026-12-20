@@ -103,6 +103,12 @@ final class HCCS_REST {
             'callback' => array(__CLASS__, 'internal_action'),
             'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
         ));
+        register_rest_route('hccs/v1', '/agent/internal-saved', array(
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => array(__CLASS__, 'internal_saved_conversations'),
+            'permission_callback' => array(__CLASS__, 'internal_messaging_permission'),
+            'args' => array('page'=>array('type'=>'integer','default'=>1,'minimum'=>1)),
+        ));
         register_rest_route('hccs/v1', '/agent/internal-search', array(
             'methods' => WP_REST_Server::READABLE,
             'callback' => array(__CLASS__, 'internal_search'),
@@ -561,6 +567,17 @@ final class HCCS_REST {
         }
         if(is_wp_error($result))return $result;
         return new WP_REST_Response(array('result'=>$result),200);
+    }
+
+
+    public static function internal_saved_conversations(WP_REST_Request $request) {
+        return new WP_REST_Response(
+            HCCS_Internal_Messaging::saved_conversations_for_user(
+                get_current_user_id(),
+                absint($request->get_param('page')) ?: 1
+            ),
+            200
+        );
     }
 
     public static function internal_search(WP_REST_Request $request) {
