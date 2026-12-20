@@ -13,6 +13,7 @@ final class HCCS_Attachments {
             'permission_callback' => array(__CLASS__, 'can_download'),
             'args' => array(
                 'attachment_id' => array('required' => true, 'type' => 'integer', 'minimum' => 1),
+                'view' => array('required' => false, 'type' => 'string', 'enum' => array('download', 'preview'), 'default' => 'download'),
             ),
         ));
         register_rest_route('hccs/v1', '/admin/attachments/(?P<attachment_id>\d+)', array(
@@ -42,6 +43,20 @@ final class HCCS_Attachments {
         return !is_wp_error(HCCS_Threads::get_for_agent((int) $attachment['thread_id'], $user_id));
     }
 
+    /**
+     * Only raster images and PDFs are safe for inline preview.
+     * Office documents and active or ambiguous content remain download-only.
+     */
+    public static function can_preview_mime(string $mime): bool {
+        return in_array(strtolower(trim($mime)), array(
+            'image/jpeg',
+            'image/png',
+            'image/gif',
+            'image/webp',
+            'application/pdf',
+        ), true);
+    }
+
     public static function download(WP_REST_Request $request) {
         $attachment = self::get_record(absint($request['attachment_id']));
         if (!$attachment) {
@@ -54,6 +69,16 @@ final class HCCS_Attachments {
                     ? __('This attachment has been quarantined and cannot be downloaded.', 'helpcenter-communication-suite')
                     : __('This attachment is awaiting security scanning and cannot be downloaded yet.', 'helpcenter-communication-suite'),
                 array('status' => 423)
+            );
+        }
+
+        $view = sanitize_key((string) $request->get_param('view'));
+        $preview = $view === 'preview';
+        if ($preview && !self::can_preview_mime((string) $attachment['mime_type'])) {
+            return new WP_Error(
+                'hccs_attachment_preview_type',
+                __('Inline preview is available only for scanned-clean images and PDF documents. Download this file instead.', 'helpcenter-communication-suite'),
+                array('status' => 415)
             );
         }
 
@@ -90,11 +115,13 @@ final class HCCS_Attachments {
         nocache_headers();
         header('Content-Type: ' . $mime);
         header('Content-Length: ' . strlen($plain));
-        header('Content-Disposition: attachment; filename="' . str_replace(array('"', "\\", "\r", "\n"), '', $filename) . '"; filename*=UTF-8\'\'' . rawurlencode($filename));
+        header('Content-Disposition: ' . ($preview ? 'inline' : 'attachment') . '; filename="' . str_replace(array('"', "\\", "\r", "\n"), '', $filename) . '"; filename*=UTF-8\'\'' . rawurlencode($filename));
         header('X-Content-Type-Options: nosniff');
         header('Content-Security-Policy: sandbox');
+        header('Cross-Origin-Resource-Policy: same-origin');
+        header('Referrer-Policy: no-referrer');
         header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
-        HCCS_Inboxes::audit('attachment.downloaded', 'attachment', (int)$attachment['attachment_id'], array(
+        HCCS_Inboxes::audit($preview ? 'attachment.previewed' : 'attachment.downloaded', 'attachment', (int)$attachment['attachment_id'], array(
             'file_name' => $filename,
             'file_size' => strlen($plain),
             'thread_id' => (int)$attachment['thread_id'],

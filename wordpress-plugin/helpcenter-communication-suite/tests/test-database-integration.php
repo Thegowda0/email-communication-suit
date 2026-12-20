@@ -2768,6 +2768,29 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
 
             wp_set_current_user($agent_one);
             $this->assertTrue(HCCS_Attachments::can_download($request), 'The assigned agent can download the customer attachment.');
+            $this->assertTrue(HCCS_Attachments::can_preview_mime('application/pdf'));
+            $this->assertTrue(HCCS_Attachments::can_preview_mime('image/png'));
+            $this->assertTrue(HCCS_Attachments::can_preview_mime('image/webp'));
+            $this->assertFalse(HCCS_Attachments::can_preview_mime('text/html'));
+            $this->assertFalse(HCCS_Attachments::can_preview_mime('image/svg+xml'));
+            $this->assertFalse(HCCS_Attachments::can_preview_mime('application/msword'));
+
+            $preview_request = new WP_REST_Request('GET', '/hccs/v1/agent/attachments/' . $attachment_id);
+            $preview_request['attachment_id'] = $attachment_id;
+            $preview_request['view'] = 'preview';
+            $wpdb->update($wpdb->prefix . 'hccs_attachments', array('mime_type' => 'text/html'), array('attachment_id' => $attachment_id), array('%s'), array('%d'));
+            $unsafe_preview = HCCS_Attachments::download($preview_request);
+            $this->assertWPError($unsafe_preview);
+            $this->assertSame('hccs_attachment_preview_type', $unsafe_preview->get_error_code());
+            $this->assertSame(415, (int) $unsafe_preview->get_error_data()['status']);
+
+            $wpdb->update($wpdb->prefix . 'hccs_attachments', array('mime_type' => 'application/pdf', 'scan_status' => 'pending'), array('attachment_id' => $attachment_id), array('%s', '%s'), array('%d'));
+            $uncleared_preview = HCCS_Attachments::download($preview_request);
+            $this->assertWPError($uncleared_preview);
+            $this->assertSame('hccs_attachment_not_cleared', $uncleared_preview->get_error_code());
+            $this->assertSame(423, (int) $uncleared_preview->get_error_data()['status']);
+            $wpdb->update($wpdb->prefix . 'hccs_attachments', array('scan_status' => 'clean'), array('attachment_id' => $attachment_id), array('%s'), array('%d'));
+
             wp_set_current_user($agent_two);
             $this->assertFalse(HCCS_Attachments::can_download($request), 'A different agent cannot download an attachment from an unassigned thread.');
             wp_set_current_user($outsider);

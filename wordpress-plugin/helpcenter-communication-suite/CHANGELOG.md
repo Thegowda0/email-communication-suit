@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7 — 2026-12-20
+
+- Improve the agent conversation attachment experience with inline image thumbnails, browser PDF previews, explicit download actions, MIME/size labels and clearer blocked-scan states.
+- Add a private, no-store inline-preview mode to the existing assignment-authorized attachment endpoint; preview is limited to scanned-clean JPEG, PNG, GIF, WebP and PDF files.
+- Keep office documents and other formats download-only, reject active or ambiguous MIME types from inline preview, and retain encrypted-at-rest storage, scanner gating, nosniff/CSP protections and audit events.
+- Add integration assertions for preview MIME policy, rejection of HTML/SVG inline content, pending-scan blocking and the existing per-thread assignment gate.
+
 ## 0.2.6 — 2026-12-20
 
 - Add conversation-linked agent follow-up reminders with UTC-normalized due dates, optional notes, pending/completed/cancelled states and a 20-pending-reminder safety limit per conversation.
