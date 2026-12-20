@@ -298,7 +298,6 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
                     'hccs_internal_saved_conversations',
                     'hccs_internal_conversation_preferences',
                     'hccs_internal_typing',
-                    'hccs_internal_presence',
                     'hccs_internal_messages',
                     'hccs_internal_participants',
                 ) as $table) {
