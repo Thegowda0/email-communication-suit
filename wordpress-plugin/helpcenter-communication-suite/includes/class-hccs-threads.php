@@ -482,10 +482,13 @@ final class HCCS_Threads {
         if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
             return array('items' => array(), 'page' => 1, 'per_page' => 25, 'total' => 0, 'total_pages' => 0);
         }
-        $view = $view === 'closed' ? 'closed' : 'assigned';
+        $view = in_array($view, array('closed', 'sent'), true) ? $view : 'assigned';
         $where = array();
         $where_params = array();
-        if ($is_supervisor) {
+        if ($view === 'sent') {
+            $where[] = "EXISTS (SELECT 1 FROM {$wpdb->prefix}hccs_messages sent_m WHERE sent_m.thread_id=t.thread_id AND sent_m.actor_user_id=%d AND sent_m.direction='outbound' AND sent_m.visibility='customer')";
+            $where_params[] = $user_id;
+        } elseif ($is_supervisor) {
             $where[] = $view === 'closed' ? "t.status='closed'" : "t.status NOT IN ('closed','archived')";
         } elseif ($view === 'closed') {
             $where[] = 't.assigned_user_id=%d';
@@ -858,8 +861,12 @@ final class HCCS_Threads {
             $thread = $wpdb->get_row($wpdb->prepare(
                 "SELECT t.*, i.email_address AS inbox_email, i.sending_enabled, i.reply_policy
                  FROM {$threads} t INNER JOIN {$inboxes} i ON i.inbox_id=t.inbox_id
-                 WHERE t.thread_id=%d AND t.assigned_user_id=%d",
-                $thread_id, $user_id
+                 WHERE t.thread_id=%d AND (t.assigned_user_id=%d OR EXISTS (
+                    SELECT 1 FROM {$wpdb->prefix}hccs_messages own_sent
+                    WHERE own_sent.thread_id=t.thread_id AND own_sent.actor_user_id=%d
+                      AND own_sent.direction='outbound' AND own_sent.visibility='customer'
+                 ))",
+                $thread_id, $user_id, $user_id
             ), ARRAY_A);
         }
         if (!$thread) {
@@ -867,7 +874,7 @@ final class HCCS_Threads {
         }
         $messages = $wpdb->get_results($wpdb->prepare(
             "SELECT m.message_id, m.sender_email, m.recipient_email, m.subject, m.text_body, m.direction, m.visibility,
-                    m.delivery_status, m.created_at, m.actor_user_id, u.display_name AS actor_name
+                    m.delivery_status, m.created_at, m.actor_user_id, m.recipient_details_json, u.display_name AS actor_name
              FROM {$wpdb->prefix}hccs_messages m
              LEFT JOIN {$wpdb->users} u ON u.ID=m.actor_user_id
              WHERE m.thread_id=%d AND m.visibility IN ('customer','internal')
@@ -880,6 +887,10 @@ final class HCCS_Threads {
                  FROM {$wpdb->prefix}hccs_attachments WHERE message_id=%d ORDER BY attachment_id ASC",
                 (int) $message['message_id']
             ), ARRAY_A) ?: array();
+        }
+        foreach ($messages as &$message) {
+            $recipient_details=json_decode((string)($message['recipient_details_json']??''),true);
+            $message['recipients']=is_array($recipient_details)?$recipient_details:array();
         }
         unset($message);
         $follow_ups = $wpdb->get_results($wpdb->prepare(
@@ -1083,6 +1094,77 @@ final class HCCS_Threads {
             return new WP_Error('hccs_draft_commit_failed', __('The reply draft could not be committed. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
         }
         return array('saved' => $has_draft, 'thread_id' => $thread_id, 'updated_at' => $now);
+    }
+
+
+    /** Atomically create a new outbound email thread, message and outbox row. */
+    public static function create_outbound(int $user_id, int $inbox_id, array $to, array $cc, string $subject, string $body, string $client_message_id) {
+        global $wpdb;
+        $user=get_user_by('id',$user_id);
+        if(!$user || !HCCS_Authorization::can_access_agent_workspace($user) || (!HCCS_Authorization::is_supervisor($user) && !user_can($user,'hck_reply_tickets'))) {
+            return new WP_Error('hccs_compose_forbidden',__('Your account cannot compose customer email from this workspace.','helpcenter-communication-suite'),array('status'=>403));
+        }
+        if($inbox_id<1 || !HCCS_Teams::can_use_inbox($user_id,$inbox_id)) return new WP_Error('hccs_compose_inbox_forbidden',__('You are not authorized to send from that company inbox.','helpcenter-communication-suite'),array('status'=>403));
+        if(!preg_match('/^[A-Za-z0-9._:-]{16,64}$/',$client_message_id)) return new WP_Error('hccs_compose_idempotency',__('A valid compose request ID is required. Refresh and try again.','helpcenter-communication-suite'),array('status'=>400));
+        $normalize=static function(array $items) {
+            $result=array(); $seen=array();
+            foreach($items as $item) {
+                if(!is_scalar($item)) return new WP_Error('hccs_compose_recipient',__('A To or Cc address is invalid.','helpcenter-communication-suite'),array('status'=>400));
+                $address=sanitize_email(trim((string)$item));
+                if(!is_email($address)) return new WP_Error('hccs_compose_recipient',__('A To or Cc address is invalid.','helpcenter-communication-suite'),array('status'=>400));
+                $key=strtolower($address); if(isset($seen[$key])) continue; $seen[$key]=true; $result[]=$address;
+            }
+            return $result;
+        };
+        $to=$normalize($to); if(is_wp_error($to)) return $to;
+        $cc=$normalize($cc); if(is_wp_error($cc)) return $cc;
+        if(!$to || count($to)+count($cc)>20) return new WP_Error('hccs_compose_recipient_limit',__('Add at least one To recipient and use no more than 20 unique To/Cc recipients.','helpcenter-communication-suite'),array('status'=>400));
+        $to_keys=array_fill_keys(array_map('strtolower',$to),true);
+        $cc=array_values(array_filter($cc,static function($address) use($to_keys){return !isset($to_keys[strtolower($address)]);}));
+        $subject=trim(sanitize_text_field($subject)); $body=trim(sanitize_textarea_field($body));
+        if($subject==='' || strlen($subject)>998 || $body==='' || strlen($body)>200000) return new WP_Error('hccs_compose_content',__('Enter a subject and message.','helpcenter-communication-suite'),array('status'=>400));
+        $messages=$wpdb->prefix.'hccs_messages'; $threads=$wpdb->prefix.'hccs_threads'; $outbox=$wpdb->prefix.'hccs_outbox';
+        $existing=$wpdb->get_row($wpdb->prepare("SELECT message_id,thread_id,actor_user_id,delivery_status FROM {$messages} WHERE client_message_id=%s LIMIT 1",$client_message_id),ARRAY_A);
+        if($existing) {
+            if((int)$existing['actor_user_id']!==$user_id) return new WP_Error('hccs_compose_idempotency_conflict',__('This compose request ID is already in use.','helpcenter-communication-suite'),array('status'=>409));
+            return array('thread_id'=>(int)$existing['thread_id'],'message_id'=>(int)$existing['message_id'],'delivery_status'=>(string)$existing['delivery_status'],'duplicate'=>true);
+        }
+        $inbox=HCCS_Inboxes::get($inbox_id);
+        if(!$inbox || empty($inbox['sending_enabled']) || (string)$inbox['status']!=='active') return new WP_Error('hccs_compose_inbox_disabled',__('This company inbox is not enabled for outbound email.','helpcenter-communication-suite'),array('status'=>403));
+        $route=HCCS_Teams::route_for_inbox($inbox_id); $now=current_time('mysql',true);
+        if($wpdb->query('START TRANSACTION')===false) return new WP_Error('hccs_compose_transaction',__('Could not start the compose transaction.','helpcenter-communication-suite'),array('status'=>500));
+        $existing=$wpdb->get_row($wpdb->prepare("SELECT message_id,thread_id,actor_user_id,delivery_status FROM {$messages} WHERE client_message_id=%s FOR UPDATE",$client_message_id),ARRAY_A);
+        if($existing) {
+            $wpdb->query('ROLLBACK');
+            if((int)$existing['actor_user_id']!==$user_id) return new WP_Error('hccs_compose_idempotency_conflict',__('This compose request ID is already in use.','helpcenter-communication-suite'),array('status'=>409));
+            return array('thread_id'=>(int)$existing['thread_id'],'message_id'=>(int)$existing['message_id'],'delivery_status'=>(string)$existing['delivery_status'],'duplicate'=>true);
+        }
+        $team_id=$route && ($route['route_mode']??'')==='team' ? absint($route['team_id']??0) : 0;
+        $inserted=$wpdb->insert($threads,array(
+            'customer_email'=>$to[0],'customer_name'=>'','subject'=>$subject,'inbox_id'=>$inbox_id,
+            'assigned_user_id'=>$user_id,'assigned_team_id'=>$team_id?:null,'assignment_locked'=>1,
+            'status'=>'open','priority'=>'normal','last_message_at'=>$now,'created_at'=>$now,'updated_at'=>$now
+        ));
+        if(!$inserted) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_compose_thread_save',__('The new email conversation could not be created.','helpcenter-communication-suite'),array('status'=>500)); }
+        $thread_id=(int)$wpdb->insert_id;
+        $message_inserted=$wpdb->insert($messages,array(
+            'thread_id'=>$thread_id,'provider_message_id'=>null,'provider_email_id'=>null,'in_reply_to'=>null,'references_header'=>null,
+            'sender_email'=>(string)$inbox['email_address'],'recipient_email'=>$to[0],
+            'recipient_details_json'=>wp_json_encode(array('to'=>$to,'cc'=>$cc)),'client_message_id'=>$client_message_id,
+            'subject'=>$subject,'text_body'=>$body,'html_body'=>null,'direction'=>'outbound','visibility'=>'customer',
+            'delivery_status'=>'queued','actor_user_id'=>$user_id,'created_at'=>$now
+        ));
+        if(!$message_inserted) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_compose_message_save',__('The new email message could not be saved.','helpcenter-communication-suite'),array('status'=>500)); }
+        $message_id=(int)$wpdb->insert_id;
+        $queued=$wpdb->insert($outbox,array(
+            'event_key'=>'email-message-'.$message_id,'event_type'=>'email.send','aggregate_type'=>'message','aggregate_id'=>$message_id,
+            'payload'=>wp_json_encode(array('message_id'=>$message_id,'thread_id'=>$thread_id)),
+            'status'=>'pending','attempts'=>0,'available_at'=>$now,'locked_at'=>null,'created_at'=>$now
+        ));
+        if(!$queued) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_compose_outbox_save',__('The email was not queued for delivery.','helpcenter-communication-suite'),array('status'=>500)); }
+        if($wpdb->query('COMMIT')===false) { $wpdb->query('ROLLBACK'); return new WP_Error('hccs_compose_commit',__('The email could not be committed. Refresh Sent before retrying.','helpcenter-communication-suite'),array('status'=>500)); }
+        HCCS_Inboxes::audit('message.compose_queued','message',$message_id,array('thread_id'=>$thread_id,'inbox_id'=>$inbox_id,'to_count'=>count($to),'cc_count'=>count($cc)));
+        return array('thread_id'=>$thread_id,'message_id'=>$message_id,'delivery_status'=>'queued','duplicate'=>false);
     }
 
     public static function queue_reply(int $thread_id, int $user_id, string $body, array $file = array()) {
