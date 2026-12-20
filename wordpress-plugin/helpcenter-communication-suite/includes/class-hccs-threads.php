@@ -750,6 +750,109 @@ final class HCCS_Threads {
         return array('message_id' => $message_id, 'thread_id' => $thread_id, 'visibility' => 'internal');
     }
 
+    /**
+     * Load the current agent's private reply draft for an assigned conversation.
+     * Drafts are never shared between agents, including supervisors.
+     */
+    public static function get_reply_draft(int $thread_id, int $user_id): string {
+        global $wpdb;
+        if ($thread_id < 1 || $user_id < 1) return '';
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) return '';
+        $is_supervisor = HCCS_Authorization::is_supervisor($user);
+        if (!$is_supervisor && !user_can($user, 'hck_reply_tickets')) return '';
+
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT assigned_user_id, status FROM {$wpdb->prefix}hccs_threads WHERE thread_id=%d",
+            $thread_id
+        ), ARRAY_A);
+        if (!$thread || (!$is_supervisor && (int) $thread['assigned_user_id'] !== $user_id)) return '';
+        if (in_array((string) $thread['status'], array('closed', 'archived'), true)) return '';
+
+        $body = $wpdb->get_var($wpdb->prepare(
+            "SELECT body FROM {$wpdb->prefix}hccs_drafts WHERE thread_id=%d AND user_id=%d LIMIT 1",
+            $thread_id,
+            $user_id
+        ));
+        return is_string($body) ? $body : '';
+    }
+
+    /**
+     * Persist or clear a private agent reply draft while holding the thread lock.
+     * An empty body deletes only this user's draft for this thread.
+     */
+    public static function save_reply_draft(int $thread_id, int $user_id, string $body) {
+        global $wpdb;
+        $body = trim(sanitize_textarea_field($body));
+        $length = function_exists('mb_strlen') ? mb_strlen($body) : strlen($body);
+        if ($thread_id < 1 || $user_id < 1 || $length > 200000) {
+            return new WP_Error('hccs_draft_invalid', __('Enter a reply draft of up to 200,000 characters.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+
+        $user = get_user_by('id', $user_id);
+        if (!$user || !HCCS_Authorization::can_access_agent_workspace($user)) {
+            return new WP_Error('hccs_draft_forbidden', __('Your account cannot access agent reply drafts.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        $is_supervisor = HCCS_Authorization::is_supervisor($user);
+        if (!$is_supervisor && !user_can($user, 'hck_reply_tickets')) {
+            return new WP_Error('hccs_draft_forbidden', __('Your HCK account does not have permission to reply to conversations.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+
+        $threads_table = $wpdb->prefix . 'hccs_threads';
+        $inboxes_table = $wpdb->prefix . 'hccs_inboxes';
+        $drafts_table = $wpdb->prefix . 'hccs_drafts';
+        if ($wpdb->query('START TRANSACTION') === false) {
+            return new WP_Error('hccs_draft_transaction', __('Could not start draft saving. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+
+        $thread = $wpdb->get_row($wpdb->prepare(
+            "SELECT t.thread_id, t.assigned_user_id, t.status, i.sending_enabled, i.reply_policy
+             FROM {$threads_table} t
+             INNER JOIN {$inboxes_table} i ON i.inbox_id=t.inbox_id
+             WHERE t.thread_id=%d FOR UPDATE",
+            $thread_id
+        ), ARRAY_A);
+        if (!$thread || (!$is_supervisor && (int) $thread['assigned_user_id'] !== $user_id)) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_draft_assignment', __('This conversation is no longer assigned to your account.', 'helpcenter-communication-suite'), array('status' => 403));
+        }
+        if (in_array((string) $thread['status'], array('closed', 'archived'), true) || empty($thread['sending_enabled']) || (string) $thread['reply_policy'] !== 'allowed') {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_draft_disabled', __('Reply drafts are disabled for this conversation.', 'helpcenter-communication-suite'), array('status' => 409));
+        }
+
+        $now = current_time('mysql', true);
+        if ($body === '') {
+            $saved = $wpdb->delete($drafts_table, array('thread_id' => $thread_id, 'user_id' => $user_id), array('%d', '%d'));
+            if ($saved === false) {
+                $wpdb->query('ROLLBACK');
+                return new WP_Error('hccs_draft_save_failed', __('The empty draft could not be cleared. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+            }
+            $has_draft = false;
+        } else {
+            $saved = $wpdb->query($wpdb->prepare(
+                "INSERT INTO {$drafts_table} (thread_id, user_id, body, updated_at)
+                 VALUES (%d, %d, %s, %s)
+                 ON DUPLICATE KEY UPDATE body=VALUES(body), updated_at=VALUES(updated_at)",
+                $thread_id,
+                $user_id,
+                $body,
+                $now
+            ));
+            if ($saved === false) {
+                $wpdb->query('ROLLBACK');
+                return new WP_Error('hccs_draft_save_failed', __('The reply draft could not be saved. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+            }
+            $has_draft = true;
+        }
+
+        if ($wpdb->query('COMMIT') === false) {
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_draft_commit_failed', __('The reply draft could not be committed. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        return array('saved' => $has_draft, 'thread_id' => $thread_id, 'updated_at' => $now);
+    }
+
     public static function queue_reply(int $thread_id, int $user_id, string $body, array $file = array()) {
         global $wpdb;
         $body = trim(sanitize_textarea_field($body));
@@ -772,6 +875,7 @@ final class HCCS_Threads {
         $inboxes_table = $wpdb->prefix . 'hccs_inboxes';
         $message_table = $wpdb->prefix . 'hccs_messages';
         $outbox_table = $wpdb->prefix . 'hccs_outbox';
+        $drafts_table = $wpdb->prefix . 'hccs_drafts';
 
         // Lock the thread before checking assignment. This prevents an agent
         // from replying if the conversation is reassigned during the request.
@@ -866,6 +970,12 @@ final class HCCS_Threads {
             if ($has_file) HCCS_Attachments::delete_outbound_uploads_for_message($message_id);
             $wpdb->query('ROLLBACK');
             return new WP_Error('hccs_thread_update_failed', __('The reply was saved but its conversation could not be updated. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
+        }
+        $draft_deleted = $wpdb->delete($drafts_table, array('thread_id' => $thread_id, 'user_id' => $user_id), array('%d', '%d'));
+        if ($draft_deleted === false) {
+            if ($has_file) HCCS_Attachments::delete_outbound_uploads_for_message($message_id);
+            $wpdb->query('ROLLBACK');
+            return new WP_Error('hccs_draft_clear_failed', __('The reply was not queued because its saved draft could not be cleared. Please retry.', 'helpcenter-communication-suite'), array('status' => 500));
         }
         $wpdb->query('COMMIT');
         HCCS_Inboxes::audit('message.reply_queued', 'message', $message_id, array('thread_id' => $thread_id));

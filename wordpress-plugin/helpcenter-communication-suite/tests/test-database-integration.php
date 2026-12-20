@@ -1462,6 +1462,128 @@ class HCCS_Database_Integration_Tests extends WP_UnitTestCase {
         }
     }
 
+    public function test_agent_reply_drafts_are_private_restored_and_cleared_only_after_queueing(): void {
+        global $wpdb;
+        $role = get_role('hc_support_agent');
+        if (!$role) {
+            add_role('hc_support_agent', 'HelpCenter Support Agent', array(
+                'hc_agent_portal_access' => true,
+                'hck_reply_tickets' => true,
+            ));
+        } else {
+            $role->add_cap('hc_agent_portal_access');
+            $role->add_cap('hck_reply_tickets');
+        }
+        $agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        $other_agent_id = self::factory()->user->create(array('role' => 'hc_support_agent'));
+        wp_set_current_user($agent_id);
+
+        $inbox_id = 0;
+        $thread_id = 0;
+        $reply_message_id = 0;
+        try {
+            $inbox = HCCS_Inboxes::create(array(
+                'email_address' => 'reply-draft-' . strtolower(wp_generate_password(10, false, false)) . '@example.net',
+                'display_name' => 'Reply draft QA',
+                'receiving_enabled' => true,
+                'sending_enabled' => true,
+                'routing_mode' => 'manual',
+            ));
+            $this->assertNotWPError($inbox);
+            $inbox_id = (int) $inbox['inbox_id'];
+            $now = current_time('mysql', true);
+            $inserted = $wpdb->insert($wpdb->prefix . 'hccs_threads', array(
+                'customer_email' => 'draft-customer@example.org',
+                'customer_name' => 'Reply Draft Customer',
+                'subject' => 'Reply draft isolation test',
+                'inbox_id' => $inbox_id,
+                'assigned_user_id' => $agent_id,
+                'status' => 'open',
+                'priority' => 'normal',
+                'last_message_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ));
+            $this->assertNotFalse($inserted);
+            $thread_id = (int) $wpdb->insert_id;
+
+            do_action('rest_api_init', rest_get_server());
+            $draft_request = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/draft');
+            $draft_request->set_header('content-type', 'application/json');
+            $draft_request->set_body(wp_json_encode(array('body' => 'Unfinished reply that must remain private.')));
+            $draft_response = rest_get_server()->dispatch($draft_request);
+            $this->assertSame(200, $draft_response->get_status(), wp_json_encode($draft_response->get_data()));
+            $this->assertTrue($draft_response->get_data()['saved']);
+            $this->assertSame('Unfinished reply that must remain private.', HCCS_Threads::get_reply_draft($thread_id, $agent_id));
+
+            $stored_draft = $wpdb->get_row($wpdb->prepare(
+                "SELECT thread_id, user_id, body FROM {$wpdb->prefix}hccs_drafts WHERE thread_id=%d AND user_id=%d",
+                $thread_id,
+                $agent_id
+            ), ARRAY_A);
+            $this->assertNotEmpty($stored_draft);
+            $this->assertSame('Unfinished reply that must remain private.', $stored_draft['body']);
+
+            wp_set_current_user($other_agent_id);
+            $this->assertSame('', HCCS_Threads::get_reply_draft($thread_id, $other_agent_id));
+            $wrong_agent_save = HCCS_Threads::save_reply_draft($thread_id, $other_agent_id, 'Another agent must not overwrite this draft.');
+            $this->assertWPError($wrong_agent_save);
+            $this->assertSame('hccs_draft_assignment', $wrong_agent_save->get_error_code());
+
+            $wrong_agent_request = new WP_REST_Request('POST', '/hccs/v1/agent/threads/' . $thread_id . '/draft');
+            $wrong_agent_request->set_header('content-type', 'application/json');
+            $wrong_agent_request->set_body(wp_json_encode(array('body' => 'Unauthorized overwrite attempt.')));
+            $wrong_agent_response = rest_get_server()->dispatch($wrong_agent_request);
+            $this->assertSame(403, $wrong_agent_response->get_status());
+            $this->assertSame('Unfinished reply that must remain private.', (string) $wpdb->get_var($wpdb->prepare(
+                "SELECT body FROM {$wpdb->prefix}hccs_drafts WHERE thread_id=%d AND user_id=%d",
+                $thread_id,
+                $agent_id
+            )));
+
+            wp_set_current_user($agent_id);
+            $wpdb->update($wpdb->prefix . 'hccs_inboxes', array('sending_enabled' => 0), array('inbox_id' => $inbox_id), array('%d'), array('%d'));
+            $blocked_reply = HCCS_Threads::queue_reply($thread_id, $agent_id, 'This reply must not queue yet.');
+            $this->assertWPError($blocked_reply);
+            $this->assertSame('Unfinished reply that must remain private.', HCCS_Threads::get_reply_draft($thread_id, $agent_id));
+
+            $wpdb->update($wpdb->prefix . 'hccs_inboxes', array('sending_enabled' => 1), array('inbox_id' => $inbox_id), array('%d'), array('%d'));
+            $queued = HCCS_Threads::queue_reply($thread_id, $agent_id, 'The final customer-facing reply.');
+            $this->assertNotWPError($queued);
+            $reply_message_id = (int) $queued['message_id'];
+            $this->assertSame('queued', $queued['delivery_status']);
+            $this->assertSame('', HCCS_Threads::get_reply_draft($thread_id, $agent_id));
+            $this->assertSame(0, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_drafts WHERE thread_id=%d AND user_id=%d",
+                $thread_id,
+                $agent_id
+            )));
+            $this->assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT COUNT(*) FROM {$wpdb->prefix}hccs_outbox WHERE aggregate_id=%d AND event_type='email.send'",
+                $reply_message_id
+            )));
+        } finally {
+            if ($thread_id) {
+                $message_ids = $wpdb->get_col($wpdb->prepare("SELECT message_id FROM {$wpdb->prefix}hccs_messages WHERE thread_id=%d", $thread_id));
+                foreach ($message_ids as $message_id) {
+                    $wpdb->delete($wpdb->prefix . 'hccs_outbox', array('aggregate_type' => 'message', 'aggregate_id' => (int) $message_id), array('%s', '%d'));
+                }
+                $wpdb->delete($wpdb->prefix . 'hccs_drafts', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_thread_notifications', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_messages', array('thread_id' => $thread_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_threads', array('thread_id' => $thread_id), array('%d'));
+            }
+            if ($inbox_id) {
+                $wpdb->delete($wpdb->prefix . 'hccs_routes', array('inbox_id' => $inbox_id), array('%d'));
+                $wpdb->delete($wpdb->prefix . 'hccs_inboxes', array('inbox_id' => $inbox_id), array('%d'));
+            }
+            $wpdb->delete($wpdb->prefix . 'hccs_agent_presence', array('user_id' => $agent_id), array('%d'));
+            wp_delete_user($agent_id);
+            wp_delete_user($other_agent_id);
+            wp_set_current_user(0);
+        }
+    }
+
     public function test_agent_internal_notes_are_private_assigned_and_not_queued_for_email(): void {
         global $wpdb;
         $role = get_role('hc_support_agent');

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5 — 2026-12-20
+
+- Add durable private reply drafts per agent and conversation, with automatic debounced saving, server-side restoration, and a protected authenticated REST save/clear endpoint.
+- Enforce existing agent workspace and thread-assignment checks while saving and loading drafts; supervisors also receive separate per-user drafts rather than shared drafts.
+- Clear the current agent's saved draft in the same database transaction that queues a customer reply, and preserve the reply text/draft when queuing fails.
+- Upgrade the WordPress schema to version 20 with an indexed draft table and add database integration coverage for autosave endpoint authorization, cross-agent isolation, failed-send retention and successful-send cleanup.
+
 ## 0.2.4 — 2026-12-19
 
 - Add staff-only internal notes to email conversations in the agent workspace. Notes are stored as internal-visibility message records and are never enqueued for customer email delivery.

@@ -1575,6 +1575,7 @@ final class HCCS_Portal {
         $thread = null;
         $thread_messages = array();
         $thread_error = '';
+        $reply_draft = '';
 
         if ($thread_id) {
             $detail = HCCS_Threads::get_for_agent($thread_id, $user_id);
@@ -1583,6 +1584,7 @@ final class HCCS_Portal {
             } else {
                 $thread = $detail['thread'];
                 $thread_messages = $detail['messages'];
+                $reply_draft = HCCS_Threads::get_reply_draft($thread_id, $user_id);
             }
             if ($thread && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['hccs_agent_close'])) {
                 $nonce = sanitize_text_field(wp_unslash($_POST['hccs_close_nonce'] ?? ''));
@@ -1608,6 +1610,7 @@ final class HCCS_Portal {
                     $result = HCCS_Threads::queue_reply($thread_id, $user_id, $reply_text, $reply_file);
                     if (is_wp_error($result)) {
                         $thread_error = $result->get_error_message();
+                        $reply_draft = $reply_text;
                     } else {
                         wp_safe_redirect(add_query_arg(array('tab' => $tab, 'thread' => $thread_id, 'reply' => 'queued'), home_url('/workspace/')));
                         exit;
@@ -1749,9 +1752,82 @@ final class HCCS_Portal {
                 echo '<label>' . esc_html__('Internal note · visible only to staff', 'helpcenter-communication-suite') . '<textarea name="note_text" rows="3" maxlength="20000" required placeholder="' . esc_attr__('Add context for another agent. This will not be sent to the customer.', 'helpcenter-communication-suite') . '"></textarea></label><button class="hccs-button" type="submit" name="hccs_agent_note" value="1">' . esc_html__('Add internal note', 'helpcenter-communication-suite') . '</button></form>';
             }
             if ($tab !== 'closed' && !in_array((string) $thread['status'], array('closed', 'archived'), true) && !empty($thread['sending_enabled']) && $thread['reply_policy'] === 'allowed') {
-                echo '<form class="hccs-reply-form" method="post" enctype="multipart/form-data">';
+                echo '<form id="hccs-reply-form" class="hccs-reply-form" method="post" enctype="multipart/form-data">';
                 wp_nonce_field('hccs_reply_' . $thread_id, 'hccs_reply_nonce');
-                echo '<label>' . esc_html__('Reply to customer', 'helpcenter-communication-suite') . '<textarea name="reply_text" rows="5" maxlength="200000"></textarea></label><label>' . esc_html__('Attach a file (PDF, image, TXT, CSV, DOC/DOCX, XLS/XLSX; max 10 MB)', 'helpcenter-communication-suite') . '<input type="file" name="reply_attachment" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx"></label><button type="submit" name="hccs_agent_reply" value="1">' . esc_html__('Queue reply', 'helpcenter-communication-suite') . '</button></form><p class="hccs-muted">' . esc_html__('Replies and attachments are stored in WordPress. Attachments are sent only after a trusted scanner marks them clean and SMTP2GO is configured.', 'helpcenter-communication-suite') . '</p>';
+                echo '<input type="hidden" name="hccs_agent_reply" value="1">';
+                echo '<label>' . esc_html__('Reply to customer', 'helpcenter-communication-suite') . '<textarea id="hccs-reply-text" name="reply_text" rows="5" maxlength="200000">' . esc_textarea($reply_draft) . '</textarea></label><label>' . esc_html__('Attach a file (PDF, image, TXT, CSV, DOC/DOCX, XLS/XLSX; max 10 MB)', 'helpcenter-communication-suite') . '<input type="file" name="reply_attachment" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx"></label><button type="submit" class="hccs-button">' . esc_html__('Queue reply', 'helpcenter-communication-suite') . '</button><p id="hccs-reply-draft-status" class="hccs-muted" role="status" aria-live="polite">' . esc_html__('Drafts save automatically as you type.', 'helpcenter-communication-suite') . '</p></form><p class="hccs-muted">' . esc_html__('Replies and attachments are stored in WordPress. Attachments are sent only after a trusted scanner marks them clean and SMTP2GO is configured.', 'helpcenter-communication-suite') . '</p>';
+                $draft_config = array(
+                    'endpoint' => rest_url('hccs/v1/agent/threads/' . $thread_id . '/draft'),
+                    'nonce' => HCCS_Session_Auth::create_rest_nonce(),
+                    'labels' => array(
+                        'saving' => __('Saving draft…', 'helpcenter-communication-suite'),
+                        'saved' => __('Draft saved automatically.', 'helpcenter-communication-suite'),
+                        'unsaved' => __('Unsaved draft changes.', 'helpcenter-communication-suite'),
+                        'failed' => __('Draft could not be saved. Keep this page open and retry.', 'helpcenter-communication-suite'),
+                    ),
+                );
+                echo '<script type="application/json" id="hccs-reply-draft-config">' . wp_json_encode($draft_config) . '</script>';
+                echo <<<'HCCSREPLYDRAFTJS'
+<script>
+(function(){
+ const configNode=document.getElementById("hccs-reply-draft-config");
+ const form=document.getElementById("hccs-reply-form");
+ if(!configNode||!form)return;
+ let config;try{config=JSON.parse(configNode.textContent)}catch(e){return}
+ const textarea=form.querySelector('textarea[name="reply_text"]');
+ const status=document.getElementById("hccs-reply-draft-status");
+ const submitButton=form.querySelector('button[type="submit"]');
+ if(!textarea||!status||!submitButton)return;
+ let timer=null,saveChain=Promise.resolve(true),lastSaved=textarea.value,allowSubmit=false,paused=false;
+ const headers={"X-WP-Nonce":config.nonce,"Content-Type":"application/json","Accept":"application/json"};
+ function message(key){return (config.labels&&config.labels[key])||key}
+ async function persistUntilStable(){
+  const snapshot=textarea.value;
+  if(snapshot===lastSaved)return true;
+  status.textContent=message("saving");
+  try{
+   const response=await fetch(config.endpoint,{method:"POST",credentials:"same-origin",headers:headers,body:JSON.stringify({body:snapshot})});
+   if(!response.ok)throw new Error("draft_save_failed");
+   const data=await response.json();
+   lastSaved=data.saved?snapshot:"";
+   if(textarea.value!==snapshot)return await persistUntilStable();
+   status.textContent=message("saved");
+   return true;
+  }catch(error){
+   status.textContent=message("failed");
+   return false;
+  }
+ }
+ function saveNow(){
+  saveChain=saveChain.catch(function(){return false}).then(function(){return persistUntilStable()});
+  return saveChain;
+ }
+ function scheduleSave(){
+  if(paused)return;
+  window.clearTimeout(timer);
+  status.textContent=message("unsaved");
+  timer=window.setTimeout(function(){saveNow()},700);
+ }
+ textarea.addEventListener("input",scheduleSave);
+ form.addEventListener("submit",async function(event){
+  if(allowSubmit)return;
+  event.preventDefault();
+  if(paused)return;
+  paused=true;
+  window.clearTimeout(timer);
+  submitButton.disabled=true;
+  const ok=await saveNow();
+  if(!ok){
+   paused=false;
+   submitButton.disabled=false;
+   return;
+  }
+  allowSubmit=true;
+  form.submit();
+ });
+})();
+</script>
+HCCSREPLYDRAFTJS;
             } else {
                 echo '<p class="hccs-muted">' . esc_html__('Replies are disabled for this inbox or this closed conversation.', 'helpcenter-communication-suite') . '</p>';
             }

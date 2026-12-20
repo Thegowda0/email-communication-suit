@@ -2,7 +2,7 @@
 if (!defined('ABSPATH')) { exit; }
 
 final class HCCS_Installer {
-    public const DB_VERSION = '19';
+    public const DB_VERSION = '20';
 
     public static function activate(): void {
         self::install_schema();
@@ -381,6 +381,17 @@ final class HCCS_Installer {
             UNIQUE KEY user_message (user_id,message_id),
             KEY user_unread_created (user_id,is_read,created_at),
             KEY conversation_message (conversation_id,message_id)
+        ) {$charset} ENGINE=InnoDB;";
+
+        $sql[] = "CREATE TABLE {$p}drafts (
+            draft_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+            thread_id bigint(20) unsigned NOT NULL,
+            user_id bigint(20) unsigned NOT NULL,
+            body longtext NOT NULL,
+            updated_at datetime NOT NULL,
+            PRIMARY KEY  (draft_id),
+            UNIQUE KEY thread_user (thread_id,user_id),
+            KEY user_updated (user_id,updated_at)
         ) {$charset} ENGINE=InnoDB;";
 
         foreach ($sql as $statement) { dbDelta($statement); }

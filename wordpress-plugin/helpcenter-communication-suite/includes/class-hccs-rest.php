@@ -42,6 +42,15 @@ final class HCCS_REST {
                 'body' => array('type' => 'string', 'required' => true, 'minLength' => 1, 'maxLength' => 20000),
             ),
         ));
+        register_rest_route('hccs/v1', '/agent/threads/(?P<thread_id>\\d+)/draft', array(
+            'methods' => WP_REST_Server::CREATABLE,
+            'callback' => array(__CLASS__, 'agent_thread_draft'),
+            'permission_callback' => array(__CLASS__, 'agent_permission'),
+            'args' => array(
+                'thread_id' => array('type' => 'integer', 'required' => true, 'minimum' => 1),
+                'body' => array('type' => 'string', 'required' => true, 'maxLength' => 200000),
+            ),
+        ));
         register_rest_route('hccs/v1', '/agent/threads/(?P<thread_id>\\d+)/reply', array(
             'methods' => WP_REST_Server::CREATABLE,
             'callback' => array(__CLASS__, 'agent_thread_reply'),
@@ -330,6 +339,20 @@ final class HCCS_REST {
         $result = HCCS_Threads::add_internal_note($thread_id, get_current_user_id(), (string) $request->get_param('body'));
         if (is_wp_error($result)) return $result;
         return new WP_REST_Response($result, 201);
+    }
+
+    public static function agent_thread_draft(WP_REST_Request $request) {
+        $thread_id = absint($request->get_param('thread_id'));
+        if ($thread_id < 1) {
+            return new WP_Error('hccs_invalid_thread_id', __('A valid conversation ID is required.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $body = $request->get_param('body');
+        if (!is_string($body)) {
+            return new WP_Error('hccs_draft_invalid', __('A reply draft body is required.', 'helpcenter-communication-suite'), array('status' => 400));
+        }
+        $result = HCCS_Threads::save_reply_draft($thread_id, get_current_user_id(), $body);
+        if (is_wp_error($result)) return $result;
+        return new WP_REST_Response($result, 200);
     }
 
     public static function agent_thread_reply(WP_REST_Request $request) {
