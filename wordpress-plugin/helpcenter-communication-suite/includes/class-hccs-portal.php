@@ -2209,7 +2209,7 @@ HCCSEMAILJS;
             if (!$messages) echo '<p class="hccs-muted">' . esc_html__('No messages yet. Send the first message.', 'helpcenter-communication-suite') . '</p>';
             foreach ($messages as $message) {
                 $mine = (int)$message['sender_user_id'] === $user_id;
-                echo '<article class="hccs-message ' . ($mine ? 'mine' : '') . '"><small>' . esc_html($message['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ' · ' . esc_html($message['created_at']) . '</small><div>' . nl2br(esc_html($message['message_body'])) . '</div>';
+                echo '<article data-message-id="' . absint($message['message_id']) . '" data-sender-id="' . absint($message['sender_user_id']) . '" data-message-body="' . esc_attr($message['message_body']) . '" class="hccs-message ' . ($mine ? 'mine' : '') . '"><small>' . esc_html($message['display_name'] ?: __('Former user', 'helpcenter-communication-suite')) . ' · ' . esc_html($message['created_at']) . '</small><div>' . nl2br(esc_html($message['message_body'])) . '</div>';
                 foreach (($message['attachments'] ?? array()) as $attachment) {
                     if ($attachment['scan_status'] === 'clean') {
                         $download = add_query_arg('_wpnonce', HCCS_Session_Auth::create_rest_nonce(), rest_url('hccs/v1/agent/internal-attachments/' . (int)$attachment['attachment_id']));
