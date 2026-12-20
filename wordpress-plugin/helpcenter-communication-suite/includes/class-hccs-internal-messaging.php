@@ -504,7 +504,8 @@ final class HCCS_Internal_Messaging {
         if($target['role']==='owner'){$wpdb->query('COMMIT');return true;}
         $owner_id=(int)$wpdb->get_var($wpdb->prepare("SELECT user_id FROM {$p}internal_participants WHERE conversation_id=%d AND role='owner' AND status='active' LIMIT 1",$conversation_id));
         if(!$owner_id){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_owner_missing',__('This group has no active owner. A supervisor must repair its ownership.','helpcenter-communication-suite'),array('status'=>409));}
-        $wpdb->update($p.'internal_participants',array('role'=>'moderator'),array('conversation_id'=>$conversation_id,'user_id'=>$owner_id,'status'=>'active'),array('%s'),array('%d','%d','%s'));
+        $demoted=$wpdb->update($p.'internal_participants',array('role'=>'moderator'),array('conversation_id'=>$conversation_id,'user_id'=>$owner_id,'status'=>'active'),array('%s'),array('%d','%d','%s'));
+        if($demoted===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_owner_transfer',__('Could not update the former group owner role.','helpcenter-communication-suite'),array('status'=>500));}
         $updated=$wpdb->update($p.'internal_participants',array('role'=>'owner'),array('participant_id'=>(int)$target['participant_id']),array('%s'),array('%d'));
         if($updated===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_owner_transfer',__('Could not transfer group ownership.','helpcenter-communication-suite'),array('status'=>500));}
         if($wpdb->query('COMMIT')===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_group_commit',__('Ownership transfer could not be committed.','helpcenter-communication-suite'),array('status'=>500));}
