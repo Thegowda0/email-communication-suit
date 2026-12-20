@@ -61,7 +61,7 @@ final class HCCS_Attachments {
         $mime = strtolower(trim($mime));
         switch ($mime) {
             case 'image/jpeg':
-                return strlen($bytes) >= 3 && substr($bytes, 0, 3) === "\xFF\\xD8\xFF";
+                return strlen($bytes) >= 3 && substr($bytes, 0, 3) === "\xFF\xD8\xFF";
             case 'image/png':
                 return strlen($bytes) >= 8 && substr($bytes, 0, 8) === "\x89PNG\r\n\x1a\n";
             case 'image/gif':
@@ -201,8 +201,8 @@ final class HCCS_Attachments {
         if (!empty($upload['error'])) return new WP_Error('hccs_outbound_attachment_storage', __('Private attachment storage is unavailable.', 'helpcenter-communication-suite'));
         $base = trailingslashit($upload['basedir']) . 'hccs-private';
         if (!wp_mkdir_p($base)) return new WP_Error('hccs_outbound_attachment_storage', __('Private attachment storage could not be created.', 'helpcenter-communication-suite'));
-        if (!file_exists(trailingslashit($base).'index.php')) file_put_contents(trailingslashit($base).'index.php', "<?php\n// Private encrypted HelpCenter attachment storage.\n");
-        if (!file_exists(trailingslashit($base).'.htaccess')) file_put_contents(trailingslashit($base).'.htaccess', "Deny from all\nRequire all denied\n");
+        if (!file_exists(trailingslashit($base).'index.php')) file_put_contents(trailingslashit($base).'index.php', "<?php\\n// Private encrypted HelpCenter attachment storage.\\n");
+        if (!file_exists(trailingslashit($base).'.htaccess')) file_put_contents(trailingslashit($base).'.htaccess', "Deny from all\\nRequire all denied\\n");
         $id = bin2hex(random_bytes(16));
         $nonce = random_bytes(12);
         $tag = '';
