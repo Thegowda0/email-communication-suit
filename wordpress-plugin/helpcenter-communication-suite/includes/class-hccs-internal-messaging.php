@@ -15,7 +15,7 @@ final class HCCS_Internal_Messaging {
         $messages = array();
         if ($conversation_id > 0) {
             $messages = $wpdb->get_results($wpdb->prepare(
-                "SELECT m.message_id,m.sender_user_id,m.message_body,m.created_at,u.display_name
+                "SELECT m.message_id,m.sender_user_id,m.message_body,m.parent_message_id,m.edited_at,m.deleted_at,m.created_at,u.display_name
                  FROM {$p}internal_messages m
                  INNER JOIN {$p}internal_participants part ON part.conversation_id=m.conversation_id AND part.user_id=%d AND part.status='active'
                  LEFT JOIN {$wpdb->users} u ON u.ID=m.sender_user_id
@@ -35,6 +35,7 @@ final class HCCS_Internal_Messaging {
                 foreach ($attachments as $attachment) $by_message[(int)$attachment['message_id']][] = $attachment;
                 foreach ($messages as &$message) $message['attachments'] = $by_message[(int)$message['message_id']] ?? array();
                 unset($message);
+                self::enrich_message_metadata($conversation_id,$user_id,$messages);
                 $last_id = (int)end($messages)['message_id'];
                 $wpdb->update($p.'internal_participants',array('last_read_message_id'=>$last_id),array('conversation_id'=>$conversation_id,'user_id'=>$user_id),array('%d'),array('%d','%d'));
                 $wpdb->update($p.'internal_notifications',array('is_read'=>1,'read_at'=>current_time('mysql',true)),array('user_id'=>$user_id,'conversation_id'=>$conversation_id,'is_read'=>0),array('%d','%s'),array('%d','%d'));
@@ -75,7 +76,9 @@ final class HCCS_Internal_Messaging {
              WHERE conversation_id=%d AND status='active' AND user_id<>%d",
             $conversation_id, $sender_id
         ));
+        $body = (string)$wpdb->get_var($wpdb->prepare("SELECT message_body FROM {$p}internal_messages WHERE message_id=%d", $message_id));
         foreach ($recipients as $recipient_id) {
+            if (!self::notification_allowed((int)$recipient_id,$conversation_id,$body)) continue;
             $ok = $wpdb->insert($p . 'internal_notifications', array(
                 'user_id'=>(int)$recipient_id,
                 'conversation_id'=>$conversation_id,
@@ -100,12 +103,13 @@ final class HCCS_Internal_Messaging {
         return array(
             'internal_in_app' => array_key_exists('internal_in_app', $saved) ? (bool)$saved['internal_in_app'] : true,
             'desktop' => array_key_exists('desktop', $saved) ? (bool)$saved['desktop'] : true,
+            'sound' => array_key_exists('sound', $saved) ? (bool)$saved['sound'] : true,
         );
     }
 
     public static function save_notification_preferences(int $user_id, array $preferences): array {
         $current = self::notification_preferences($user_id);
-        foreach (array('internal_in_app', 'desktop') as $key) {
+        foreach (array('internal_in_app', 'desktop', 'sound') as $key) {
             if (array_key_exists($key, $preferences)) $current[$key] = (bool)$preferences[$key];
         }
         update_user_meta($user_id, 'hccs_notification_preferences', $current);
@@ -191,7 +195,7 @@ final class HCCS_Internal_Messaging {
         global $wpdb;
         $p = $wpdb->prefix . 'hccs_';
         $messages = $wpdb->get_results($wpdb->prepare(
-            "SELECT m.message_id,m.sender_user_id,m.message_body,m.created_at,u.display_name
+            "SELECT m.message_id,m.sender_user_id,m.message_body,m.parent_message_id,m.edited_at,m.deleted_at,m.created_at,u.display_name
              FROM {$p}internal_messages m
              INNER JOIN {$p}internal_participants part ON part.conversation_id=m.conversation_id AND part.user_id=%d AND part.status='active'
              LEFT JOIN {$wpdb->users} u ON u.ID=m.sender_user_id
@@ -211,13 +215,14 @@ final class HCCS_Internal_Messaging {
             foreach ($attachments as $attachment) $by_message[(int)$attachment['message_id']][] = $attachment;
             foreach ($messages as &$message) $message['attachments'] = $by_message[(int)$message['message_id']] ?? array();
             unset($message);
+            self::enrich_message_metadata($conversation_id,$user_id,$messages);
             $last_id = (int) end($messages)['message_id'];
             $wpdb->update($p . 'internal_participants', array('last_read_message_id' => $last_id), array('conversation_id' => $conversation_id, 'user_id' => $user_id), array('%d'), array('%d','%d'));
         }
         return $messages;
     }
 
-    public static function send(int $conversation_id, int $user_id, string $body, array $file = array()) {
+    public static function send(int $conversation_id, int $user_id, string $body, array $file = array(), int $parent_message_id = 0) {
         $body = trim(sanitize_textarea_field($body));
         $has_upload = isset($file['error']) && (int)$file['error'] !== UPLOAD_ERR_NO_FILE;
         if (($body === '' && !$has_upload) || strlen($body) > 20000) {
@@ -228,6 +233,10 @@ final class HCCS_Internal_Messaging {
         }
         global $wpdb;
         $p = $wpdb->prefix . 'hccs_';
+        if ($parent_message_id > 0) {
+            $valid_parent = (int)$wpdb->get_var($wpdb->prepare("SELECT message_id FROM {$p}internal_messages WHERE message_id=%d AND conversation_id=%d AND deleted_at IS NULL", $parent_message_id, $conversation_id));
+            if (!$valid_parent) return new WP_Error('hccs_internal_reply_target', __('Choose an available message in this conversation to reply to.', 'helpcenter-communication-suite'), array('status'=>400));
+        }
         $now = current_time('mysql', true);
         $wpdb->query('START TRANSACTION');
         $conversation = $wpdb->get_var($wpdb->prepare(
@@ -242,6 +251,7 @@ final class HCCS_Internal_Messaging {
             'conversation_id' => $conversation_id,
             'sender_user_id' => $user_id,
             'message_body' => $body,
+            'parent_message_id' => $parent_message_id ?: null,
             'created_at' => $now,
         ), array('%d','%d','%s','%s'));
         if (!$ok) {
@@ -396,6 +406,183 @@ final class HCCS_Internal_Messaging {
         $wpdb->query('COMMIT');
         do_action('hccs_internal_participant_removed', $conversation_id, $user_id);
         return true;
+    }
+
+
+    public static function toggle_reaction(int $conversation_id,int $message_id,int $user_id,string $emoji): array|WP_Error {
+        if(!in_array($emoji,array('👍','❤️','😂','🎉','👀','✅','🙏','😮'),true)) return new WP_Error('hccs_internal_reaction_invalid',__('Choose one of the available reactions.','helpcenter-communication-suite'),array('status'=>400));
+        if(!self::is_participant($conversation_id,$user_id)) return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';
+        $exists=(int)$wpdb->get_var($wpdb->prepare("SELECT message_id FROM {$p}internal_messages WHERE message_id=%d AND conversation_id=%d AND deleted_at IS NULL",$message_id,$conversation_id));
+        if(!$exists)return new WP_Error('hccs_internal_message_missing',__('The message is no longer available.','helpcenter-communication-suite'),array('status'=>404));
+        $reaction=(int)$wpdb->get_var($wpdb->prepare("SELECT reaction_id FROM {$p}internal_reactions WHERE message_id=%d AND user_id=%d AND emoji=%s",$message_id,$user_id,$emoji));
+        if($reaction){if($wpdb->delete($p.'internal_reactions',array('reaction_id'=>$reaction),array('%d'))===false)return new WP_Error('hccs_internal_reaction_save',__('Could not remove the reaction.','helpcenter-communication-suite'),array('status'=>500));}
+        elseif(!$wpdb->insert($p.'internal_reactions',array('conversation_id'=>$conversation_id,'message_id'=>$message_id,'user_id'=>$user_id,'emoji'=>$emoji,'created_at'=>current_time('mysql',true)),array('%d','%d','%d','%s','%s')))return new WP_Error('hccs_internal_reaction_save',__('Could not save the reaction.','helpcenter-communication-suite'),array('status'=>500));
+        return self::reactions_for_message($message_id,$conversation_id,$user_id);
+    }
+
+    public static function reactions_for_message(int $message_id,int $conversation_id,int $user_id): array|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';
+        $exists=(int)$wpdb->get_var($wpdb->prepare("SELECT message_id FROM {$p}internal_messages WHERE message_id=%d AND conversation_id=%d AND deleted_at IS NULL",$message_id,$conversation_id));
+        if(!$exists)return new WP_Error('hccs_internal_message_missing',__('The message is no longer available.','helpcenter-communication-suite'),array('status'=>404));
+        return $wpdb->get_results($wpdb->prepare("SELECT emoji,COUNT(*) AS reaction_count,SUM(user_id=%d) AS reacted_by_me FROM {$p}internal_reactions WHERE conversation_id=%d AND message_id=%d GROUP BY emoji ORDER BY MIN(reaction_id) ASC",$user_id,$conversation_id,$message_id),ARRAY_A)?:array();
+    }
+
+    public static function edit_message(int $conversation_id,int $message_id,int $user_id,string $body): bool|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        $body=trim(sanitize_textarea_field($body));
+        if($body===''||strlen($body)>20000)return new WP_Error('hccs_internal_message_invalid',__('Enter a message of up to 20,000 characters.','helpcenter-communication-suite'),array('status'=>400));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';
+        $row=$wpdb->get_row($wpdb->prepare("SELECT sender_user_id,created_at,deleted_at FROM {$p}internal_messages WHERE message_id=%d AND conversation_id=%d",$message_id,$conversation_id),ARRAY_A);
+        if(!$row||!empty($row['deleted_at']))return new WP_Error('hccs_internal_message_missing',__('The message is no longer available.','helpcenter-communication-suite'),array('status'=>404));
+        if((int)$row['sender_user_id']!==$user_id)return new WP_Error('hccs_internal_edit_forbidden',__('Only the original sender can edit this message.','helpcenter-communication-suite'),array('status'=>403));
+        $created=strtotime((string)$row['created_at'].' UTC');
+        if(!$created||time()-$created>900)return new WP_Error('hccs_internal_edit_expired',__('Messages can only be edited within 15 minutes.','helpcenter-communication-suite'),array('status'=>409));
+        return $wpdb->update($p.'internal_messages',array('message_body'=>$body,'edited_at'=>current_time('mysql',true)),array('message_id'=>$message_id,'conversation_id'=>$conversation_id),array('%s','%s'),array('%d','%d'))===false
+            ? new WP_Error('hccs_internal_edit_save',__('The message could not be edited.','helpcenter-communication-suite'),array('status'=>500)):true;
+    }
+
+    public static function delete_message(int $conversation_id,int $message_id,int $user_id): bool|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';
+        $row=$wpdb->get_row($wpdb->prepare("SELECT sender_user_id,created_at,deleted_at FROM {$p}internal_messages WHERE message_id=%d AND conversation_id=%d",$message_id,$conversation_id),ARRAY_A);
+        if(!$row||!empty($row['deleted_at']))return new WP_Error('hccs_internal_message_missing',__('The message is no longer available.','helpcenter-communication-suite'),array('status'=>404));
+        if((int)$row['sender_user_id']!==$user_id)return new WP_Error('hccs_internal_delete_forbidden',__('Only the original sender can delete this message.','helpcenter-communication-suite'),array('status'=>403));
+        $created=strtotime((string)$row['created_at'].' UTC');
+        if(!$created||time()-$created>900)return new WP_Error('hccs_internal_delete_expired',__('Messages can only be deleted within 15 minutes.','helpcenter-communication-suite'),array('status'=>409));
+        if($wpdb->query('START TRANSACTION')===false)return new WP_Error('hccs_internal_delete_transaction',__('Could not start the delete operation.','helpcenter-communication-suite'),array('status'=>500));
+        $ok=$wpdb->update($p.'internal_messages',array('message_body'=>__('This message was deleted.','helpcenter-communication-suite'),'deleted_at'=>current_time('mysql',true)),array('message_id'=>$message_id,'conversation_id'=>$conversation_id),array('%s','%s'),array('%d','%d'));
+        if($ok===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_delete_save',__('The message could not be deleted.','helpcenter-communication-suite'),array('status'=>500));}
+        $wpdb->delete($p.'internal_reactions',array('message_id'=>$message_id),array('%d'));
+        $wpdb->delete($p.'internal_pins',array('message_id'=>$message_id),array('%d'));
+        if($wpdb->query('COMMIT')===false){$wpdb->query('ROLLBACK');return new WP_Error('hccs_internal_delete_commit',__('The delete operation could not be committed.','helpcenter-communication-suite'),array('status'=>500));}
+        return true;
+    }
+
+    public static function set_pin(int $conversation_id,int $message_id,int $user_id,bool $pinned): array|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';
+        $exists=(int)$wpdb->get_var($wpdb->prepare("SELECT message_id FROM {$p}internal_messages WHERE message_id=%d AND conversation_id=%d AND deleted_at IS NULL",$message_id,$conversation_id));
+        if(!$exists)return new WP_Error('hccs_internal_message_missing',__('The message is no longer available.','helpcenter-communication-suite'),array('status'=>404));
+        if($pinned){
+            $has=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}internal_pins WHERE conversation_id=%d AND message_id=%d",$conversation_id,$message_id));
+            if(!$has){
+                $count=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}internal_pins WHERE conversation_id=%d",$conversation_id));
+                if($count>=10)return new WP_Error('hccs_internal_pin_limit',__('A conversation can have up to ten pinned messages.','helpcenter-communication-suite'),array('status'=>409));
+                if(!$wpdb->insert($p.'internal_pins',array('conversation_id'=>$conversation_id,'message_id'=>$message_id,'pinned_by_user_id'=>$user_id,'created_at'=>current_time('mysql',true)),array('%d','%d','%d','%s')))return new WP_Error('hccs_internal_pin_save',__('Could not pin this message.','helpcenter-communication-suite'),array('status'=>500));
+            }
+        }elseif($wpdb->delete($p.'internal_pins',array('conversation_id'=>$conversation_id,'message_id'=>$message_id),array('%d','%d'))===false)return new WP_Error('hccs_internal_pin_save',__('Could not unpin this message.','helpcenter-communication-suite'),array('status'=>500));
+        return self::pins_for_user($conversation_id,$user_id);
+    }
+
+    public static function pins_for_user(int $conversation_id,int $user_id): array|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';
+        return $wpdb->get_results($wpdb->prepare("SELECT pin.message_id,pin.pinned_by_user_id,pin.created_at,msg.message_body,msg.sender_user_id,msg.created_at AS message_created_at,u.display_name FROM {$p}internal_pins pin INNER JOIN {$p}internal_messages msg ON msg.message_id=pin.message_id AND msg.deleted_at IS NULL LEFT JOIN {$wpdb->users} u ON u.ID=msg.sender_user_id WHERE pin.conversation_id=%d ORDER BY pin.created_at DESC",$conversation_id),ARRAY_A)?:array();
+    }
+
+    public static function toggle_saved_conversation(int $conversation_id,int $user_id,bool $saved): bool|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$table=$wpdb->prefix.'hccs_internal_saved_conversations';
+        if($saved){
+            $exists=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE user_id=%d AND conversation_id=%d",$user_id,$conversation_id));
+            if(!$exists&&!$wpdb->insert($table,array('user_id'=>$user_id,'conversation_id'=>$conversation_id,'created_at'=>current_time('mysql',true)),array('%d','%d','%s')))return new WP_Error('hccs_internal_saved_save',__('Could not save this conversation.','helpcenter-communication-suite'),array('status'=>500));
+        }elseif($wpdb->delete($table,array('user_id'=>$user_id,'conversation_id'=>$conversation_id),array('%d','%d'))===false)return new WP_Error('hccs_internal_saved_save',__('Could not remove this saved conversation.','helpcenter-communication-suite'),array('status'=>500));
+        return true;
+    }
+
+    public static function search_messages(int $user_id,string $query,int $conversation_id=0,array $filters=array(),int $page=1,int $per_page=25): array|WP_Error {
+        $query=trim(sanitize_text_field($query));
+        if(mb_strlen($query)<2||mb_strlen($query)>100)return new WP_Error('hccs_internal_search_query',__('Enter a search term between 2 and 100 characters.','helpcenter-communication-suite'),array('status'=>400));
+        if($conversation_id>0&&!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';$page=max(1,$page);$limit=max(5,min(50,$per_page));$offset=($page-1)*$limit;
+        $where=array("part.user_id=%d","part.status='active'","conv.status='active'","msg.deleted_at IS NULL","msg.message_body LIKE %s");
+        $args=array($user_id,'%'.$wpdb->esc_like($query).'%');
+        if($conversation_id>0){$where[]="msg.conversation_id=%d";$args[]=$conversation_id;}
+        $from=absint($filters['from_user_id']??0);if($from){$where[]="msg.sender_user_id=%d";$args[]=$from;}
+        foreach(array('date_from','date_to') as $key){$date=sanitize_text_field((string)($filters[$key]??''));if($date!==''&&preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$date)){$where[]=$key==='date_from'?"DATE(msg.created_at)>=%s":"DATE(msg.created_at)<=%s";$args[]=$date;}}
+        if(!empty($filters['has_files']))$where[]="EXISTS (SELECT 1 FROM {$p}internal_attachments a WHERE a.message_id=msg.message_id)";
+        $clause=implode(' AND ',$where);
+        $total=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$p}internal_messages msg INNER JOIN {$p}internal_conversations conv ON conv.conversation_id=msg.conversation_id INNER JOIN {$p}internal_participants part ON part.conversation_id=conv.conversation_id WHERE {$clause}",$args));
+        $items=$wpdb->get_results($wpdb->prepare("SELECT msg.message_id,msg.conversation_id,msg.sender_user_id,msg.message_body,msg.parent_message_id,msg.edited_at,msg.created_at,u.display_name,conv.conversation_type,conv.title FROM {$p}internal_messages msg INNER JOIN {$p}internal_conversations conv ON conv.conversation_id=msg.conversation_id INNER JOIN {$p}internal_participants part ON part.conversation_id=conv.conversation_id LEFT JOIN {$wpdb->users} u ON u.ID=msg.sender_user_id WHERE {$clause} ORDER BY msg.message_id DESC LIMIT %d OFFSET %d",array_merge($args,array($limit,$offset))),ARRAY_A)?:array();
+        return array('items'=>$items,'page'=>$page,'per_page'=>$limit,'total'=>$total,'pages'=>(int)ceil($total/$limit));
+    }
+
+    public static function presence_heartbeat(int $user_id,string $session_key,string $status='online'): bool|WP_Error {
+        if(!in_array($status,array('online','away'),true))return new WP_Error('hccs_internal_presence_invalid',__('Choose online or away status.','helpcenter-communication-suite'),array('status'=>400));
+        $session_key=trim($session_key);if(strlen($session_key)<8||strlen($session_key)>128)return new WP_Error('hccs_internal_presence_session',__('Refresh Team workspace to renew presence.','helpcenter-communication-suite'),array('status'=>400));
+        global $wpdb;$now=current_time('mysql',true);
+        return $wpdb->replace($wpdb->prefix.'hccs_internal_presence',array('user_id'=>$user_id,'session_hash'=>hash('sha256',$session_key),'status'=>$status,'last_seen_at'=>$now,'expires_at'=>gmdate('Y-m-d H:i:s',time()+60)),array('%d','%s','%s','%s','%s'))!==false;
+    }
+
+    public static function set_typing(int $conversation_id,int $user_id,string $session_key,bool $typing): bool|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        $session_key=trim($session_key);if(strlen($session_key)<8||strlen($session_key)>128)return new WP_Error('hccs_internal_presence_session',__('Refresh Team workspace to renew typing.','helpcenter-communication-suite'),array('status'=>400));
+        global $wpdb;$table=$wpdb->prefix.'hccs_internal_typing';$hash=hash('sha256',$session_key);
+        if(!$typing)return $wpdb->delete($table,array('conversation_id'=>$conversation_id,'user_id'=>$user_id,'session_hash'=>$hash),array('%d','%d','%s'))!==false;
+        return $wpdb->replace($table,array('conversation_id'=>$conversation_id,'user_id'=>$user_id,'session_hash'=>$hash,'expires_at'=>gmdate('Y-m-d H:i:s',time()+15)),array('%d','%d','%s','%s'))!==false;
+    }
+
+    public static function realtime_state(int $conversation_id,int $user_id): array|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        global $wpdb;$p=$wpdb->prefix.'hccs_';$now=current_time('mysql',true);
+        $presence=$wpdb->get_results($wpdb->prepare("SELECT DISTINCT pr.user_id,pr.status,pr.last_seen_at,u.display_name FROM {$p}internal_presence pr INNER JOIN {$p}internal_participants part ON part.user_id=pr.user_id AND part.conversation_id=%d AND part.status='active' LEFT JOIN {$wpdb->users} u ON u.ID=pr.user_id WHERE pr.expires_at>%s ORDER BY u.display_name ASC",$conversation_id,$now),ARRAY_A)?:array();
+        $typing=$wpdb->get_results($wpdb->prepare("SELECT DISTINCT t.user_id,u.display_name FROM {$p}internal_typing t INNER JOIN {$p}internal_participants part ON part.user_id=t.user_id AND part.conversation_id=t.conversation_id AND part.status='active' LEFT JOIN {$wpdb->users} u ON u.ID=t.user_id WHERE t.conversation_id=%d AND t.user_id<>%d AND t.expires_at>%s ORDER BY u.display_name ASC",$conversation_id,$user_id,$now),ARRAY_A)?:array();
+        $pins=self::pins_for_user($conversation_id,$user_id);
+        return array('presence'=>$presence,'typing'=>$typing,'pins'=>is_array($pins)?$pins:array(),'server_time'=>$now);
+    }
+
+    public static function conversation_preferences(int $conversation_id,int $user_id): array {
+        global $wpdb;
+        $row=$wpdb->get_row($wpdb->prepare("SELECT mute_until,mute_forever,notifications_mode,sound_enabled,desktop_enabled FROM {$wpdb->prefix}hccs_internal_conversation_preferences WHERE conversation_id=%d AND user_id=%d",$conversation_id,$user_id),ARRAY_A);
+        if(!$row)return array('mute_until'=>null,'mute_forever'=>false,'notifications_mode'=>'all','sound_enabled'=>true,'desktop_enabled'=>true);
+        return array('mute_until'=>$row['mute_until'],'mute_forever'=>(bool)$row['mute_forever'],'notifications_mode'=>in_array($row['notifications_mode'],array('all','mentions','off'),true)?$row['notifications_mode']:'all','sound_enabled'=>(bool)$row['sound_enabled'],'desktop_enabled'=>(bool)$row['desktop_enabled']);
+    }
+
+    public static function save_conversation_preferences(int $conversation_id,int $user_id,array $values): array|WP_Error {
+        if(!self::is_participant($conversation_id,$user_id))return new WP_Error('hccs_internal_forbidden',__('You are not a participant in this internal conversation.','helpcenter-communication-suite'),array('status'=>403));
+        $current=self::conversation_preferences($conversation_id,$user_id);
+        $mode=sanitize_key((string)($values['notifications_mode']??$current['notifications_mode']));
+        if(!in_array($mode,array('all','mentions','off'),true))return new WP_Error('hccs_internal_preference_invalid',__('Choose all, mentions or off notifications.','helpcenter-communication-suite'),array('status'=>400));
+        $mute=$values['mute_for']??null;$forever=false;$until=null;
+        if($mute==='forever'||(int)$mute===-1)$forever=true;
+        elseif($mute!==null&&(int)$mute!==0){$seconds=absint($mute);if(!in_array($seconds,array(3600,28800,86400,604800),true))return new WP_Error('hccs_internal_mute_invalid',__('Choose 1 hour, 8 hours, 24 hours or 7 days.','helpcenter-communication-suite'),array('status'=>400));$until=gmdate('Y-m-d H:i:s',time()+$seconds);}
+        $sound=array_key_exists('sound_enabled',$values)?(bool)$values['sound_enabled']:$current['sound_enabled'];
+        $desktop=array_key_exists('desktop_enabled',$values)?(bool)$values['desktop_enabled']:$current['desktop_enabled'];
+        global $wpdb;$table=$wpdb->prefix.'hccs_internal_conversation_preferences';
+        $ok=$wpdb->replace($table,array('user_id'=>$user_id,'conversation_id'=>$conversation_id,'mute_until'=>$until,'mute_forever'=>$forever?1:0,'notifications_mode'=>$mode,'sound_enabled'=>$sound?1:0,'desktop_enabled'=>$desktop?1:0,'updated_at'=>current_time('mysql',true)),array('%d','%d','%s','%d','%s','%d','%d','%s'));
+        return $ok===false?new WP_Error('hccs_internal_preference_save',__('Could not save conversation preferences.','helpcenter-communication-suite'),array('status'=>500)):self::conversation_preferences($conversation_id,$user_id);
+    }
+
+    private static function notification_allowed(int $user_id,int $conversation_id,string $body): bool {
+        $global=self::notification_preferences($user_id);
+        if(empty($global['internal_in_app']))return false;
+        $prefs=self::conversation_preferences($conversation_id,$user_id);
+        if($prefs['mute_forever']||$prefs['notifications_mode']==='off')return false;
+        if(!empty($prefs['mute_until'])&&strtotime((string)$prefs['mute_until'].' UTC')>time())return false;
+        if($prefs['notifications_mode']==='mentions'){
+            $user=get_user_by('id',$user_id);if(!$user)return false;
+            foreach(array('@'.$user->user_login,'@'.$user->display_name) as $token)if(mb_stripos($body,$token)!==false)return true;
+            return false;
+        }
+        return true;
+    }
+
+    private static function enrich_message_metadata(int $conversation_id,int $user_id,array &$messages): void {
+        if(!$messages)return;
+        global $wpdb;$p=$wpdb->prefix.'hccs_';$ids=array_map(static function($m){return (int)$m['message_id'];},$messages);
+        $marks=implode(',',array_fill(0,count($ids),'%d'));
+        $reply_rows=$wpdb->get_results($wpdb->prepare("SELECT parent_message_id,COUNT(*) AS reply_count FROM {$p}internal_messages WHERE conversation_id=%d AND parent_message_id IN ({$marks}) AND deleted_at IS NULL GROUP BY parent_message_id",array_merge(array($conversation_id),$ids)),ARRAY_A)?:array();
+        $counts=array();foreach($reply_rows as $row)$counts[(int)$row['parent_message_id']]=(int)$row['reply_count'];
+        $readers=$wpdb->get_results($wpdb->prepare("SELECT part.last_read_message_id,user.display_name FROM {$p}internal_participants part LEFT JOIN {$wpdb->users} user ON user.ID=part.user_id WHERE part.conversation_id=%d AND part.status='active' AND part.user_id<>%d",$conversation_id,$user_id),ARRAY_A)?:array();
+        foreach($messages as &$message){
+            $id=(int)$message['message_id'];$message['reply_count']=$counts[$id]??0;
+            $message['reactions']=$wpdb->get_results($wpdb->prepare("SELECT emoji,COUNT(*) AS reaction_count,SUM(user_id=%d) AS reacted_by_me FROM {$p}internal_reactions WHERE message_id=%d GROUP BY emoji ORDER BY MIN(reaction_id) ASC",$user_id,$id),ARRAY_A)?:array();
+            $message['read_by']=array();
+            if((int)$message['sender_user_id']===$user_id)foreach($readers as $reader)if((int)$reader['last_read_message_id']>=$id)$message['read_by'][]=$reader['display_name']?:__('A team member','helpcenter-communication-suite');
+            if(!empty($message['deleted_at'])){$message['message_body']=__('This message was deleted.','helpcenter-communication-suite');$message['attachments']=array();}
+        }unset($message);
     }
 
     public static function eligible_agents(): array {
